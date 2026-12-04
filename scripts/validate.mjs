@@ -49,7 +49,7 @@ const estimateTokens = (s) => {
 // counts stayed green throughout. The honest mechanism is a ratchet, not a cap: the budget sits at
 // the last deliberate size, and the PR that grows the skill raises it in the same diff — growth
 // stays possible and stops being free. Lowering it after a trim is the same deliberate act.
-export const SKILL_TOTAL_BUDGETS = { devanity: 141600 }; // bytes, every file under skills/<name>/: 105176 after the C1 rewrite (205345 with the moved subtrees before it); 114485 after phase V3/V4 (docs merged into audit and improve, the §0.6 fixes, the outer loop in init, audit, debt and improve: +9% over 104907); 124139 after the V acceptance-review fixes (init report template and CI toolchain, the instruction-scope audit example, missing-home improve, debt's unmeasured lane: +7% over 116139); 128574 after A0.4 (the measured subagent facts in reference/claude-code.md: +0.5% over 127898); 132650 after A2/A3 (principles and the entropy ratchet in rules.schema.json, the derivation line in the vocabulary and the five examples, debt's principle lane: +3.2% over 128574), +3% headroom; 137943 after the decision loop as rules (provisional decisions, axis and rule in the block, the axes table in plan, the principle lane in debt: +1% over 136547), +0.2% headroom; 138490 after the instructions audit (the core route in plan and architect, the README's skill-only scope, the mode verbs and the proof gate stated as the code has them, quality.md loaded by debt and init, the verdict order as severity order: +0.3% over 138155), +0.2% headroom; 141216 after the one entry (FASE-B slice 4: modes/lead.md, the route; go in the README and the schema's write field: +2% over 138490), +0.3% headroom
+export const SKILL_TOTAL_BUDGETS = { devanity: 143000 }; // bytes, every file under skills/<name>/: 105176 after the C1 rewrite (205345 with the moved subtrees before it); 114485 after phase V3/V4 (docs merged into audit and improve, the §0.6 fixes, the outer loop in init, audit, debt and improve: +9% over 104907); 124139 after the V acceptance-review fixes (init report template and CI toolchain, the instruction-scope audit example, missing-home improve, debt's unmeasured lane: +7% over 116139); 128574 after A0.4 (the measured subagent facts in reference/claude-code.md: +0.5% over 127898); 132650 after A2/A3 (principles and the entropy ratchet in rules.schema.json, the derivation line in the vocabulary and the five examples, debt's principle lane: +3.2% over 128574), +3% headroom; 137943 after the decision loop as rules (provisional decisions, axis and rule in the block, the axes table in plan, the principle lane in debt: +1% over 136547), +0.2% headroom; 138490 after the instructions audit (the core route in plan and architect, the README's skill-only scope, the mode verbs and the proof gate stated as the code has them, quality.md loaded by debt and init, the verdict order as severity order: +0.3% over 138155), +0.2% headroom; 141216 after the one entry (FASE-B slice 4: modes/lead.md, the route; go in the README and the schema's write field: +2% over 138490), +0.3% headroom; 142525 after slice 5 (options as cases, `if skipped:` in every full finding, the permission examples that were decisions: +0.9%), +0.3% headroom
 export function checkSkillTotal(skillsDir, budgets) {
   const errors = [];
   const sizeOf = (d) => readdirSync(d).reduce((n, f) => {
@@ -94,6 +94,47 @@ export function checkDecisionExamples(text) {
     if (m[1] === 'blocking' && !has('if undecided')) missing.push('if undecided');
     if (m[1] === 'provisional' && !has('acted')) missing.push('acted');
     if (missing.length) errors.push(`example decision "${m[3]}" (${m[2]}) lacks ${missing.join(', ')}`);
+  }
+  return errors;
+}
+
+// Root decisions (FASE-B §3.5, B-6): in an example the model copies, a blocking or provisional
+// decision states each option as cases (`A → consequence; also decides <another concrete case>`), and
+// its rule removes future questions: one that restates the guard or creates a future human act (an
+// approval, a recorded decision or acceptance, a typed act) is a permission or a toll, not a rule.
+const HUMAN_ACT = /\bhuman\b|\bapprov|\bauthori[sz]|\brecorded (?:\w+ )?(?:decision|acceptance)\b|\bsign[- ]?off\b|\/[a-z-]+ (?:allow|decide|go|accept)\b/i;
+export function checkRootDecisions(text) {
+  const errors = [];
+  const lines = text.replace(/\r\n?/g, '\n').split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const m = /^- \*\*\[DECIDE\]\[(?:blocking|provisional)\]\[([^\]]+)\]\[[^\]]+\] (.*)\*\*\s*$/.exec(lines[i]);
+    if (!m) continue;
+    const nested = [];
+    for (let j = i + 1; j < lines.length && /^\s+- /.test(lines[j]); j++) nested.push(lines[j].trim());
+    const field = (f) => nested.find((l) => l.startsWith(`- ${f}:`))?.slice(f.length + 3).trim() ?? '';
+    if (HUMAN_ACT.test(field('rule'))) errors.push(`example decision "${m[2]}" (${m[1]}) has a rule that creates a future human act or restates the guard: a root rule removes questions (a permission is \`allow\`/\`go\`, never a decision)`);
+    for (const opt of field('options').split(' · ').filter(Boolean)) {
+      if (!/\balso decides\b/.test(opt)) errors.push(`example decision "${m[2]}" (${m[1]}): option "${opt.split(/\s+→/)[0].trim()}" names no other case it decides (\`; also decides <case>\`)`);
+    }
+  }
+  return errors;
+}
+
+// Findings read as sentences first, the machine line last (FASE-B §3.6, B-7): a full finding says
+// what it is (title), the problem (why), the fix, and what happens if it is skipped; its Key closes it.
+export function checkFindingExamples(text) {
+  const errors = [];
+  const lines = text.replace(/\r\n?/g, '\n').split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const m = /^(\s*)- \*\*\[P[0-3]\]\[[^\]]+\]\[([^\]]+)\][^*]*\] (.*)\*\*\s*$/.exec(lines[i]);
+    if (!m) continue;
+    const fields = [];
+    for (let j = i + 1; j < lines.length && lines[j].search(/\S/) > m[1].length && /^\s+- /.test(lines[j]); j++) {
+      const f = /^\s+- (fix|why|if skipped|basis|Key):/.exec(lines[j]);
+      if (f) fields.push(f[1]);
+    }
+    if (!fields.includes('if skipped')) errors.push(`example finding "${m[3]}" (${m[2]}) lacks if skipped (what happens if it is not fixed)`);
+    if (fields.length && fields[fields.length - 1] !== 'Key') errors.push(`example finding "${m[3]}" (${m[2]}): Key is not its last field (sentences first, the machine line last)`);
   }
   return errors;
 }
@@ -218,6 +259,12 @@ export function validate(skillsDir) {
       const reach = new Set([...hintModes, ...named(raw)]);
       for (const m of [...reach]) if (existsSync(join(modesDir, `${m}.md`))) for (const n of named(readFileSync(join(modesDir, `${m}.md`), 'utf8'))) reach.add(n);
       for (const m of [...modes].sort()) if (hintModes.length && !reach.has(m)) err(skill, `mode "${m}" is unreachable: not typed in argument-hint, not named by SKILL.md or by a mode it names`);
+      // A mode the hint does not type is reached through the route: an example that types it teaches a verb that is gone.
+      for (const file of hintModes.length ? [...scanFiles, join(root, 'README.md')].filter(existsSync) : []) {
+        for (const t of readFileSync(file, 'utf8').matchAll(new RegExp(`\`/${skill} ([a-z][a-z-]*)`, 'g'))) {
+          if (modes.has(t[1]) && !hintModes.includes(t[1])) err(skill, `${file.slice(root.length + 1)}: \`/${skill} ${t[1]}\` types a mode the argument-hint does not; write the request as a goal (\`/${skill} fix G-001\`)`);
+        }
+      }
     }
 
     // 4. Mode dependency agreement: a mode file may not cite a reference it does not declare. A mode
@@ -250,7 +297,8 @@ export function validate(skillsDir) {
     // 4b. Worked examples match the Decision template (checkDecisionExamples).
     if (existsSync(modesDir)) {
       for (const file of readdirSync(modesDir).filter((f) => f.endsWith('.md'))) {
-        for (const e of checkDecisionExamples(readFileSync(join(modesDir, file), 'utf8'))) err(skill, `modes/${file} ${e}`);
+        const text = readFileSync(join(modesDir, file), 'utf8');
+        for (const e of [...checkDecisionExamples(text), ...checkRootDecisions(text), ...checkFindingExamples(text)]) err(skill, `modes/${file} ${e}`);
       }
     }
 

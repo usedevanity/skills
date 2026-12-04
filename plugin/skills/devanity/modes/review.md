@@ -42,7 +42,7 @@ The diff adds a permission check with no test.
 ### Verdict BLOCK
 
 ### Your move
-Add the allow/deny tests (`/devanity improve G-001`), then answer G-003: `/devanity decide G-003 accept`.
+Add the allow/deny tests (`/devanity fix G-001`), then answer G-003: `/devanity decide G-003 accept`.
 
 ### Summary
 New `canDelete()` gate on the delete route: permission behavior altered (high-risk class) with no test. Reviewed 3/3 changed files.
@@ -53,9 +53,10 @@ Deep (high-risk domain) · check: `pnpm test --filter auth` → 12 passed, no si
 ### Required fixes
 - **[P0][dominant][G-001][verification-loop][enforcement] Permission gate altered with no test**
   - fix: add allow/deny unit tests to the auth suite the CI test job already runs  ·  src/auth/canDelete.ts:42
-  - Key: src/auth/canDelete.ts:canDelete:verification-loop:missing-test
   - why: `canDelete` added, no test touched; a refactor could silently open the delete route, and human review is the only sensor (spanning).
+  - if skipped: a later refactor that inverts the owner check lets any signed-in user delete another's records, and CI stays green.
   - basis: checked: a test-only addition, two deterministic cases in a suite CI already runs; no new dependency, phase, config or boundary (de minimis, named).
+  - Key: src/auth/canDelete.ts:canDelete:verification-loop:missing-test
 
 ### Suggested improvements
 - [P2][trade][G-002][boundary-integrity][enforcement] Delete route imports the DB client directly — Key: src/routes/delete.ts:handler:boundary-integrity:layer-bypass
@@ -63,10 +64,10 @@ Deep (high-risk domain) · check: `pnpm test --filter auth` → 12 passed, no si
 ### Decisions
 - **[DECIDE][blocking][G-003][acceptance] Accept the delete gate's residual risk once tested?**
   - axis: auth × gate-residual-risk
-  - rule: a permission gate ships with its tests and a recorded acceptance of the residual risk.
+  - rule: a permission gate is done when its allow and deny cases are tested; whether its callers reach it is left to review.
   - derivation: none applies.
   - context: high-risk class, guarded today only by human review · anchors G-001
-  - options: decline → BLOCK stays · accept → PASS_WITH_ACCEPTED_RISK once tested, with who, what, why, expiry and any compensating control recorded.
+  - options: decline → BLOCK stays; also decides that the next gate in `src/auth` needs a caller-sweep test before it ships · accept → PASS_WITH_ACCEPTED_RISK once tested, with who, what, why, expiry and any compensating control recorded; also decides that `canArchive` ships on its allow/deny tests alone.
   - recommendation: accept, p=0.7; with the tests landed the residual is reviewer coverage of callers, small and named.
   - if undecided: the verdict stays BLOCK and re-fires on the next review of this diff.
 

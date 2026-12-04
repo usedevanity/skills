@@ -29,7 +29,7 @@ A signal that recurs becomes structure. Cite the records behind every count; nev
 
 Every promotion takes exactly one lane:
 
-- **a · fix.** A dominant, reversible fix outside the high-risk class: route it as `/devanity improve <Key>`, which asks before writing because you routed it (`modes/improve.md`); unattended, the autonomy envelope decides.
+- **a · fix.** A dominant, reversible fix outside the high-risk class: route it as the request `/devanity fix <Key>` (the route reaches `modes/improve.md`), which asks before writing because you routed it; unattended, the autonomy envelope decides.
 - **b · propose and stop.** Tightening a guardrail (a declared check, enforcement on, a stricter threshold, a contract field) creates blocks, so it is a trade: render the patch under its `trade` decision. This run never writes the map, hooks or CI.
 - **c · never.** Nothing here loosens a verifier: no threshold raised, check removed, suppression widened, tier lowered or test weakened. Evidence that a verifier is wrong (false blocks above 5%) goes to the human as a finding, never as a patch.
 
@@ -63,7 +63,7 @@ b · unmeasured 3× on src/sync/** (`unmeasured` events beside the proofs of C-2
   - rule: a path with repeated unmeasured proofs declares the CI check narrowed to it.
   - derivation: tried the map: `src/sync/**` declares no `check`, so nothing decides it.
   - context: three `VERIFIED` claims no declared check measured (lane b) · anchors src/sync/**:check:verification-loop:no-declared-check
-  - options: declare → `"src/sync/**": { "check": "npm test -- src/sync" }` is proposed for its PR · defer → dormant, worth doing at the next unmeasured claim.
+  - options: declare → `"src/sync/**": { "check": "npm test -- src/sync" }` is proposed for its PR; also decides that `src/jobs/**`, unmeasured twice, is next · defer → dormant, worth doing at the next unmeasured claim; also decides that a `VERIFIED` on `src/sync` keeps meaning nothing measured it.
   - recommendation: declare, p=0.8; the command is the CI test step narrowed to the path.
   - if undecided: re-fires on the next debt run.
 a · src/api/search.ts:14, deferred 7 months ago, top hotspot (38 commits × 260 lines)

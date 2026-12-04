@@ -27,7 +27,7 @@ A surface is one file; for JSDoc/TSDoc, one file's doc blocks, whose claims tag 
 - No surfaces at all does not end the run: each rule in force with no agent-legible home and no enforcement is a finding. The absence bounds the syndromes, never reconciliation or severity.
 - Run `node "${CLAUDE_PLUGIN_ROOT}/scripts/surfaces.mjs"` and cite it, never a hand count. It lists each surface with when it is paid (always, scoped, on demand) and each path or package script it names that resolves nowhere: a claim-diff finding, unless its line names it as one to look for or another repository's. CI fails one that held, broken on an unchanged always-on or scoped line, unless the PR says `reference-change:`.
 - `### Surfaces found / reviewed` lists every surface the Deep baseline discovers as `reviewed` (enforced or prose-only, with the load class and bytes `surfaces.mjs` measured) or `absent`. One missing from the list is a defect of the run; the verdict is owed only when every one is dispositioned.
-- A fix inside one surface runs as `/devanity improve <path>`, and so does one that writes a missing home: its `fix:` names the new file's path, which its Key carries. One that edits a second file runs as `/devanity improve <Key>`.
+- A fix inside one surface runs as `/devanity fix <path>`, and so does one that writes a missing home: its `fix:` names the new file's path, which its Key carries. One that edits a second file runs as `/devanity fix <Key>`.
 
 ## Steps
 
@@ -89,7 +89,7 @@ A ratchet freezes the legacy in a baseline and fails only what gets worse. Propo
 ### Do-not-touch without approval
 ### Map proposal             the whole devanity.rules.json with evidence per field, or `none — the map already reflects this audit`
 ### Ratchets                 one finding each, or `none — <reason>`
-### First safe improvement   a runnable `/devanity improve <ref>`; it ends the report
+### First safe improvement   a runnable `/devanity fix <ref>` (the route reaches `modes/improve.md`); it ends the report
 ```
 
 ## Example
@@ -134,41 +134,35 @@ Reversibility present · totals computed on read, never stored
 ### Required fixes
 - **[P0][dominant][G-001][verification-loop][enforcement] Float arithmetic on money in `sumLineItems`**
   - fix: integer cents, plus a test in the suite CI already runs  ·  src/payments/totals.ts:31
-  - Key: src/payments/totals.ts:sumLineItems:verification-loop:float-money
   - why: `10.10+20.20+30.30 !== 60.6` and no test covers it: billing drift.
+  - if skipped: an order of three items at 10.10, 20.20 and 30.30 is charged 60.599999… and the refund of it fails to match.
   - basis: checked: the failing case becomes the test; no API change; one deterministic case in a suite CI already runs (de minimis, named).
+  - Key: src/payments/totals.ts:sumLineItems:verification-loop:float-money
 - **[P1][trade][G-002][executable-spec][enforcement] "money integers" rule unenforced**
   - fix: a lint rule banning float literals in `src/payments/**`, wired into CI  ·  CLAUDE.md:31
-  - Key: CLAUDE.md:money-rule:executable-spec:prose-only
   - why: CLAUDE.md states the rule and nothing fails when it is broken; G-001 is that break, shipped.
+  - if skipped: the next tax or discount helper in `src/payments` multiplies a float again, and only a customer notices.
   - basis: trade: no installed rule decides it, so it needs a plugin, cost unpriced; whether the rule is durable intent is G-004.
+  - Key: CLAUDE.md:money-rule:executable-spec:prose-only
 
 ### Suggested improvements
 none
 
 ### Decisions
-- **[DECIDE][blocking][G-003][acceptance] Authorize a write to the money path to fix G-001?**
-  - axis: payments × write-authority
-  - rule: a change that alters billing arithmetic needs a recorded human decision before any write.
-  - derivation: none applies.
-  - context: `sumLineItems` alters billing arithmetic (high-risk class) · anchors G-001
-  - options: authorize → the patch `/devanity improve G-001` proposes is applied under `/devanity allow src/payments/**` · decline → G-001 stays open.
-  - recommendation: authorize, p=0.8; a known failing case, and the fix is smaller than the exposure.
-  - if undecided: the P0 re-fires on the next audit.
 - **[DECIDE][blocking][G-004][rule] Is "money integers" a contract worth a gate?**
   - axis: payments × money-representation
   - rule: money is integer cents.
   - derivation: none applies.
   - context: the rule is prose only · anchors G-002
-  - options: enforce → `/devanity improve G-002` · demote → rewrite the line as guidance, close G-002 · defer → dormant, worth doing when the next money bug lands.
+  - options: enforce → G-002's lint gate; also decides that `applyDiscount` returns cents too · demote → the line becomes guidance, G-002 closes; also decides that a float total in a new helper ships · defer → dormant, worth doing when the next money bug lands; also decides nothing until then.
   - recommendation: enforce, p=0.7; G-001 is the prose rule failing once already.
   - if undecided: re-surfaces on the next audit.
 
 ### Suggested sequence
-G-001 once G-003 authorizes it; then G-002 per G-004.
+G-001 once a human permits the write (`/devanity allow src/payments/**`, a permission, not a decision); then G-002 per G-004.
 
 ### Do-not-touch without approval
-Anything altering the billing path, `sumLineItems` included (G-003).
+Anything altering the billing path, `sumLineItems` included: high-risk, written only under `/devanity allow src/payments/**` or the `go` of its change.
 
 ### Map proposal
 `{ "version": 1, "paths": { "src/payments/**": { "tier": "high-risk", "check": "pnpm test --filter payments", "purpose": "order totals, refunds and payment capture", "invariants": ["money is integer cents"] } } }`
@@ -177,12 +171,13 @@ Evidence: tier, G-001 (billing arithmetic); check, the command the CI test job r
 ### Ratchets
 - **[P2][trade][G-005][pattern-hygiene][enforcement] Function complexity unbounded in `src/payments`**
   - fix: ESLint `complexity: ["error", 12]` in the existing eslint.config.js, today's two offenders in ESLint bulk suppressions, run by the CI lint job  ·  eslint.config.js:1
-  - Key: eslint.config.js:complexity:pattern-hygiene:complexity-ratchet
   - why: over 61 functions, median 3, p90 8, max 19; a limit of 12 reports only `sumLineItems` and `applyRefund`, both in the top hotspots.
+  - if skipped: the next branch added to `applyRefund` lands unreviewed for complexity, in the file that already changes most.
   - basis: trade: the rule joins an existing config, but the suppressions file is a new config surface.
+  - Key: eslint.config.js:complexity:pattern-hygiene:complexity-ratchet
 
 ### First safe improvement
-`/devanity improve G-001`: high-risk class, so it proposes the patch and stops at G-003.
+`/devanity fix G-001`: high-risk class, so it proposes the patch and stops for the permission.
 ```
 
 ## Example: instruction scope
@@ -226,14 +221,16 @@ Understandability BAD · every other Foundation NOT_RELEVANT: the scope holds no
 ### Required fixes
 - **[P1][dominant][G-001][instruction-hygiene][prose] `CLAUDE.md` grown into a manual, with a stale command**
   - fix: cut it to what only Claude needs, each removed block replaced by a pointer to its home  ·  CLAUDE.md:88
-  - Key: CLAUDE.md:Testing:instruction-hygiene:manual-growth
   - why: claim diff: CLAUDE.md:88 runs `npm run test:unit`, which package.json does not define; lines 210–370 repeat README.md's setup. 412 lines against the 200-line bound.
+  - if skipped: every session pays the 412 lines, and the next one told to run the unit tests runs a script that does not exist.
   - basis: checked: every removed block has a home (README.md, or AGENTS.md after G-002); one file; no rule dropped.
+  - Key: CLAUDE.md:Testing:instruction-hygiene:manual-growth
 - **[P1][dominant][G-002][instruction-hygiene][prose] No home Codex reads for the rules in force**
   - fix: create `AGENTS.md` holding the four cross-tool rules of CLAUDE.md:12–30  ·  AGENTS.md (new)
-  - Key: AGENTS.md:(new):instruction-hygiene:missing-home
   - why: README.md:5 names Codex, which reads AGENTS.md and never CLAUDE.md: its sessions run with none of the rules.
+  - if skipped: a Codex session commits to `main` directly, the rule CLAUDE.md:14 forbids, and nothing told it.
   - basis: checked: one new file whose content exists; propagation, not an empty axis (`reference/quality.md`, Basis-form).
+  - Key: AGENTS.md:(new):instruction-hygiene:missing-home
 
 ### Suggested improvements
 none
@@ -251,5 +248,5 @@ none — no surface's rule differs from the defaults
 none — no gate in this stack decides instruction bloat
 
 ### First safe improvement
-`/devanity improve AGENTS.md`: creates the missing home G-002 names.
+`/devanity fix AGENTS.md`: creates the missing home G-002 names.
 ```
