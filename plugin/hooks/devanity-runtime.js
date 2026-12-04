@@ -265,6 +265,9 @@ function allowArgs(text) {
   for (const flag of [/^--standing(?:\s+|$)/, /(?:^|\s+)--standing$/]) {
     if (flag.test(glob)) { standing = true; glob = glob.replace(flag, '').trim(); }
   }
+  // `<glob>` is the placeholder a block prints when it cannot name the path: typed as it stands,
+  // it names nothing.
+  if (/^<glob>/.test(glob)) glob = '';
   return { glob, standing };
 }
 

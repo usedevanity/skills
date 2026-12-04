@@ -302,12 +302,9 @@ function evaluate(payload, env) {
     // the end-of-session summary can list it. `by: agent` marks who queued it; it authorizes nothing.
     if (enforce && auth.autonomous && f.pending) {
       const all = ledger.decisions(root);
-      // One request per area, while it is still asked: the same file again, or another file of the
-      // same map entry, adds nothing; anything else is its own request, so whatever stays blocked
-      // stays listed.
-      const sameArea = (d) => d.path === f.pending.path || (d.scope && d.scope === f.pending.scope);
-      const exists = all.some((d) => d.status === 'pending' && ledger.isGrant(d) && typeof d.path === 'string'
-        && sameArea(d) && ledger.stillAsked(root, d, rules.globToRegExp));
+      // One request per file that asked, once: the listings group them by area (`scope`), and a
+      // file stays listed until a human decision covers that very file.
+      const exists = all.some((d) => d.status === 'pending' && ledger.isGrant(d) && d.path === f.pending.path);
       // Never append over an id something holds: the latest record per id wins, so it would revoke
       // a human's decision or rewrite a question in silence.
       let id = f.pending.id;

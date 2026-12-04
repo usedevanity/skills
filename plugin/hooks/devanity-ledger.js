@@ -130,18 +130,22 @@ function humanDecisionFor(cwd, rel, globToRegExp) {
 function isGrant(d) {
   return d.act === 'grant' || (typeof d.path === 'string' && d.path !== '' && !d.question);
 }
-// A request stands for its area (`scope`: the map entry the guard blocked under, else its path),
-// and is met only when a human decision in scope covers that area: a grant narrower than what was
-// asked leaves the rest asked, and a grant that lapses or is refused brings the request back.
-function stillAsked(cwd, d, globToRegExp) {
-  return !humanDecisionFor(cwd, typeof d.scope === 'string' && d.scope ? d.scope : d.path, globToRegExp);
-}
 // What a human owes this repository: the questions to answer, and the permissions still asked.
+// A request is one file that asked (`path`), under the area it was blocked for (`scope`: its map
+// entry, else the file). It is met exactly when a human decision in scope covers that file, and
+// asked again when that decision lapses or is refused: no glob is ever compared with a glob, so
+// what stays blocked stays listed. A human reads requests by area: `areas` groups them.
 function owed(cwd, globToRegExp) {
   const pending = pendingDecisions(cwd);
+  const grants = pending.filter((d) => isGrant(d) && !humanDecisionFor(cwd, d.path, globToRegExp));
+  const byArea = new Map();
+  for (const d of grants) {
+    const area = (typeof d.scope === 'string' && d.scope) || (typeof d.path === 'string' && d.path) || '?';
+    byArea.set(area, [...(byArea.get(area) || []), d]);
+  }
   return {
     questions: pending.filter((d) => !isGrant(d)),
-    grants: pending.filter((d) => isGrant(d) && stillAsked(cwd, d, globToRegExp)),
+    areas: [...byArea].map(([area, requests]) => ({ area, requests })),
   };
 }
 
@@ -407,7 +411,7 @@ function cli(argv) {
 module.exports = {
   CONTRACT_PHASES, KINDS,
   DECISION_TTL_MS, append, contracts, decisions, expiredContracts, humanDecisionFor, isGrant, labelOf, ledgerDir,
-  openContract, openContracts, owed, pendingDecisions, prune, read, stats, stillAsked,
+  openContract, openContracts, owed, pendingDecisions, prune, read, stats,
 };
 
 if (require.main === module) {

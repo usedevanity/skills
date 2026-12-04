@@ -84,8 +84,8 @@ function respond(intent) {
 function pendingList(cwd) {
   // A question and a permission are owed in different ways: one is answered with `decide`, the
   // other granted with `allow`. Listed apart, so nobody is asked to choose where there is no choice.
-  const { questions: pending, grants } = ledger.owed(cwd, rulesMod.globToRegExp);
-  if (!pending.length && !grants.length) return 'DEVANITY PENDING: none.';
+  const { questions: pending, areas } = ledger.owed(cwd, rulesMod.globToRegExp);
+  if (!pending.length && !areas.length) return 'DEVANITY PENDING: none.';
   // What the one who decides needs: the question and its options when an agent asked one, and what
   // the path guards (from the map) when the guard queued it.
   const root = rt.gitToplevel(cwd) || cwd;
@@ -112,20 +112,21 @@ function pendingList(cwd) {
   const provisional = pending.filter((d) => d.provisional === true).length;
   const asked = !pending.length ? 'DEVANITY PENDING: no question waiting.'
     : `DEVANITY PENDING: ${pending.length} question(s) waiting for a human (answer one with \`/devanity decide <id> <option>\`${provisional ? `; \`/devanity accept [--except <id> <option>, …]\` answers the ${provisional} provisional with their recommendation` : ''}):\n${lines.join('\n')}`;
-  if (!grants.length) return asked;
-  // What the one who allows needs: the area the command will name, the file that asked, and what
-  // the map says the area is.
-  const requests = grants.map((d) => {
-    const path = str(d.path);
-    const rule = !loaded.errors.length ? rulesMod.ruleFor(loaded.rules, path) : null;
-    const area = str(d.scope) || path || '?';
+  if (!areas.length) return asked;
+  // What the one who allows needs: the area the command will name, the files still blocked under
+  // it, and what the map says the area is.
+  const few = (xs, max) => `${xs.slice(0, 5).map((x) => rt.clip(x, max)).join(', ')}${xs.length > 5 ? ', …' : ''}`;
+  const requests = areas.map(({ area, requests: rs }) => {
+    const d = rs[0];
+    const files = rs.map((r) => str(r.path)).filter((p) => p && p !== area);
+    const rule = !loaded.errors.length && str(d.path) ? rulesMod.ruleFor(loaded.rules, str(d.path)) : null;
     const detail = [
       rule && str(rule.purpose) && `    what it is: ${rt.clip(rule.purpose, 160)}`,
       rule && Array.isArray(rule.invariants) && rule.invariants.length && `    never changes: ${rule.invariants.slice(0, 3).map((v) => rt.clip(rulesMod.invariantText(v), 160)).join('; ')}${rule.invariants.length > 3 ? '; …' : ''}`,
     ].filter(Boolean);
-    return [`- ${rt.clip(area, 120)}${area !== path ? `  asked for: ${rt.clip(path, 120)}` : ''}  id: ${rt.clip(d.id, 40)}  queued by: ${rt.clip(str(d.by) || '?', 20)}  at: ${rt.clip(str(d.ts) || '?', 30)}`, ...detail].join('\n');
+    return [`- ${rt.clip(area, 120)}${files.length ? `  asked for: ${few(files, 120)}` : ''}  id: ${few(rs.map((r) => r.id), 40)}  queued by: ${rt.clip(str(d.by) || '?', 20)}  at: ${rt.clip(str(d.ts) || '?', 30)}`, ...detail].join('\n');
   });
-  return `${asked}\nDEVANITY PERMISSIONS ASKED: ${grants.length} (a human allows edits with \`/devanity allow <glob> [--standing]\`; \`/devanity decide <id> no\` declines one):\n${requests.join('\n')}`;
+  return `${asked}\nDEVANITY PERMISSIONS ASKED: ${areas.length} (a human allows edits with \`/devanity allow <glob> [--standing]\`; \`/devanity decide <id> no\` declines one):\n${requests.join('\n')}`;
 }
 
 // `/devanity decide <id> <option> [--path <glob>]`. An unknown id must name what it authorizes.
@@ -158,8 +159,7 @@ function decideAll(args, cwd, sessionId, opts = {}) {
 // It is `decide` with a `yes` under an `A-` id, so the one writer of by:'human' stays one.
 function allow(args, cwd, sessionId) {
   const { glob, standing } = rt.allowArgs(args);
-  // `<glob>` is the placeholder a block prints when it cannot name the path: typed as it stands, it is not a grant.
-  if (!glob || /^<[^>]*>/.test(glob)) return 'DEVANITY ALLOW: usage is `/devanity allow <glob> [--standing]`.';
+  if (!glob) return 'DEVANITY ALLOW: usage is `/devanity allow <glob> [--standing]`.';
   // One id per glob: the ledger folds records by id, so a second glob under an id already taken
   // would replace the first grant's path and revoke it without a word.
   const base = `A-${glob.split('/')[0].replace(/\.[^.]+$/, '').replace(/[^A-Za-z0-9_-]+/g, '-') || 'path'}`;
@@ -280,7 +280,7 @@ function status(cwd) {
   const c = ledger.openContract(cwd);
   const change = c ? `${c.id} in ${c.phase}${c.intent ? ` (${String(c.intent).replace(/\s+/g, ' ').trim()})` : ''}` : 'none';
   const owed = ledger.owed(cwd, rulesMod.globToRegExp);
-  return `DEVANITY STATUS: state ${state}; open change: ${change}; pending decisions: ${owed.questions.length}; permissions asked: ${owed.grants.length}.`;
+  return `DEVANITY STATUS: state ${state}; open change: ${change}; pending decisions: ${owed.questions.length}; permissions asked: ${owed.areas.length}.`;
 }
 
 // Every human prompt is one attention event (A0.1): its type, its size and the change it lands in.

@@ -122,15 +122,14 @@ function changeContext(cwd, payload = {}) {
 // the change, and the last one ever dropped for size.
 function queueContext(cwd) {
   // Questions and permissions apart: one is answered with `decide`, the other granted with `allow`.
-  const { questions: pending, grants } = ledger.owed(cwd, rulesMod.globToRegExp);
+  const { questions: pending, areas } = ledger.owed(cwd, rulesMod.globToRegExp);
   const lines = [];
   if (pending.length) {
     const named = pending.slice(0, 5).map((d) => `${clip(d.id, 30)} (${clip(d.question, 60) || 'no question'})`).join(', ');
     lines.push(`Pending human decisions (${pending.length}): ${named}${pending.length > 5 ? ', …' : ''}. Record one with /devanity decide <id> <option>.`);
   }
-  if (grants.length) {
-    const areas = grants.map((d) => clip((typeof d.scope === 'string' && d.scope) || d.path, 60) || '?');
-    lines.push(`Permissions asked (${grants.length}): ${areas.slice(0, 5).join(', ')}${grants.length > 5 ? ', …' : ''}. A human grants one with /devanity allow <glob>.`);
+  if (areas.length) {
+    lines.push(`Permissions asked (${areas.length}): ${areas.slice(0, 5).map((a) => clip(a.area, 60)).join(', ')}${areas.length > 5 ? ', …' : ''}. A human grants one with /devanity allow <glob>.`);
   }
   return lines.join('\n');
 }

@@ -177,7 +177,7 @@ describe('the edges of a permission', () => {
 
   test('whatever the path looks like, typing the command the block names lifts that block and no other', async () => {
     // [the area blocked, a sibling the same words could be mistaken for]
-    for (const [area, sibling] of [['notes --draft', 'notes'], ['my  docs', 'my docs'], ['x --standing y', 'x y'], ['--y', 'y']]) {
+    for (const [area, sibling] of [['notes --draft', 'notes'], ['my  docs', 'my docs'], ['x --standing y', 'x y'], ['--y', 'y'], ['<gen>', 'gen']]) {
       const d = repo();
       writeFileSync(join(d, 'devanity.rules.json'), JSON.stringify({ version: 1, paths: { [`${area}/**`]: { tier: 'high-risk' }, [`${sibling}/**`]: { tier: 'high-risk' } } }));
       for (const p of [area, sibling]) { mkdirSync(join(d, p), { recursive: true }); writeFileSync(join(d, p, 'a.md'), 'a\n'); }
@@ -251,7 +251,15 @@ describe('the edges of a permission', () => {
     await say(d, '/devanity allow billing/x.py');
     assert.match((await say(d, '/devanity status')).stdout, /permissions asked: 1\./, 'the request stands for billing/**: a grant on one file leaves the area asked');
     assert.equal((await tryEdit(d, 'billing/y.py', {}, env)).code, 2);
-    assert.equal(ledger.pendingDecisions(d).length, 1, 'and the area, still asked, is not asked twice');
+    assert.match((await say(d, '/devanity status')).stdout, /permissions asked: 1\./, 'and the area, still asked, is listed once');
+    assert.match((await say(d, '/devanity pending')).stdout, /- billing\/\*\*  asked for: billing\/y\.py  /, 'naming the file still blocked, not the one already granted');
+    // A glob that reads like the area but does not reach the file leaves it asked; so does answering another file's request by id.
+    mkdirSync(join(d, 'billing', 'sub')); writeFileSync(join(d, 'billing', 'sub', 'deep.py'), 'a\n');
+    for (let k = 0; k < 3; k++) await tryEdit(d, 'billing/sub/deep.py', {}, env);
+    await say(d, '/devanity allow billing/*');
+    assert.equal((await tryEdit(d, 'billing/sub/deep.py', {}, env)).code, 2);
+    assert.match((await say(d, '/devanity pending')).stdout, /- billing\/\*\*  asked for: billing\/sub\/deep\.py  /);
+    assert.equal(ledger.pendingDecisions(d).filter((x) => x.path === 'billing/sub/deep.py').length, 1, 'one record per file, however often it is tried');
     assert.ok((await say(d, '/devanity pending')).stdout.includes('billing/**'));
     await say(d, '/devanity allow billing/**');
     assert.match((await say(d, '/devanity status')).stdout, /permissions asked: 0\./);
@@ -296,14 +304,16 @@ describe('the edges of a permission', () => {
     assert.match((await say(d, '/devanity status')).stdout, /permissions asked: 1\./);
   });
 
-  test('an unattended session queues one request per area, and every surface counts the same', async () => {
+  test('an unattended session queues each file that asked once, and every surface counts areas the same', async () => {
     const d = repo();
     const env = baseEnv({ DEVANITY_AUTONOMOUS: '1' });
     writeFileSync(join(d, 'billing', 'y.py'), 'a\n');
     for (const f of ['ops/hooks/x.py', 'ops/scripts/x.py', 'billing/x.py', 'billing/x.py', 'billing/y.py']) assert.equal((await tryEdit(d, f, {}, env)).code, 2);
     const asked = ledger.pendingDecisions(d);
-    assert.deepEqual(asked.map((x) => x.scope).sort(), ['billing/**', 'ops/hooks/**', 'ops/scripts/**'], 'a second area under the same first segment is asked too; a second file of one area is not');
-    assert.equal(new Set(asked.map((x) => x.id)).size, 3);
+    assert.deepEqual(asked.map((x) => x.path).sort(), ['billing/x.py', 'billing/y.py', 'ops/hooks/x.py', 'ops/scripts/x.py'], 'one record per file that asked, once');
+    assert.equal(new Set(asked.map((x) => x.id)).size, 4);
+    // Three areas: a second area under the same first segment is its own; a second file of one area is not.
+    assert.match((await say(d, '/devanity pending')).stdout, /- billing\/\*\*  asked for: billing\/x\.py, billing\/y\.py  /);
     assert.match((await say(d, '/devanity status')).stdout, /permissions asked: 3\./);
     assert.match((await say(d, '/devanity pending')).stdout, /DEVANITY PERMISSIONS ASKED: 3 /);
     const start = await run(INJECT, { input: JSON.stringify({ hook_event_name: 'SessionStart', source: 'startup', cwd: d }), cwd: d, args: ['SessionStart'] });
