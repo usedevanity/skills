@@ -50,6 +50,14 @@
           "from": [
             "G-001"
           ]
+        },
+        {
+          "id": "P-002",
+          "rule": "um pedido é um arquivo que uma sessão desassistida tentou escrever e foi bloqueada; enquanto pendente, aparece na lista sempre que nenhuma decisão humana em vigor cobre aquele arquivo, e a lista agrupa os pedidos pela área do mapa.",
+          "kind": "rule",
+          "from": [
+            "G-003"
+          ]
         }
       ]
     },
