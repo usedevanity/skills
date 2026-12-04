@@ -71,11 +71,16 @@ function ruleWithProtected(loaded, rel) {
 // A path as the filesystem will resolve it: the deepest existing ancestor through realpath, the rest
 // appended. A link inside the tree (or a worktree outside it) never hides where a write lands.
 function realish(abs, hops = 0) {
-  // Component by component: a link is followed even when what it points at does not exist yet (a
-  // dangling link is where a write would create the file); the missing rest is appended as named.
-  const parts = path.resolve(abs).split(path.sep).filter(Boolean);
-  let cur = path.parse(path.resolve(abs)).root;
+  // Component by component, as the kernel walks it: a link is followed where it appears, even when
+  // what it points at does not exist yet (a dangling link is where a write would create the file),
+  // and a `..` climbs from where the walk has landed, never from the name (`l/..` after a link `l`
+  // is the link target's parent). The missing rest is appended as named. `abs` must be absolute and
+  // unnormalized: path.resolve or path.join would cancel `l/..` before the link is seen.
+  const parts = String(abs).split(path.sep).filter(Boolean);
+  let cur = path.parse(String(abs)).root || path.sep;
   for (let k = 0; k < parts.length; k++) {
+    if (parts[k] === '.') continue;
+    if (parts[k] === '..') { cur = path.dirname(cur); continue; }
     const next = path.join(cur, parts[k]);
     let st;
     try { st = fs.lstatSync(next); } catch (e) { return path.join(next, ...parts.slice(k + 1)); }
@@ -83,7 +88,7 @@ function realish(abs, hops = 0) {
       if (hops > 40) return path.join(next, ...parts.slice(k + 1));   // a loop: the write fails at the filesystem
       let to;
       try { to = fs.readlinkSync(next); } catch (e) { return path.join(next, ...parts.slice(k + 1)); }
-      return realish(path.join(path.resolve(cur, to), ...parts.slice(k + 1)), hops + 1);
+      return realish([path.isAbsolute(to) ? to : cur + path.sep + to, ...parts.slice(k + 1)].join(path.sep), hops + 1);
     }
     cur = next;
   }
@@ -156,13 +161,20 @@ function writtenPaths(command) {
       }
     } else if (cmd === 'ln') {
       // A link to a guarded path is write access to it: the link and what it points at are both
-      // judged. A symbolic target is relative to the link's directory.
+      // judged. A symbolic target is relative to the link's directory (to here with -r); joined
+      // unnormalized, so checkPath walks a `..` from where a link in it lands. One source and no
+      // -t leaves the destination ambiguous (a directory, or the link's name): both are judged.
       const { sources, dest } = rules.copyTargets(args);
-      const symbolic = args.some((a) => /^-[a-zA-Z]*s/.test(a) || a === '--symbolic');
+      const flags = args.filter((a) => /^-[a-zA-Z]+$/.test(a)).join('');
+      const symbolic = /s/.test(flags) || args.includes('--symbolic');
+      const relative = /r/.test(flags) || args.includes('--relative');
+      const intoDir = args.some((a) => a === '-t' || a.startsWith('--target-directory')) || sources.length > 1 || (dest || '').endsWith('/');
       if (dest) out.add(dest);
       for (const src of sources) {
-        out.add(symbolic && !path.posix.isAbsolute(src) && dest ? path.posix.join(/\.[A-Za-z0-9]+$|\/$/.test(dest) || sources.length < 2 ? path.posix.dirname(dest) : dest, src) : src);
-        if (dest && (sources.length > 1 || dest.endsWith('/'))) out.add(path.posix.join(dest, path.posix.basename(src)));
+        if (dest && intoDir) out.add(`${dest.replace(/\/+$/, '')}/${path.posix.basename(src)}`);
+        if (!symbolic || relative || path.posix.isAbsolute(src) || !dest) { out.add(src); continue; }
+        const dirs = intoDir ? [dest] : [path.posix.dirname(dest), dest];
+        dirs.forEach((dir) => out.add(`${dir.replace(/\/+$/, '')}/${src}`));
       }
     } else if (cmd === 'dd') {
       args.filter((a) => a.startsWith('of=')).forEach((a) => out.add(a.slice(3)));
@@ -350,8 +362,9 @@ function evaluate(payload, env) {
   const ledgerReal = (() => { const dir = ledger.ledgerDir(root); return dir ? realish(dir) : null; })();
   const protectedFiles = ledgerReal ? [...ledger.KINDS.map((k) => path.join(ledgerReal, `${k}.jsonl`)), path.join(realRoot, rules.FILE)] : [path.join(realRoot, rules.FILE)];
   const checkPath = (target, via, resolvedOnce) => {
-    const abs = path.isAbsolute(target) ? target : path.join(cwd, target);
-    const resolved = realish(abs);
+    const raw = path.isAbsolute(target) ? target : cwd + path.sep + target;   // unnormalized, for realish
+    const abs = path.normalize(raw);
+    const resolved = realish(raw);
     // The ledger lives in the common git dir, which a linked worktree or a link can name from
     // anywhere: judged by where the write lands, before any reading relative to the tree.
     if ((ledgerReal && (resolved === ledgerReal || resolved.startsWith(ledgerReal + path.sep))) || sameFileAsProtected(resolved, protectedFiles)) {

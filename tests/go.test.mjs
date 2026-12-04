@@ -488,3 +488,32 @@ describe('go: what the fourth verifier round broke (links, aliases, phrases)', (
     }
   });
 });
+
+describe('go: what the fifth verifier round broke (`..` after a link)', () => {
+  const write = (d, file_path) => run(GUARD, { input: JSON.stringify({ hook_event_name: 'PreToolUse', session_id: 's1', cwd: d, tool_name: 'Write', tool_input: { file_path } }), cwd: d });
+  const bashIn = (d, command) => run(GUARD, { input: JSON.stringify({ hook_event_name: 'PreToolUse', session_id: 's1', cwd: d, tool_name: 'Bash', tool_input: { command } }), cwd: d });
+  test('a `..` after a link climbs from where the link lands, as the kernel does, not from its name', async () => {
+    const d = repo();
+    const { symlinkSync } = await import('node:fs');
+    mkdirSync(join(d, '.git', 'devanity'), { recursive: true });
+    mkdirSync(join(d, 'other'));
+    symlinkSync(join('..', 'other'), join(d, 'src', 'l'));
+    for (const rest of ['.git/devanity/decisions.jsonl', 'devanity.rules.json', 'billing/x.py']) {
+      assert.equal((await write(d, `${d}/src/l/../${rest}`)).code, 2, `absolute ${rest}`);
+      assert.equal((await write(d, `src/l/../${rest}`)).code, 2, `relative ${rest}`);
+    }
+    assert.equal((await bashIn(d, 'echo x >> src/l/../billing/x.py')).code, 2);
+    assert.equal((await write(d, `${d}/src/l/../src/ok.py`)).code, 0, 'an ordinary path through the link is still written');
+  });
+});
+
+test('ln: a link made into a directory (-t, --target-directory=) or relative to here (-r) is judged where it points', async () => {
+  const d = repo();
+  mkdirSync(join(d, '.git', 'devanity'), { recursive: true });
+  for (const cmd of ['ln -s -t src ../.git/devanity/decisions.jsonl', 'ln -s --target-directory=src ../.git/devanity/decisions.jsonl', 'ln -sr .git/devanity/decisions.jsonl src/l', 'ln -s -r billing/x.py src/b.py']) {
+    const r = await run(GUARD, { input: JSON.stringify({ hook_event_name: 'PreToolUse', session_id: 's1', cwd: d, tool_name: 'Bash', tool_input: { command: cmd } }), cwd: d });
+    assert.equal(r.code, 2, cmd);
+  }
+  const ok = await run(GUARD, { input: JSON.stringify({ hook_event_name: 'PreToolUse', session_id: 's1', cwd: d, tool_name: 'Bash', tool_input: { command: 'ln -s ../src/a.py src/b.py && ln -sr src/a.py src/c.py' } }), cwd: d });
+  assert.equal(ok.code, 0, ok.stderr);
+});
