@@ -1,6 +1,6 @@
 # Devanity — Fase B: uma entrada, três atos, autonomia pelo oráculo
 
-Status: proposto · Data: 2026-12-04 · Classe de arquitetura: `A2` (altera a fronteira kernel/roteador, o que concede escrita em caminho `high-risk` e a gramática de decisão) · `architecture.status`: `needs-decision` (uma decisão bloqueante aberta, §8).
+Status: proposto · Data: 2026-12-04 · Classe de arquitetura: `A2` (altera a fronteira kernel/roteador, o que concede escrita em caminho `high-risk` e a gramática de decisão) · `architecture.status`: `resolved` (a decisão bloqueante de §8 foi respondida em 2026-12-04).
 
 Companheiro de [SPEC.md](SPEC.md) e [PLAN.md](PLAN.md). É o pacote de decisão do `architect` para a fase B; onde conflita com a SPEC, vale o que o mantenedor aceitar aqui, registrado em §7. Vira issue quando aceito, como as fases O e A.
 
@@ -166,14 +166,16 @@ Descartado: o prompt de permissão nativo do host (`permissionDecision: "ask"`).
 | B-1 | Uma entrada: `/devanity [objetivo]` roteia; verbos só para visões e atos de autoridade | manter os sete verbos como entrada | o usuário que queria escolher o procedimento à mão (fica o override) | a rota erra em mais de uma célula em quatro nos evals `route-*` | mantenedor | proposto |
 | B-2 | O roteador é `modes/lead.md`; o kernel continua sendo `SKILL.md` | separar o kernel do corpo da skill (remove a releitura do kernel a cada `/devanity`) | ~1,5k tokens relidos por invocação | esse custo aparecer numa medição, ou a v1 já estar medida | mantenedor | proposto · provisório: reversível antes do merge |
 | B-3 | Permissão e escolha são atos e registros distintos; o guard nunca pede `decide` para permissão | manter um registro só | a redação do invariante "only /devanity decide writes by: human" (passa a nomear o handler dos atos digitados) | — | mantenedor | proposto |
-| B-4 | Largada e chegada: `go` aprova o contrato e o escopo declarado vira o teto | um ato por área `high-risk` | granularidade da permissão | escopo declarado e não tocado crescer no `stats` | mantenedor | **bloqueante, §8** |
+| B-4 | Largada e chegada: `go` aprova o contrato e o escopo declarado vira o teto | um ato por área `high-risk` | granularidade da permissão | escopo declarado e não tocado crescer no `stats` | mantenedor, `/devanity decide G-001` em 2026-12-04 | aceito (§8) |
 | B-5 | Um oráculo revisado no `HEAD` (`write: oracle`) substitui a permissão digitada; o humano entra quando um teste congelado muda ou quando não há oráculo | permissão digitada sempre | o portão humano onde o oráculo é declarado forte | um defeito escapar num caminho `write: oracle`: o caminho volta a `grant` | mantenedor, na conversa de 2026-12-04 | aceito |
 | B-6 | Decisões-raiz: ordem de drivers como princípio `kind: order`; opções mostram casos; exemplos corrigidos | perguntar caso a caso | — | a ordem não decidir nenhum `trade` em três mudanças | mantenedor | proposto |
 | B-7 | Render humano primeiro, bloco de máquina no fim; `improve` deixa de ser passo digitado | manter a gramática como leitura | densidade para quem lê o ledger a olho | — | mantenedor | proposto |
 | B-8 | `review` ganha o passe de defeito | deixar a correção só com o verifier | tempo do `review` | o passe não achar nada que o verifier não ache | mantenedor | proposto |
 | B-9 | A fase B segue sem a linha de base A0.3 | tirar A0.3 antes | o "antes" de atenção: nenhuma afirmação de melhora | — | mantenedor, na conversa de 2026-12-04 | aceito |
 
-## 8. Decisão bloqueante
+## 8. Decisão bloqueante (respondida)
+
+**G-001 = escopo**, pelo mantenedor em 2026-12-04 (`/devanity decide G-001 recommendation`: a opção recomendada). O hook gravou a regra no mapa como `P-001`, sob `plugin/hooks/**`. Ela descreve o comportamento da fatia 2 de §9: até essa fatia entrar, o guard continua pedindo uma concessão por caminho. O bloco fica como registro do que foi perguntado.
 
 - **[DECIDE][blocking][G-001][rule] `go` autoriza todo o escopo declarado, ou um ato por área?**
   - axis: plugin/hooks/** × launch-grant-breadth
@@ -191,7 +193,7 @@ Ordem por dependência; o `plan` é dono do sequenciamento. As fatias 1 a 4 toca
 | # | Fatia | Check que falha primeiro | Depende de |
 |---|---|---|---|
 | 1 | Mensagens do guard citam `go`/`allow`; `act: grant`; `status` e `pending` separam o que é pergunta do que é permissão | `tests/guard.test.mjs`, `tests/decide-rules.test.mjs` | — |
-| 2 | `go`: o contrato aprovado vira o teto; recusa de glob largo | um caso com três áreas `high-risk`: bloqueado antes do `go`, livre depois, bloqueado fora do escopo | G-001 |
+| 2 | `go`: o contrato aprovado vira o teto; recusa de glob largo | um caso com três áreas `high-risk`: bloqueado antes do `go`, livre depois, bloqueado fora do escopo | 1 (`P-001` decide a largura) |
 | 3 | `write: oracle` no schema e no guard; obrigação de prova no `Stop` | S4, S5 e S6 como casos de `tests/guard.test.mjs` e `tests/oracle.test.mjs` | 1 |
 | 4 | `modes/lead.md`, a troca na tabela do kernel, a situação no hook, o validador, o `argument-hint`, o README | evals `route-*` (estado de fixture e prompt → procedimento acionado, scorer determinístico); `KERNEL_TOKEN_CAP` desce no mesmo diff | 1 |
 | 5 | Vocabulário e modos: render, consequências como casos, exemplos, sem `/devanity improve` como próximo passo | `scripts/validate.mjs` sobre os exemplos; `mode-review-rounds` | 4 |

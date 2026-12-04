@@ -7,7 +7,7 @@ Companheiro de [SPEC.md](SPEC.md): a SPEC diz o que o devanity é; este arquivo 
 - **v1 convergida** (SPEC §0): kernel, modos, guards, oracle, ledger, job de CI de referência, harness.
 - **Fase O** (operabilidade por IA, [#40](https://github.com/usedevanity/skills/issues/40)): `done`; O5 (medição `operability-uplift`) adiada para a rodada viva.
 - **Fase A** (atenção como recurso, [#44](https://github.com/usedevanity/skills/issues/44)): implementação em `main` (#45–#50); falta A0.3, a linha de base de uso real, que julga a fase.
-- **Fase B** (uma entrada, três atos, autonomia pelo oráculo, [FASE-B.md](FASE-B.md)): proposta em 2026-12-04; segue sem a linha de base A0.3 por decisão do mantenedor na mesma data (B-9), então não afirmará melhora de atenção. Uma decisão bloqueante aberta (G-001).
+- **Fase B** (uma entrada, três atos, autonomia pelo oráculo, [FASE-B.md](FASE-B.md)): proposta em 2026-12-04; segue sem a linha de base A0.3 por decisão do mantenedor na mesma data (B-9), então não afirmará melhora de atenção. A decisão bloqueante G-001 foi respondida na mesma data (`P-001` no mapa); B-5 e B-9 aceitas, as demais propostas.
 - **Medição viva suspensa** (decisão de 2026-10-02): nenhuma tarefa afirma melhora de eficácia até a reativação; o que a prova é o verifier de contexto limpo, os testes e o `review`.
 
 ## Próximo, nesta ordem
