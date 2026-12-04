@@ -415,3 +415,31 @@ describe('go: what the second verifier round broke (N3a, F8, N5a)', () => {
     assert.match(await say(d, '/devanity status'), /permissions asked: 1\./);
   });
 });
+
+describe('go: what the third verifier round broke (R4, R5)', () => {
+  test('R4: the ledger and the rules file are never written through a symlink, nor from a linked worktree', async () => {
+    const d = repo();
+    change(d, 'billing/**');
+    await say(d, '/devanity go');   // makes the ledger dir exist
+    const { symlinkSync } = await import('node:fs');
+    symlinkSync(join('..', '.git', 'devanity'), join(d, 'src', 'l'));
+    symlinkSync(join('..', 'devanity.rules.json'), join(d, 'src', 'r.json'));
+    for (const rel of ['src/l/decisions.jsonl', 'src/l/new.jsonl', 'src/r.json']) await blocked(d, rel);
+    symlinkSync(join('..', 'billing'), join(d, 'src', 'b'));
+    ledger.append(d, 'contracts', { id: 'C-1', phase: 'DONE' }, 's1');
+    await blocked(d, 'src/b/x.py');   // a high-risk path through a link is the high-risk path
+    spawnSync('git', ['worktree', 'add', '-q', '--detach', join(d, 'wt')], { cwd: d });
+    const r = await run(GUARD, { input: JSON.stringify({ hook_event_name: 'PreToolUse', session_id: 's1', cwd: join(d, 'wt'), tool_name: 'Write', tool_input: { file_path: join(d, '.git', 'devanity', 'decisions.jsonl') } }), cwd: join(d, 'wt') });
+    assert.equal(r.code, 2, r.stderr);
+  });
+
+  test('R5: a scope approval is answered again only by `/devanity go`; `decide GRANT-<id> yes` records nothing and says so', async () => {
+    const d = repo();
+    change(d, 'billing/**');
+    await say(d, '/devanity go');
+    await say(d, '/devanity decide GRANT-C-1 no');
+    const out = await say(d, '/devanity decide GRANT-C-1 yes');
+    assert.ok(out.includes('/devanity go') && out.includes('nothing recorded'), out);
+    await blocked(d, 'billing/x.py');
+  });
+});

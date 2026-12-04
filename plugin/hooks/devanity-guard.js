@@ -68,6 +68,19 @@ function ruleWithProtected(loaded, rel) {
   return rules.ruleFor(loaded.rules, rel);
 }
 
+// A path as the filesystem will resolve it: the deepest existing ancestor through realpath, the rest
+// appended. A link inside the tree (or a worktree outside it) never hides where a write lands.
+function realish(abs) {
+  let head = abs; const tail = [];
+  for (let k = 0; k < 256; k++) {
+    try { return path.join(fs.realpathSync(head), ...tail.reverse()); } catch (e) { /* not there yet */ }
+    const up = path.dirname(head);
+    if (up === head) break;
+    tail.push(path.basename(head)); head = up;
+  }
+  return abs;
+}
+
 // The ledger id of a permission request the guard queues: D-<first segment without extension>.
 function suggestId(rel) {
   const seg = rel.split('/')[0].replace(/\.[^.]+$/, '').replace(/[^A-Za-z0-9_-]+/g, '-') || 'path';
@@ -306,9 +319,26 @@ function evaluate(payload, env) {
   const granted = [];   // writes an oracle lets through: recorded only when the whole call is allowed
   const memo = {};
 
-  const checkPath = (target, via) => {
-    const rel = rules.relPath(root, path.isAbsolute(target) ? target : path.join(cwd, target));
+  const realRoot = realish(root);
+  const ledgerReal = (() => { const dir = ledger.ledgerDir(root); return dir ? realish(dir) : null; })();
+  const checkPath = (target, via, resolvedOnce) => {
+    const abs = path.isAbsolute(target) ? target : path.join(cwd, target);
+    const resolved = realish(abs);
+    // The ledger lives in the common git dir, which a linked worktree or a link can name from
+    // anywhere: judged by where the write lands, before any reading relative to the tree.
+    if (ledgerReal && (resolved === ledgerReal || resolved.startsWith(ledgerReal + path.sep))) {
+      const rule = { tier: 'high-risk', glob: '.git/devanity/**', builtin: true };
+      const shown = rules.relPath(root, abs) || abs;
+      findings.push({ message: pathMessage(tool, shown, rule, via, null), event: { tool, path: shown, rule: { glob: rule.glob, tier: rule.tier } } });
+      return;
+    }
+    const rel = rules.relPath(root, abs);
     if (!rel) return;
+    // Through a link, the path the write lands on is judged too.
+    if (!resolvedOnce) {
+      const landing = rules.relPath(realRoot, resolved);
+      if (landing && landing !== rel) checkPath(path.join(root, landing), via, true);
+    }
     const human = ledger.humanDecisionFor(root, rel, rules.globToRegExp);
     if (human && !human.go) return;   // a permission typed for the path lifts every block below
     const queued = { id: suggestId(rel), path: rel, kind: 'human', act: 'grant', status: 'pending', by: 'agent', scope: rel };
