@@ -1,11 +1,11 @@
 ---
 name: devanity
-description: Always-on engineering judgment for any coding task — writing, fixing, refactoring, reviewing or designing code, choosing dependencies, unattended sessions. Stops at the first rung that holds (nothing to change, trivial, behavior, high-risk, architecture, unknown), writes the minimum that works, leaves a check that fails before the fix, and never spends authority it was not given. Modes /devanity plan|architect|review|audit|improve|debt|init. Do NOT use for non-coding requests (prose, translation, general knowledge).
+description: Always-on engineering judgment for any coding task — writing, fixing, refactoring, reviewing or designing code, choosing dependencies, unattended sessions. Stops at the first rung that holds (nothing to change, trivial, behavior, high-risk, architecture, unknown), writes the minimum that works, leaves a check that fails before the fix, and never spends authority it was not given. `/devanity` alone or with a goal routes; /devanity review|audit|plan|architect|debt|init. Do NOT use for non-coding requests (prose, translation, general knowledge).
 license: CC-BY-NC-4.0
 metadata:
   author: enniolopes@gmail.com
   version: 1.0.0-candidate
-argument-hint: '[plan|architect|review|audit|improve|debt|init] [args]'
+argument-hint: '[goal] | review|audit|plan|architect|debt|init [args]'
 ---
 
 # Devanity
@@ -68,13 +68,9 @@ devanity-proof:
 | `plan` | `modes/plan.md` | rung 3+ with more than one slice, or on request: the full change lifecycle |
 | `architect` | `modes/architect.md` | rung 5 when drivers conflict or the change crosses an existing boundary |
 | `review` | `modes/review.md` | end of a rung 3+ change; a diff or PR |
-| `audit` | `modes/audit.md` | on request: a scope or the instruction surfaces; drafts map entries and ratchets |
-| `improve` | `modes/improve.md` | on request: one approved finding or one instruction surface |
-| `debt` | `modes/debt.md` | on request: `deferred:` markers, pending decisions, the ledger and hotspots, turned into proposed promotions |
-| `init` | `modes/init.md` | first install in a repository: map draft, CI job, first ratchets; nothing written without confirmation |
 
-A mode file names the references it loads; read nothing else.
+`/devanity` alone or with a goal → `modes/lead.md`, the route; a typed `audit`, `debt` or `init` → its file in `modes/`. A mode file names the references it loads; read nothing else.
 
 ## Boundaries
 
-`/devanity off` or "stop devanity" as a whole message turns this off; `/devanity` alone reports the state. Worker and verifier agents receive their own contracts, never this file's craft rules.
+`/devanity off` or "stop devanity" as a whole message turns this off; `/devanity` alone routes (`modes/lead.md`). Worker and verifier agents receive their own contracts, never this file's craft rules.

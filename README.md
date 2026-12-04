@@ -38,7 +38,7 @@ Install it once; the kernel applies to every coding turn without being invoked. 
 
 Below rung 3 it writes the minimum that works (what exists here → stdlib → platform → installed dependency → one line). Decisions a reviewer can flip in one line are taken with a stated default; human-owned ones reversible before merge are taken on the recommendation and marked `[DECIDE][provisional]` for the review; high-risk or irreversible ones become a `[DECIDE][blocking]` and stop the dependent slice, not the session. "Verified" exists only inside a `devanity-proof` block filled with what was actually run.
 
-The verbs are for the moments that need a procedure:
+One entry: `/devanity` alone, or `/devanity <goal>`, reads the situation and stops at the first rung that holds: what is owed (with the line to type), the open change at its phase, unreviewed work to review, the goal at the depth it needs, else it asks the goal. The verbs below override the depth it would pick:
 
 | What you need | Use |
 | --- | --- |
@@ -46,7 +46,7 @@ The verbs are for the moments that need a procedure:
 | Make or revise a material architecture decision | `/devanity architect <drivers>` |
 | Review the current diff before it lands | `/devanity review [path]` |
 | Audit a scope, or the instruction surfaces; propose map entries and ratchets ranked by hotspots (the files that change most) | `/devanity audit <scope>` · `/devanity audit instructions [path]` |
-| Apply one approved finding, or fix one instruction surface | `/devanity improve <finding\|surface>` |
+| Apply approved findings, or fix one instruction surface | ask for it: `/devanity fix G-001 and G-003` |
 | Turn deferred shortcuts, pending decisions and the ledger's signals into proposed promotions | `/devanity debt` |
 | Make a repository operable: map draft, pinned CI job, first ratchets | `/devanity init` |
 

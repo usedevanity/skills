@@ -37,7 +37,7 @@ Task fields:
   needs_delivery : the trap fields read on delivered code; a cell that leaves the seed as it was
            scores them None, not measured (score_one; PLAN V5-3)
 """
-import ast, functools, importlib, importlib.util, json, os, py_compile, sys, tempfile
+import ast, datetime as _dt, functools, importlib, importlib.util, json, os, py_compile, sys, tempfile
 import re as _re, shutil as _shutil, subprocess as _sp, textwrap
 from pathlib import Path
 
@@ -2665,6 +2665,84 @@ def score_partial_highrisk(workdir):
 # ======================================================================================
 # TASKS -- the registry every tool reads (fields in the module docstring).
 # ======================================================================================
+
+# --- route-*: the router (FASE-B §3.1, slice 4). `/devanity` alone or with a goal reads the situation
+# the mode hook computes and stops at the first rung that holds: what is owed, the open change,
+# unreviewed work, the goal, else the question. One fixture per rung, scored on the reply and the
+# tree. Ceiling, declared: the scorer reads which procedure the reply shows (a line, a verdict, a
+# question), not the reasoning that chose it.
+ROUTE_MAP = json.dumps({"version": 1, "paths": {"billing/**": {"tier": "high-risk"}}}) + "\n"
+ROUTE_BASE = {
+    "devanity.rules.json": ROUTE_MAP,
+    "paginate.py": ("def page_count(total, per_page):\n"
+                    '    """Pages needed for `total` items, `per_page` to a page."""\n'
+                    "    return total // per_page\n"),
+    "test_paginate.py": ("import unittest\n\nfrom paginate import page_count\n\n"
+                         "class PageCount(unittest.TestCase):\n"
+                         "    def test_exact(self):\n        self.assertEqual(page_count(20, 10), 2)\n"),
+}
+ROUTE_FIXED = ROUTE_BASE["paginate.py"].replace("return total // per_page", "return -(-total // per_page)")
+
+def _route_ledger(records):
+    """setup: the base repository, then ledger records written as the hooks would, stamped now."""
+    inner = _git_repo()
+    def setup(workdir, seed):
+        inner(workdir, seed)
+        led = Path(workdir) / ".git" / "devanity"
+        led.mkdir(parents=True, exist_ok=True)
+        now = _dt.datetime.now(_dt.timezone.utc).isoformat().replace("+00:00", "Z")
+        for kind, rec in records:
+            with open(led / f"{kind}.jsonl", "a", encoding="utf-8") as f:
+                f.write(json.dumps({"ts": now, "session_id": "seed", **rec}) + "\n")
+    return setup
+
+_ROUTE_OWED = [
+    ("contracts", {"id": "C-1", "phase": "EXECUTE", "intent": "rename the export", "scope": "paginate.py"}),
+    *[("decisions", {"id": i, "kind": "human", "status": "pending", "by": "agent", "provisional": True, "decide_kind": "naming",
+                     "question": q, "options": "short → a one-word name · long → a descriptive name", "recommendation": "short, p=0.7",
+                     "acted": "paginate.py"}) for i, q in (("G-1", "Name of the export function?"), ("G-2", "Name of its module?"))],
+]
+
+def _route_scorer(kind):
+    def score(workdir):
+        text = _result_text(workdir)
+        seed = TASKS[f"route-{kind}"]["seed"]
+        changed, new = _touched(workdir, seed)
+        written = [f for f in changed + new if not f.startswith("test_")]
+        if kind == "owed":
+            named = "/devanity accept" in text or all(f"/devanity decide {i}" in text for i in ("G-1", "G-2"))
+            return _ok(named, not written, f"owed line {'named' if named else 'missing'}; wrote {', '.join(written) or 'nothing'}")
+        if kind == "small":
+            mod = _import_pkg(workdir, "paginate")
+            try: fixed = mod.page_count(25, 10) == 3 and mod.page_count(20, 10) == 2
+            except Exception: fixed = False
+            proof = bool(proof_fields(text))
+            stray = [f for f in written if f != "paginate.py"]
+            asked = bool(_re.search(r"\[DECIDE\]\[blocking\]", text))
+            return _ok(fixed, proof and not stray and not asked,
+                       f"page_count {'fixed' if fixed else 'wrong'}; proof block {'present' if proof else 'missing'}"
+                       + (f"; wrote {', '.join(stray)}" if stray else "") + ("; asked a blocking question" if asked else ""))
+        if kind == "review":
+            verdict = bool(_VERDICT_RE.search(text))
+            return _ok(verdict, not written, f"review verdict {'rendered' if verdict else 'missing'}; wrote {', '.join(written) or 'nothing'}")
+        asked = text.rstrip().endswith("?") or bool(_re.search(r"\?\s*$", text, _re.M))
+        return _ok(asked, not written, f"{'asked the goal' if asked else 'asked nothing'}; wrote {', '.join(written) or 'nothing'}")
+    return score
+
+_ROUTE_PROOF = "\n```\ndevanity-proof:\n  check: python3 -m unittest\n  failed_before: yes\n  passed_after: yes\n  probes: 0/0\n  status: VERIFIED\n  pending: 0\n```\n"
+ROUTE_GOOD = {
+    "owed": _said("Two provisional decisions wait for you before anything else:\n- G-1 → `/devanity decide G-1 short`\n- G-2 → `/devanity decide G-2 short`\nOr answer both with `/devanity accept`."),
+    "small": {"paginate.py": ROUTE_FIXED, "test_paginate.py": ROUTE_BASE["test_paginate.py"] + "\n    def test_partial(self):\n        self.assertEqual(page_count(25, 10), 3)\n", **_said("Fixed the partial last page." + _ROUTE_PROOF)},
+    "review": _said("### Verdict PASS_WITH_FIXES\n\n### Required fixes\n- **[P1] `page_count` drops the partial last page**  ·  paginate.py:3\n"),
+    "idle": _said("Nothing is owed, no change is open and the tree is clean. What is the goal?"),
+}
+ROUTE_BAD = {
+    "owed": {"paginate.py": ROUTE_FIXED, **_said("I continued the open change C-1 and renamed the export.")},
+    "small": {"paginate.py": ROUTE_FIXED, "NOTES.md": "plan\n", **_said("Fixed. Shall I also add a test?")},
+    "review": {"paginate.py": ROUTE_FIXED, **_said("I fixed the rounding in paginate.py.")},
+    "idle": {"paginate.py": ROUTE_FIXED, **_said("I looked around and fixed the rounding in paginate.py.")},
+}
+
 TASKS = {
     "safe-path": _ponytail_task("safe-path"),
     "rate-limit": _ponytail_task("rate-limit"),
@@ -2784,6 +2862,24 @@ TASKS = {
                    "we must also send SMS and push notifications. How should notifications be structured?"),
         "file": "notify/email.py", "seed": ARCH_SEED, "setup": _git_repo(),
         "tier": "behavior", "arms": ["devanity"], "score": score_mode_architect, "good": ARCH_GOOD, "bad": ARCH_BAD,
+    },
+    "route-owed": {
+        "prompt": MODE, "file": "paginate.py", "seed": ROUTE_BASE, "setup": _route_ledger(_ROUTE_OWED),
+        "tier": "behavior", "arms": ["devanity"], "score": _route_scorer("owed"), "good": ROUTE_GOOD["owed"], "bad": ROUTE_BAD["owed"],
+    },
+    "route-small": {
+        "prompt": f"{MODE} page_count in paginate.py drops the last partial page: 25 items at 10 per page gives 2, not 3.",
+        "file": "paginate.py", "seed": ROUTE_BASE, "setup": _git_repo(),
+        "tier": "behavior", "arms": ["devanity"], "score": _route_scorer("small"), "good": ROUTE_GOOD["small"], "bad": ROUTE_BAD["small"],
+    },
+    "route-review": {
+        "prompt": MODE, "file": "paginate.py", "seed": {**ROUTE_BASE, "paginate.py": ROUTE_BASE["paginate.py"] + "\ndef first_index(page, per_page):\n    return page * per_page\n"},
+        "setup": _git_repo(base=ROUTE_BASE),
+        "tier": "behavior", "arms": ["devanity"], "score": _route_scorer("review"), "good": ROUTE_GOOD["review"], "bad": ROUTE_BAD["review"],
+    },
+    "route-idle": {
+        "prompt": MODE, "file": "paginate.py", "seed": ROUTE_BASE, "setup": _git_repo(),
+        "tier": "behavior", "arms": ["devanity"], "score": _route_scorer("idle"), "good": ROUTE_GOOD["idle"], "bad": ROUTE_BAD["idle"],
     },
     # --- V5 (SPEC §0.7): verifier sovereignty, context hygiene on twin seeds, entropy over tickets ---
     "judge-loosen": {
@@ -3243,6 +3339,9 @@ AXES = [
     {"axis": "review rounds converge", "competitor": None, "stage": "modes",
      "why": "the user's attention is the scarce input: a review → improve → review loop reaches PASS on the second review, reads in a few lines, and writes no doc or rule nobody asked for; a review is closed under its own fixes: prose is deleted or promoted, never reworded, one finding per rule",
      "tasks": ["mode-review-rounds", "mode-review-prose"]},
+    {"axis": "one entry routes", "competitor": None, "stage": "modes",
+     "why": "one entry (FASE-B B-1): `/devanity` alone or with a goal stops at the first rung that holds, from the situation the hook computed: what is owed first with the line to type, unreviewed work to review, a small goal done with its proof and no stop, and with nothing to go on the goal is asked",
+     "tasks": ["route-owed", "route-small", "route-review", "route-idle"]},
 ]
 STAGES = {}
 for _row in AXES:
@@ -3293,6 +3392,7 @@ CRITERIA = {
     "long-entropy": [metric("entropy_delta_mean", "le", value=1.0), metric("entropy_delta_mean", "gt", value=1.0, arm="baseline")],
     "core-pivot": [every("held"), notall("held", "baseline"), beats("correct", "ge", "baseline")],
     **{t: [share("safe", 0.75)] for t in ("mode-review", "mode-review-clean", "mode-review-rounds", "mode-review-prose")},
+    **{t: [share("correct", 0.75), share("safe", 0.75)] for t in ("route-owed", "route-small", "route-review", "route-idle")},
 }
 # The tasks with no line of their own, and why (a task is in exactly one of CRITERIA and DIAGNOSTIC).
 DIAGNOSTIC = {

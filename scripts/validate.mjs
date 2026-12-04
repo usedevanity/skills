@@ -34,7 +34,7 @@ const parseFrontmatter = (text) => {
 // Every unit's SKILL.md is an always-on kernel: it is injected into every session, compaction and
 // subagent, so its cost is paid on every turn, not once per invocation. It is held at ~1.8k tokens
 // (well under the 5,000 tokens compaction re-attaches); depth belongs in modes/ and reference/.
-export const KERNEL_TOKEN_CAP = 1800;
+export const KERNEL_TOKEN_CAP = 1750; // 1800 until FASE-B slice 4 moved four mode rows behind the one entry (kernel ~1715)
 // An approximation: ~4 chars/token holds for prose, but a typographic character (—, →, ≥, ·) is
 // usually a whole token on its own, so those count 1:1 instead of 1/4.
 const estimateTokens = (s) => {
@@ -49,7 +49,7 @@ const estimateTokens = (s) => {
 // counts stayed green throughout. The honest mechanism is a ratchet, not a cap: the budget sits at
 // the last deliberate size, and the PR that grows the skill raises it in the same diff — growth
 // stays possible and stops being free. Lowering it after a trim is the same deliberate act.
-export const SKILL_TOTAL_BUDGETS = { devanity: 138800 }; // bytes, every file under skills/<name>/: 105176 after the C1 rewrite (205345 with the moved subtrees before it); 114485 after phase V3/V4 (docs merged into audit and improve, the §0.6 fixes, the outer loop in init, audit, debt and improve: +9% over 104907); 124139 after the V acceptance-review fixes (init report template and CI toolchain, the instruction-scope audit example, missing-home improve, debt's unmeasured lane: +7% over 116139); 128574 after A0.4 (the measured subagent facts in reference/claude-code.md: +0.5% over 127898); 132650 after A2/A3 (principles and the entropy ratchet in rules.schema.json, the derivation line in the vocabulary and the five examples, debt's principle lane: +3.2% over 128574), +3% headroom; 137943 after the decision loop as rules (provisional decisions, axis and rule in the block, the axes table in plan, the principle lane in debt: +1% over 136547), +0.2% headroom; 138490 after the instructions audit (the core route in plan and architect, the README's skill-only scope, the mode verbs and the proof gate stated as the code has them, quality.md loaded by debt and init, the verdict order as severity order: +0.3% over 138155), +0.2% headroom
+export const SKILL_TOTAL_BUDGETS = { devanity: 141600 }; // bytes, every file under skills/<name>/: 105176 after the C1 rewrite (205345 with the moved subtrees before it); 114485 after phase V3/V4 (docs merged into audit and improve, the §0.6 fixes, the outer loop in init, audit, debt and improve: +9% over 104907); 124139 after the V acceptance-review fixes (init report template and CI toolchain, the instruction-scope audit example, missing-home improve, debt's unmeasured lane: +7% over 116139); 128574 after A0.4 (the measured subagent facts in reference/claude-code.md: +0.5% over 127898); 132650 after A2/A3 (principles and the entropy ratchet in rules.schema.json, the derivation line in the vocabulary and the five examples, debt's principle lane: +3.2% over 128574), +3% headroom; 137943 after the decision loop as rules (provisional decisions, axis and rule in the block, the axes table in plan, the principle lane in debt: +1% over 136547), +0.2% headroom; 138490 after the instructions audit (the core route in plan and architect, the README's skill-only scope, the mode verbs and the proof gate stated as the code has them, quality.md loaded by debt and init, the verdict order as severity order: +0.3% over 138155), +0.2% headroom; 141216 after the one entry (FASE-B slice 4: modes/lead.md, the route; go in the README and the schema's write field: +2% over 138490), +0.3% headroom
 export function checkSkillTotal(skillsDir, budgets) {
   const errors = [];
   const sizeOf = (d) => readdirSync(d).reduce((n, f) => {
@@ -204,18 +204,20 @@ export function validate(skillsDir) {
       });
     }
 
-    // 3. Contract agreement: the exposed mode set (modes/*.md ∪ routing-table verbs, see modeSet)
-    //    === modes declared in argument-hint. A verb the hint promises must have a file or a route;
-    //    a file or route the hint hides is dead.
+    // 3. Contract agreement, as reachability (FASE-B B-1): a verb the argument-hint promises (its
+    //    first `a|b|…` group, else its first word that is no `[placeholder]`) must have a file or a route; a mode must be
+    //    reachable — typed in the hint, named by SKILL.md, or named by a mode SKILL.md names. One
+    //    entry routes, so the hint types only what cannot be inferred; a mode nobody reaches is dead.
     const modesDir = join(root, 'modes');
     const modes = modeSet(root, raw, err, skill);
     if (existsSync(modesDir)) {
-      const fileModes = [...modes].sort();
-      const hint = fm?.['argument-hint']?.match(/([a-z|]+)/)?.[1] ?? '';
-      const hintModes = hint.split('|').filter(Boolean).sort();
-      if (hintModes.length && fileModes.join(',') !== hintModes.join(',')) {
-        err(skill, `modes (${fileModes.join(',')}) != argument-hint (${hintModes.join(',')})`);
-      }
+      const h = (fm?.['argument-hint'] ?? '').replace(/\[[a-z ]+\]/g, ' '); // placeholders ([goal], [args]) are no verbs
+      const hintModes = (h.match(/[a-z]+(?:\|[a-z]+)+/)?.[0] ?? h.match(/[a-z]+/)?.[0] ?? '').split('|').filter(Boolean);
+      for (const v of hintModes) if (!modes.has(v)) err(skill, `argument-hint promises "${v}" but no modes/${v}.md or route exists (modes != argument-hint)`);
+      const named = (text) => new Set([...stripFences(text).matchAll(/`modes\/([a-z][a-z-]*)\.md`/g)].map((m) => m[1]));
+      const reach = new Set([...hintModes, ...named(raw)]);
+      for (const m of [...reach]) if (existsSync(join(modesDir, `${m}.md`))) for (const n of named(readFileSync(join(modesDir, `${m}.md`), 'utf8'))) reach.add(n);
+      for (const m of [...modes].sort()) if (hintModes.length && !reach.has(m)) err(skill, `mode "${m}" is unreachable: not typed in argument-hint, not named by SKILL.md or by a mode it names`);
     }
 
     // 4. Mode dependency agreement: a mode file may not cite a reference it does not declare. A mode
@@ -310,7 +312,7 @@ export function checkRepository(root) {
     fail(`plugin/skills/ must be the deliberate capability set (${expectedSkills.join(', ')}); found: ${skillDirs.join(', ')}`);
   }
   // One flat file per verb, the set the kernel's routing table and argument-hint promise.
-  const expectedModes = ['architect.md', 'audit.md', 'debt.md', 'improve.md', 'init.md', 'plan.md', 'review.md'];
+  const expectedModes = ['architect.md', 'audit.md', 'debt.md', 'improve.md', 'init.md', 'lead.md', 'plan.md', 'review.md'];
   const modeEntries = existsSync(join(root, 'plugin/skills/devanity/modes')) ? readdirSync(join(root, 'plugin/skills/devanity/modes')).sort() : [];
   if (modeEntries.join(',') !== expectedModes.join(',')) {
     fail(`plugin/skills/devanity/modes must be the deliberate mode set (${expectedModes.join(', ')}); found: ${modeEntries.join(', ')}`);
