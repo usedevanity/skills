@@ -274,14 +274,18 @@ function globsMeet(g, h) {
 // inside one high-risk entry (what approving the scope grants there), `wide` the ones that may
 // reach an entry without staying inside any (what `/devanity go` refuses). A name with no wildcard
 // covers itself and what is under it (globCovers), so both readings are judged.
+// An entry with no tier has the default's. Under a high-risk default every unmapped path is high-risk
+// too, so a glob is narrow only inside an explicit high-risk entry.
+// The guard also reads any declared path as a prefix (globCovers), wildcard or not: both readings are judged.
 function footprint(rules, globs) {
-  const risky = rules.paths.filter((p) => p.rule.tier === 'high-risk').map((p) => p.glob);
+  const risky = rules.paths.filter((p) => (p.rule.tier || rules.defaults.tier) === 'high-risk').map((p) => p.glob);
+  if (rules.defaults.tier === 'high-risk') risky.push('**');
   const areas = []; const wide = [];
   for (const glob of globs) {
-    const forms = wild(glob) ? [glob] : [glob.replace(/\/+$/, ''), glob.replace(/\/*$/, '/**')];
+    const forms = [glob.replace(/\/+$/, '') || glob, glob.replace(/\/*$/, '/**')];
     let area = null; let over = null;
     for (const f of forms) {
-      const inside = risky.find((e) => globWithin(f, e));
+      const inside = risky.find((e) => e !== '**' && globWithin(f, e));
       if (inside) area = area || inside;
       else over = over || risky.find((e) => globsMeet(f, e)) || null;
     }

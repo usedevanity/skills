@@ -101,7 +101,8 @@ function pendingList(cwd) {
   // A question and a permission are owed in different ways: one is answered with `decide`, the
   // other granted with `allow`. Listed apart, so nobody is asked to choose where there is no choice.
   const { questions: pending, areas } = ledger.owed(cwd, rulesMod.globToRegExp);
-  if (!pending.length && !areas.length) return 'DEVANITY PENDING: none.';
+  const waiting = launchLine(launch(cwd));
+  if (!pending.length && !areas.length) return waiting ? `DEVANITY PENDING: no question waiting; no permission asked.\n${waiting}` : 'DEVANITY PENDING: none.';
   // What the one who decides needs: the question and its options when an agent asked one, and what
   // the path guards (from the map) when the guard queued it.
   const root = rt.gitToplevel(cwd) || cwd;
@@ -129,7 +130,7 @@ function pendingList(cwd) {
   const provisional = pending.filter((d) => d.provisional === true).length;
   const asked = !pending.length ? 'DEVANITY PENDING: no question waiting.'
     : `DEVANITY PENDING: ${pending.length} question(s) waiting for a human (answer one with \`/devanity decide <id> <option>\`${provisional ? `; \`/devanity accept [--except <id> <option>, …]\` answers the ${provisional} provisional with their recommendation` : ''}):\n${lines.join('\n')}`;
-  if (!areas.length) return asked;
+  if (!areas.length) return waiting ? `${asked}\n${waiting}` : asked;
   // What the one who allows needs: the area the command will name, the files still blocked under
   // it, and what the map says the area is.
   const few = (xs, max) => `${xs.slice(0, 5).map((x) => rt.clip(x, max)).join(', ')}${xs.length > 5 ? ', …' : ''}`;
@@ -143,7 +144,6 @@ function pendingList(cwd) {
     ].filter(Boolean);
     return [`- ${rt.clip(area, 120)}${files.length ? `  asked for: ${few(files, 120)}` : ''}  id: ${few(rs.map((r) => r.id), 40)}  queued by: ${rt.clip(str(d.by) || '?', 20)}  at: ${rt.clip(str(d.ts) || '?', 30)}`, ...detail].join('\n');
   });
-  const waiting = launchLine(launch(cwd));
   return `${asked}\nDEVANITY PERMISSIONS ASKED: ${areas.length} (a human allows edits with \`/devanity allow <glob> [--standing]\`; \`/devanity decide <id> no\` declines one):\n${requests.join('\n')}${waiting ? `\n${waiting}` : ''}`;
 }
 
@@ -246,8 +246,8 @@ function go(cwd, sessionId) {
     grant: true,
     paths: l.globs,
     say: () => [
-      `DEVANITY GO: change ${id} approved, by human. Its scope is the write ceiling while it is open: ${few(l.globs, 20)}.`,
-      `  high-risk areas it may write: ${areas.length ? few(areas, 20) : 'none'}`,
+      `DEVANITY GO: change ${id} approved, by human. Its scope is the write ceiling while it is open: ${few(l.globs, Infinity)}.`,
+      `  high-risk areas it may write: ${areas.length ? few(areas, Infinity) : 'none'}`,
       ...(tests ? [`  tests at HEAD it may rewrite${tests.length ? ` (${tests.length})` : ''}: ${tests.length ? few(tests) : 'none'}`] : []),
       '  Outside the scope a human widens it with `/devanity allow <glob>`; `/devanity reset` ends it. It is not authority to merge or deploy.',
     ].join('\n'),

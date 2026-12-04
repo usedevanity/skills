@@ -290,7 +290,9 @@ function evaluate(payload, env) {
   const role = rt.agentRole(payload.agent_type);
   const open = ledger.openContracts(root);   // read once: a command naming many paths asks for each
   const change = open[0] || null;   // ledger.openContract: the one a human decision is tied to
-  const ceiling = approvedScope(root, change);
+  // The ceiling is every open change's that a human tied a decision to: declaring another change
+  // never lifts it.
+  const ceiling = open.map((c) => approvedScope(root, c)).filter(Boolean).reduce((a, b) => (a ? { contract: a.contract, go: a.go || b.go, decisions: [...a.decisions, ...b.decisions], approved: [...new Set([...a.approved, ...b.approved])] } : b), null);
   // What one `/devanity go` would cover: the scope the open change declares now, unless it is wider
   // than a high-risk area (refused whole).
   const declared = change ? rules.scopeGlobs(change.scope) : [];
@@ -308,10 +310,10 @@ function evaluate(payload, env) {
     const queued = { id: suggestId(rel), path: rel, kind: 'human', act: 'grant', status: 'pending', by: 'agent', scope: rel };
     const isTest = rules.isTestPath(loaded.rules, rel);
     if ((role === 'implementer' && isTest) || (role === 'oracle-author' && !isTest)) {
-      findings.push({ message: roleMessage(tool, rel, role, via), event: { tool, path: rel, role }, pending: queued });
+      findings.push({ message: roleMessage(tool, rel, role, via), event: { tool, path: rel, role }, pending: { ...queued, why: 'role' } });
     }
     const held = heldBy(open, rel, payload.agent_id ? String(payload.agent_id) : null);
-    if (held) findings.push({ message: heldMessage(tool, rel, held, via), event: { tool, path: rel, held: { contract: held.id, agent: held.agent, scope: held.scope } }, pending: queued });
+    if (held) findings.push({ message: heldMessage(tool, rel, held, via), event: { tool, path: rel, held: { contract: held.id, agent: held.agent, scope: held.scope } }, pending: { ...queued, why: 'held' } });
     // The approved scope of the change (`/devanity go`) lifts the two blocks below, the ceiling and
     // the high-risk path; a role's boundary and a held area above still take a permission typed for the path.
     if (human) return;

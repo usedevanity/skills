@@ -309,3 +309,72 @@ describe('rules: a scope glob against the map', () => {
     assert.equal(fp('ops**').wide.length, 1);
   });
 });
+
+describe('go: what the clean-context verifier broke (F1–F7)', () => {
+  test('F1: under a high-risk default tier a glob outside an explicit high-risk entry is refused, and an entry with no tier inherits it', async () => {
+    for (const [map, scope] of [[{ version: 1, defaults: { tier: 'high-risk' }, paths: { 'docs/**': { tier: 'trivial' } } }, '**'], [{ version: 1, defaults: { tier: 'high-risk' }, paths: { 'payments/**': {} } }, 'pay*/**']]) {
+      const d = repo();
+      writeFileSync(join(d, 'devanity.rules.json'), JSON.stringify(map));
+      change(d, scope);
+      const out = await say(d, '/devanity go');
+      assert.match(out, /^DEVANITY GO REFUSED/, `${scope}\n${out}`);
+      assert.equal(humans(d).length, 0);
+    }
+    const r = rules.parseRules(JSON.stringify({ version: 1, defaults: { tier: 'high-risk' }, paths: { 'payments/**': {} } })).rules;
+    assert.deepEqual(rules.footprint(r, ['payments/a.py']).areas, [{ glob: 'payments/a.py', area: 'payments/**' }]);
+  });
+
+  test('F2: a second change declared after `go` does not lift the ceiling of the first', async () => {
+    const d = repo();
+    change(d, 'billing/**, src/**');
+    await say(d, '/devanity go');
+    await new Promise((r) => setTimeout(r, 5));
+    change(d, 'docs/**', 'C-2', { phase: 'FRAME' });
+    assert.ok((await blocked(d, 'tests/x.test.js')).includes('outside the scope approved for change C-1'));
+    await free(d, 'billing/x.py');
+  });
+
+  test('F3: a change that expired (24 h with no phase) and is declared again does not bring its grant back', async () => {
+    const d = repo();
+    const old = new Date(Date.now() - 30 * 3600000).toISOString();
+    const dir = ledger.ledgerDir(d);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'contracts.jsonl'), JSON.stringify({ ts: old, session_id: 's1', id: 'C-1', phase: 'EXECUTE', scope: 'billing/**' }) + '\n');
+    writeFileSync(join(dir, 'decisions.jsonl'), JSON.stringify({ ts: old, session_id: 's1', id: 'GRANT-C-1', status: 'decided', by: 'human', chosen: 'go', kind: 'human', paths: ['billing/**'], act: 'grant', contract: 'C-1' }) + '\n');
+    change(d, 'billing/**');
+    await blocked(d, 'billing/x.py');
+    assert.ok(!(await say(d, '/devanity status')).includes('scope approved'));
+  });
+
+  test('F4: a wildcard scope is read as the guard reads it, prefix included', async () => {
+    const d = repo();
+    writeFileSync(join(d, 'devanity.rules.json'), JSON.stringify({ version: 1, paths: { '**/auth/**': { tier: 'high-risk' } } }));
+    change(d, 'src/*');
+    assert.match(await say(d, '/devanity go'), /^DEVANITY GO REFUSED/);
+  });
+
+  test('F5: the reply names every high-risk area it grants', async () => {
+    const paths = {};
+    for (let k = 0; k < 25; k++) paths[`a${k}/**`] = { tier: 'high-risk' };
+    const d = repo();
+    writeFileSync(join(d, 'devanity.rules.json'), JSON.stringify({ version: 1, paths }));
+    change(d, Object.keys(paths).join(', '));
+    const out = await say(d, '/devanity go');
+    for (const g of Object.keys(paths)) assert.ok(out.split('\n')[1].includes(g), `${g}\n${out}`);
+  });
+
+  test('F6: `pending` carries the `go` line while a change waits for it, with nothing else queued', async () => {
+    const d = repo();
+    change(d, 'billing/**');
+    assert.match(await say(d, '/devanity pending'), /\/devanity go/);
+  });
+
+  test('F7: a request the guard still blocks under an approved scope (a role) stays listed', async () => {
+    const d = repo();
+    const env = baseEnv({ DEVANITY_AUTONOMOUS: '1' });
+    change(d, 'src/**, tests/**');
+    await say(d, '/devanity go');
+    await blocked(d, 'tests/x.test.js', { agent_type: 'devanity:implementer', agent_id: 'n1' }, env);
+    assert.match(await say(d, '/devanity status'), /permissions asked: 1\./);
+  });
+});

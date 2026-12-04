@@ -116,10 +116,18 @@ function inScope(d, open, now = Date.now()) {
 // before the close comes back with it.
 function inForce(cwd) {
   const open = new Set(openContracts(cwd).map((c) => c.id));
-  const closed = new Map();   // when each change last closed
-  for (const r of read(cwd, 'contracts')) if (r && r.id && isClosed(r) && typeof r.ts === 'string') closed.set(r.id, r.ts);
+  // When each change last ended: a closing phase, or 24 h with no new phase (it expired, and an id
+  // declared again after that is a new opening).
+  const closed = new Map(); const last = new Map();
+  for (const r of read(cwd, 'contracts')) {
+    if (!r || !r.id || typeof r.ts !== 'string') continue;
+    const prev = Date.parse(last.get(r.id) || '');
+    if (Number.isFinite(prev) && Date.parse(r.ts) - prev > CONTRACT_TTL_MS) closed.set(r.id, new Date(prev + CONTRACT_TTL_MS).toISOString());
+    if (isClosed(r)) closed.set(r.id, r.ts);
+    last.set(r.id, r.ts);
+  }
   return decisions(cwd).filter((d) => d.status === 'decided' && d.by === 'human' && inScope(d, open)
-    && !(d.contract && d.standing !== true && closed.get(d.contract) > d.ts));   // ISO timestamps: text order is time order
+    && !(d.contract && d.standing !== true && closed.has(d.contract) && closed.get(d.contract) >= String(d.ts || '')));   // ISO timestamps: text order is time order
 }
 function humanDecisionFor(cwd, rel, globToRegExp) {
   // A record with no usable path (a hand-edited line) authorizes nothing and breaks nothing: a throw
@@ -154,7 +162,8 @@ function isGrant(d) {
 // again at the next block. A human reads requests by area: `areas` groups them.
 function owed(cwd, globToRegExp) {
   const pending = pendingDecisions(cwd);
-  const grants = pending.filter((d) => isGrant(d) && !humanDecisionFor(cwd, d.path, globToRegExp));
+  // A scope approved with `go` never lifts a role's boundary or a held area: those requests stay asked.
+  const grants = pending.filter((d) => { if (!isGrant(d)) return false; const h = humanDecisionFor(cwd, d.path, globToRegExp); return !h || (h.go && (d.why === 'role' || d.why === 'held')); });
   const byArea = new Map();
   for (const d of grants) {
     const area = (typeof d.scope === 'string' && d.scope) || (typeof d.path === 'string' && d.path) || '?';
