@@ -132,9 +132,10 @@ function isGrant(d) {
 }
 // What a human owes this repository: the questions to answer, and the permissions still asked.
 // A request is one file that asked (`path`), under the area it was blocked for (`scope`: its map
-// entry, else the file). It is met exactly when a human decision in scope covers that file, and
-// asked again when that decision lapses or is refused: no glob is ever compared with a glob, so
-// what stays blocked stays listed. A human reads requests by area: `areas` groups them.
+// entry, else the file). While pending it is listed whenever no human decision in scope covers
+// that file, so a grant that lapses or is refused brings it back; the file is tested against the
+// human's glob, never the area's text. A request answered by id is closed: its file is queued
+// again at the next block. A human reads requests by area: `areas` groups them.
 function owed(cwd, globToRegExp) {
   const pending = pendingDecisions(cwd);
   const grants = pending.filter((d) => isGrant(d) && !humanDecisionFor(cwd, d.path, globToRegExp));

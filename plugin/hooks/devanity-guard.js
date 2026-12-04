@@ -303,7 +303,7 @@ function evaluate(payload, env) {
     if (enforce && auth.autonomous && f.pending) {
       const all = ledger.decisions(root);
       // One request per file that asked, once: the listings group them by area (`scope`), and a
-      // file stays listed until a human decision covers that very file.
+      // pending request is listed until a human decision covers that very file.
       const exists = all.some((d) => d.status === 'pending' && ledger.isGrant(d) && d.path === f.pending.path);
       // Never append over an id something holds: the latest record per id wins, so it would revoke
       // a human's decision or rewrite a question in silence.
