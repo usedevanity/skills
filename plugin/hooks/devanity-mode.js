@@ -157,10 +157,14 @@ function decideAll(args, cwd, sessionId, opts = {}) {
 // for the open change (the default, as `decide --path`) or for good (`--standing`, never expiring).
 // It is `decide` with a `yes` under an `A-` id, so the one writer of by:'human' stays one.
 function allow(args, cwd, sessionId) {
-  const toks = String(args || '').trim().split(/\s+/).filter(Boolean);
-  const standing = toks.includes('--standing');
-  // Every word that is not a flag: a path with a space in it is one glob, never its first word.
-  const glob = toks.filter((t) => !t.startsWith('--')).join(' ') || null;
+  // The glob is what was typed, whole: a block names its path as it is on disk (spaces, runs of
+  // them, a word starting with `--`), and the command it names must grant that path and no other.
+  // `--standing` is the flag only as the first or the last word.
+  let glob = String(args || '').trim();
+  let standing = false;
+  for (const flag of [/^--standing(?:\s+|$)/, /(?:^|\s+)--standing$/]) {
+    if (flag.test(glob)) { standing = true; glob = glob.replace(flag, '').trim(); }
+  }
   if (!glob) return 'DEVANITY ALLOW: usage is `/devanity allow <glob> [--standing]`.';
   // One id per glob: the ledger folds records by id, so a second glob under an id already taken
   // would replace the first grant's path and revoke it without a word.
@@ -239,7 +243,10 @@ function decide(toks, pathGlob, cwd, sessionId, opts = {}) {
   if (pathGlob) record.path = pathGlob;
   // A permission, not an answer: typed as `allow`, or as a path under an id nobody asked.
   if (opts.grant || (!known && pathGlob)) record.act = 'grant';
-  if (opts.standing && pathGlob && !rejected) record.standing = true;   // never expires; only a typed `allow --standing` sets it
+  if (opts.standing && pathGlob && !rejected) record.standing = true;
+  // Records fold field by field: without this, a plain `allow` over a standing grant (or after its
+  // refusal) would stay standing, wider than what the human just typed.
+  else if (opts.grant && known && known.standing === true) record.standing = false;   // never expires; only a typed `allow --standing` sets it
   // The answer as typed stays in `chosen`; `option` is the offered label it names, when it names
   // exactly one, so `stats` can score the recommendation against it (A0.2).
   const option = !rejected && known ? ledger.labelOf(known.options, chosen) : null;

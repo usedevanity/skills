@@ -182,7 +182,7 @@ function roleMessage(tool, rel, role, via) {
 function approvedScope(root) {
   const c = ledger.openContract(root);
   if (!c) return null;
-  const granted = ledger.decisions(root).filter((d) => d.status === 'decided' && d.by === 'human' && d.path && d.contract === c.id);
+  const granted = ledger.decisions(root).filter((d) => d.status === 'decided' && d.by === 'human' && typeof d.path === 'string' && d.path && d.contract === c.id);
   if (!granted.length) return null;
   const declared = String(c.scope || '').split(/[,\s]+/).filter(Boolean);
   return { contract: c.id, decisions: granted.map((d) => d.id), approved: [...new Set([...granted.map((d) => d.path), ...declared])] };
@@ -296,9 +296,16 @@ function evaluate(payload, env) {
     // the end-of-session summary can list it. `by: agent` marks who queued it; it authorizes nothing.
     if (enforce && auth.autonomous && f.pending) {
       const all = ledger.decisions(root);
-      // One request per area: the same file again, or another file of an area already asked for, adds
-      // nothing; another area does, even one that shares its first segment (and so its base id).
-      const exists = all.some((d) => d.status === 'pending' && (d.path === f.pending.path || (d.scope && d.scope === f.pending.scope)));
+      // One request per area, while it is still asked: the same file again, or another file of an
+      // area already asked for, adds nothing; another area does, even one that shares its first
+      // segment (and so its base id). A request a human already covered (a narrower grant) no longer
+      // stands for its area. A block with no map area (a role, a held area, the ceiling) has its
+      // file as scope: those ask once per first segment, not once per file.
+      const fileScoped = (p) => p.scope === p.path;
+      const sameArea = (d) => d.path === f.pending.path || (d.scope && d.scope === f.pending.scope)
+        || (fileScoped(f.pending) && fileScoped(d) && suggestId(d.path) === f.pending.id);
+      const exists = all.some((d) => d.status === 'pending' && ledger.isGrant(d) && typeof d.path === 'string'
+        && sameArea(d) && !ledger.humanDecisionFor(root, d.path, rules.globToRegExp));
       // Never append over an answered id: a later pending record with the same id would become the
       // latest and silently revoke the human's decision (latest per id wins).
       let id = f.pending.id;

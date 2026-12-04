@@ -175,6 +175,58 @@ describe('the edges of a permission', () => {
     assert.equal((await tryEdit(d, 'my/a.md')).code, 2, 'an area the message never named stays blocked');
   });
 
+  test('whatever the path looks like, typing the command the block names lifts that block and no other', async () => {
+    // [the area blocked, a sibling the same words could be mistaken for]
+    for (const [area, sibling] of [['notes --draft', 'notes'], ['my  docs', 'my docs'], ['x --standing y', 'x y'], ['--y', 'y']]) {
+      const d = repo();
+      writeFileSync(join(d, 'devanity.rules.json'), JSON.stringify({ version: 1, paths: { [`${area}/**`]: { tier: 'high-risk' }, [`${sibling}/**`]: { tier: 'high-risk' } } }));
+      for (const p of [area, sibling]) { mkdirSync(join(d, p), { recursive: true }); writeFileSync(join(d, p, 'a.md'), 'a\n'); }
+      const named = nextStep(await tryEdit(d, `${area}/a.md`)).split('with: ')[1];
+      assert.equal(named, `/devanity allow ${area}/**`);
+      const said = (await say(d, named)).stdout;
+      assert.equal((await tryEdit(d, `${area}/a.md`)).code, 0, `"${named}" must lift its own block: ${said}`);
+      assert.equal((await tryEdit(d, `${sibling}/a.md`)).code, 2, `"${named}" must not open ${sibling}/: ${said}`);
+      assert.notEqual(ledger.decisions(d).find((x) => x.by === 'human').standing, true, 'a word inside a path is never the flag');
+    }
+  });
+
+  test('a plain allow after a standing one, or after a refusal, is not standing', async () => {
+    const d = repo();
+    const grant = () => ledger.decisions(d).find((x) => x.path === 'billing/**');
+    await say(d, '/devanity allow --standing billing/**');
+    assert.equal(grant().standing, true, 'the flag is read as the first word too');
+    await say(d, '/devanity allow billing/**');
+    assert.notEqual(grant().standing, true, 'for the open change is narrower than for good: the later word wins');
+    await say(d, '/devanity allow billing/** --standing');
+    await say(d, `/devanity decide ${grant().id} no`);
+    await say(d, '/devanity allow billing/**');
+    assert.equal(grant().status, 'decided'); assert.notEqual(grant().standing, true);
+  });
+
+  test('a malformed human record tied to the open change does not switch the guard off', async () => {
+    const d = repo();
+    ledger.append(d, 'contracts', { id: 'C-1', phase: 'EXECUTE', intent: 'retries', scope: 'src/**', proof: 'npm test' }, 's1');
+    ledger.append(d, 'decisions', { id: 'H-1', status: 'decided', by: 'human', chosen: 'yes', path: 42, contract: 'C-1' }, 's1');
+    assert.equal((await tryEdit(d, 'billing/x.py')).code, 2);
+    assert.equal((await run(GUARD, { input: bash(d, 'echo hi > billing/x.py'), cwd: d })).code, 2);
+  });
+
+  test('an area still blocked is still asked: a narrower grant does not hide it, and files with no map area ask once per folder', async () => {
+    const d = repo();
+    const env = baseEnv({ DEVANITY_AUTONOMOUS: '1' });
+    writeFileSync(join(d, 'billing', 'y.py'), 'a\n');
+    await tryEdit(d, 'billing/x.py', {}, env);
+    await say(d, '/devanity allow billing/x.py');
+    assert.equal((await tryEdit(d, 'billing/y.py', {}, env)).code, 2);
+    assert.match((await say(d, '/devanity status')).stdout, /permissions asked: 1\./, 'billing/** is blocked and must be listed');
+    assert.ok((await say(d, '/devanity pending')).stdout.includes('billing/y.py'));
+
+    const e = repo();
+    for (const f of ['a', 'b', 'c']) writeFileSync(join(e, 'tests', `${f}.test.js`), 'a\n');
+    for (const f of ['a', 'b', 'c']) assert.equal((await tryEdit(e, `tests/${f}.test.js`, { agent_type: 'devanity:implementer', agent_id: 'a1' }, env)).code, 2);
+    assert.equal(ledger.pendingDecisions(e).length, 1, 'three test files an implementer may not write are one request, not three');
+  });
+
   test('a ledger line with no usable path silences nothing and opens nothing', async () => {
     const d = repo();
     question(d);
