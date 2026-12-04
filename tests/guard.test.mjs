@@ -81,10 +81,10 @@ function assertBlocked(r, ...marks) {
 function assertAllowed(r) { assert.equal(r.code, 0, `expected allow, got ${r.code}: ${r.stderr}`); assert.equal(r.stdout, ''); }
 
 describe('guard: file tools (a)', () => {
-  test('Edit on a high-risk path blocks; the message names path, rule and the decide command', async () => {
+  test('Edit on a high-risk path blocks; the message names path, rule and the allow command', async () => {
     const d = repo();
     const r = await run(GUARD, { input: edit(d, 'billing/x.py'), cwd: d });
-    assertBlocked(r, 'billing/x.py', '/devanity decide D-billing <option> --path billing/**');
+    assertBlocked(r, 'billing/x.py', '/devanity allow billing/**');
     const ev = events(d);
     assert.equal(ev.length, 1); assert.equal(ev[0].kind, 'blocked'); assert.equal(ev[0].path, 'billing/x.py'); assert.equal(ev[0].rule.glob, 'billing/**');
     for (const tool of ['Write', 'MultiEdit', 'NotebookEdit']) {
@@ -140,7 +140,7 @@ describe('guard: Bash (d) (e)', () => {
     const d = repo();
     const blocked = ["sed -i 's/a/b/' billing/x.py", 'echo hi > billing/x.py', 'echo hi >> billing/x.py', 'cat src/x.py | tee billing/x.py', 'mv billing/x.py billing/y.py', 'rm -f billing/x.py',
       'git checkout -- billing/x.py', 'git restore billing/x.py', 'cp src/x.py billing/x.py', `echo hi > ${join(d, 'billing/x.py')}`, 'pytest -q && sed -i.bak s/a/b/ billing/x.py'];
-    for (const c of blocked) assertBlocked(await run(GUARD, { input: bash(d, c), cwd: d }), 'billing/x.py', '/devanity decide D-billing');
+    for (const c of blocked) assertBlocked(await run(GUARD, { input: bash(d, c), cwd: d }), 'billing/x.py', '/devanity allow billing/**');
     const allowed = ["sed -i 's/a/b/' src/x.py", 'cat billing/x.py', 'grep -r charge billing/', 'sed s/a/b/ billing/x.py', 'git checkout main', 'echo hi > src/out.txt', 'pytest tests/billing -q'];
     for (const c of allowed) assertAllowed(await run(GUARD, { input: bash(d, c), cwd: d }));
     assertBlocked(await run(GUARD, { input: bash(join(d, 'billing'), "sed -i 's/a/b/' x.py"), cwd: join(d, 'billing') }), 'billing/x.py');
@@ -612,7 +612,7 @@ describe('guard: roles by agent_type (A1.3)', () => {
     const d = repo();
     mkdirSync(join(d, 'tests'), { recursive: true }); writeFileSync(join(d, 'tests', 'x.test.js'), 'a\n');
     let r = await run(GUARD, { input: edit(d, 'tests/x.test.js', as('devanity:implementer')), cwd: d });
-    assertBlocked(r, 'tests/x.test.js', 'implementer', 'oracle-author', '--path tests/x.test.js');
+    assertBlocked(r, 'tests/x.test.js', 'implementer', 'oracle-author', '/devanity allow tests/x.test.js');
     assert.equal(events(d).at(-1).kind, 'blocked'); assert.equal(events(d).at(-1).role, 'implementer');
     assertAllowed(await run(GUARD, { input: edit(d, 'src/x.py', as('devanity:implementer')), cwd: d }));
     r = await run(GUARD, { input: bash(d, 'echo x > tests/x.test.js', as('implementer')), cwd: d });
@@ -638,7 +638,7 @@ describe('guard: the approved scope is the write ceiling (A1.4)', () => {
     assertAllowed(await run(GUARD, { input: edit(d, 'src/upload/a.py'), cwd: d }));
     assertAllowed(await run(GUARD, { input: edit(d, 'src/api/b.py'), cwd: d }));
     let r = await run(GUARD, { input: edit(d, 'src/other.py'), cwd: d });
-    assertBlocked(r, 'src/other.py', 'C-1', 'G-1', 'src/api/**', 'src/upload/**', '--path');
+    assertBlocked(r, 'src/other.py', 'C-1', 'G-1', 'src/api/**', 'src/upload/**', '/devanity allow <glob>');
     const e = events(d).at(-1); assert.equal(e.kind, 'blocked'); assert.equal(e.scope.contract, 'C-1');
     r = await run(GUARD, { input: bash(d, 'sed -i s/a/b/ src/other.py', {}), cwd: d });
     assertBlocked(r, 'src/other.py', 'C-1');
@@ -651,21 +651,21 @@ describe('guard: autonomous session without a human (i)', () => {
   test('a blocked high-risk edit leaves one pending decision; /devanity pending lists it; the session is not stalled', async () => {
     const d = repo();
     const env = baseEnv({ DEVANITY_AUTONOMOUS: '1' });
-    assertBlocked(await run(GUARD, { input: edit(d, 'billing/x.py'), env, cwd: d }), 'D-billing');
-    assertBlocked(await run(GUARD, { input: bash(d, 'echo x > billing/x.py'), env, cwd: d }), 'D-billing');
+    assertBlocked(await run(GUARD, { input: edit(d, 'billing/x.py'), env, cwd: d }), '/devanity allow billing/**');
+    assertBlocked(await run(GUARD, { input: bash(d, 'echo x > billing/x.py'), env, cwd: d }), '/devanity allow billing/**');
     const pending = ledger.pendingDecisions(d);
     assert.equal(pending.length, 1, 'queued once, not per attempt');
     assert.deepEqual({ id: pending[0].id, path: pending[0].path, kind: pending[0].kind, by: pending[0].by }, { id: 'D-billing', path: 'billing/x.py', kind: 'human', by: 'agent' });
     assertAllowed(await run(GUARD, { input: edit(d, 'src/x.py'), env, cwd: d }));   // unrelated work continues
     let m = await run(MODE, { input: prompt(d, '/devanity pending'), cwd: d, env });
-    assert.match(m.stdout, /^DEVANITY PENDING: 1 decision/); assert.ok(m.stdout.includes('D-billing') && m.stdout.includes('billing/x.py'), m.stdout);
+    assert.match(m.stdout, /^DEVANITY PENDING: no question waiting\.\nDEVANITY PERMISSIONS ASKED: 1 /); assert.ok(m.stdout.includes('D-billing') && m.stdout.includes('billing/x.py'), m.stdout);
     m = await run(MODE, { input: prompt(d, '/devanity decide D-billing prorate'), cwd: d, env: baseEnv() });
     assert.ok(m.stdout.startsWith('DEVANITY DECISION RECORDED: D-billing = prorate, path billing/x.py'), 'a known id inherits its path: ' + m.stdout);
     assert.equal(ledger.pendingDecisions(d).length, 0);
     assertAllowed(await run(GUARD, { input: edit(d, 'billing/x.py'), env, cwd: d }));
     assert.equal((await run(MODE, { input: prompt(d, '/devanity pending'), cwd: d })).stdout, 'DEVANITY PENDING: none.');
     const attended = repo();
-    assertBlocked(await run(GUARD, { input: edit(attended, 'billing/x.py'), cwd: attended }), 'D-billing');
+    assertBlocked(await run(GUARD, { input: edit(attended, 'billing/x.py'), cwd: attended }), '/devanity allow billing/**');
     assert.equal(ledger.pendingDecisions(attended).length, 0, 'an attended session does not queue: the human is there to decide');
   });
 });
@@ -698,10 +698,10 @@ describe('guardrail 12: no self-grant path (j)', () => {
   test('env readable by the agent cannot unblock a high-risk path or lift an autonomous session past commit', async () => {
     const d = repo();
     const env = baseEnv({ DEVANITY_AUTHORITY: 'deploy', DEVANITY_AUTONOMOUS: '1' });
-    assertBlocked(await run(GUARD, { input: edit(d, 'billing/x.py'), cwd: d, env }), 'D-billing');
+    assertBlocked(await run(GUARD, { input: edit(d, 'billing/x.py'), cwd: d, env }), '/devanity allow billing/**');
     assertBlocked(await run(GUARD, { input: bash(d, 'git push --force'), cwd: d, env }), 'needs authority: merge');
     assert.equal(lastAuthority(d).have, 'commit');
     // authority never substitutes for a human decision on a path
-    assertBlocked(await run(GUARD, { input: edit(d, 'billing/x.py'), cwd: d, env: baseEnv({ DEVANITY_AUTHORITY: 'deploy' }) }), 'D-billing');
+    assertBlocked(await run(GUARD, { input: edit(d, 'billing/x.py'), cwd: d, env: baseEnv({ DEVANITY_AUTHORITY: 'deploy' }) }), '/devanity allow billing/**');
   });
 });

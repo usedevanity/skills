@@ -21,7 +21,7 @@
 //
 // No self-grant path: nothing in this file writes a decision with by:'human'.
 // The only writer of by:'human' in the whole plugin is the `/devanity decide` handler in
-// hooks/devanity-mode.js (UserPromptSubmit). That event is trusted because its `prompt` is the
+// hooks/devanity-mode.js (UserPromptSubmit), which `/devanity allow` goes through. That event is trusted because its `prompt` is the
 // text the human typed into the terminal; the model never authors a UserPromptSubmit payload,
 // and no tool call reaches that hook. Env vars the agent could read (DEVANITY_AUTHORITY,
 // DEVANITY_GUARDS) belong to the host process, not to the agent's Bash, and even so they can
@@ -40,7 +40,15 @@ const PROTECTED = [
   { glob: rules.FILE, re: rules.globToRegExp(rules.FILE) },
   { glob: '.git/devanity/**', re: rules.globToRegExp('.git/devanity/**') },
 ];
-const DECIDE_HINT = '/devanity decide';
+// What lifts a block here is permission, not a choice: the message names the one command that grants
+// it and offers nothing to pick.
+const ALLOW_HINT = '/devanity allow';
+// The command names a path only when typing it grants exactly that path. A name the command cannot
+// carry as typed (a first or last word `--standing`, which is the flag; a line break) is never put
+// in it: copied, it would grant something else.
+const allowCmd = (target) => (rt.allowArgs(target).glob === target && !/[\r\n\u2028\u2029]/.test(target)
+  ? `${ALLOW_HINT} ${target}`
+  : `${ALLOW_HINT} <glob> (one that covers it: this name cannot be typed as is)`);
 
 // The authority this session holds. An autonomous session never exceeds `commit`, whatever the
 // env says.
@@ -60,7 +68,7 @@ function ruleWithProtected(loaded, rel) {
   return rules.ruleFor(loaded.rules, rel);
 }
 
-// Suggested decision id for a path: D-<first segment without extension>.
+// The ledger id of a permission request the guard queues: D-<first segment without extension>.
 function suggestId(rel) {
   const seg = rel.split('/')[0].replace(/\.[^.]+$/, '').replace(/[^A-Za-z0-9_-]+/g, '-') || 'path';
   return `D-${seg}`;
@@ -132,7 +140,6 @@ const clip = (text) => rt.clip(text, 160);
 const header = (tool, rel, via) => `devanity: blocked ${tool} on ${rel}${via ? ` (via: ${via})` : ''}`;
 
 function pathMessage(tool, rel, rule, via) {
-  const id = suggestId(rel);
   const scope = rule.glob || rel;
   return [
     header(tool, rel, via),
@@ -140,8 +147,8 @@ function pathMessage(tool, rel, rule, via) {
     // Why the path is guarded, from the map a human wrote: the one who decides sees what is at stake.
     ...(rule.purpose ? [`  what it is: ${clip(rule.purpose)}`] : []),
     ...(Array.isArray(rule.invariants) && rule.invariants.length ? [`  never changes: ${rule.invariants.slice(0, 3).map((v) => clip(rules.invariantText(v))).join('; ')}${rule.invariants.length > 3 ? '; …' : ''}`] : []),
-    '  A high-risk path needs a human decision recorded in the ledger before any tool may write to it.',
-    `  Next step: Record the human decision with: ${DECIDE_HINT} ${id} <option> --path ${scope}`,
+    "  A high-risk path needs a human's permission recorded in the ledger before any tool may write to it.",
+    `  Next step: a human allows it with: ${allowCmd(scope)}`,
     '  (typed by the human as a whole message; the agent does not record it — propose the change and stop)',
   ].join('\n');
 }
@@ -162,7 +169,7 @@ function authorityMessage(command, need, auth) {
 }
 
 // A role's write boundary (A1.3): the implementer never writes a test file, the oracle-author
-// writes only test files. Who is who comes from the host's agent_type; a human decision on the
+// writes only test files. Who is who comes from the host's agent_type; a human's permission on the
 // path lifts it, like every other block.
 function roleMessage(tool, rel, role, via) {
   const why = role === 'implementer'
@@ -171,17 +178,17 @@ function roleMessage(tool, rel, role, via) {
   return [
     header(tool, rel, via),
     `  role: ${role} (agent_type): ${why}`,
-    `  Next step: hand the file to the other role, or record the human decision with: ${DECIDE_HINT} ${suggestId(rel)} <option> --path ${rel}`,
+    `  Next step: hand the file to the other role, or a human allows it with: ${allowCmd(rel)}`,
   ].join('\n');
 }
 
 // The approved scope (A1.4): once a human decision with a path is tied to the open change, the
 // union of those paths and the change's declared scope is the write ceiling. An agent-declared
-// scope alone limits nothing: the authority is the human's `decide --path`.
+// scope alone limits nothing: the authority is the human's `allow <glob>` (or `decide --path`).
 function approvedScope(root) {
   const c = ledger.openContract(root);
   if (!c) return null;
-  const granted = ledger.decisions(root).filter((d) => d.status === 'decided' && d.by === 'human' && d.path && d.contract === c.id);
+  const granted = ledger.decisions(root).filter((d) => d.status === 'decided' && d.by === 'human' && typeof d.path === 'string' && d.path && d.contract === c.id);
   if (!granted.length) return null;
   const declared = String(c.scope || '').split(/[,\s]+/).filter(Boolean);
   return { contract: c.id, decisions: granted.map((d) => d.id), approved: [...new Set([...granted.map((d) => d.path), ...declared])] };
@@ -193,7 +200,7 @@ function scopeMessage(tool, rel, ceiling, via) {
   return [
     header(tool, rel, via),
     `  outside the scope approved for change ${ceiling.contract}: ${ceiling.approved.join(', ')} (decision ${ceiling.decisions.join(', ')} and the change's scope)`,
-    `  Next step: a human widens it with: ${DECIDE_HINT} S-${suggestId(rel).slice(2)} <option> --path <glob>, or the change closes`,
+    `  Next step: a human widens it with: ${ALLOW_HINT} <glob>, or the change closes`,
   ].join('\n');
 }
 
@@ -208,7 +215,7 @@ function heldMessage(tool, rel, held, via) {
   return [
     header(tool, rel, via),
     `  held: change ${held.id} (agent ${held.agent}) holds ${held.scope}: one writer per area, until it closes`,
-    `  Next step: wait for ${held.id} to reach DONE, replan through its parent ${held.parent}, or record the human decision with: ${DECIDE_HINT} ${suggestId(rel)} <option> --path ${rel}`,
+    `  Next step: wait for ${held.id} to reach DONE, replan through its parent ${held.parent}, or a human allows it with: ${allowCmd(rel)}`,
   ].join('\n');
 }
 
@@ -253,7 +260,7 @@ function evaluate(payload, env) {
     const rel = rules.relPath(root, path.isAbsolute(target) ? target : path.join(cwd, target));
     if (!rel) return;
     if (ledger.humanDecisionFor(root, rel, rules.globToRegExp)) return;   // a human decision on the path lifts every block below
-    const queued = { id: suggestId(rel), path: rel, kind: 'human', status: 'pending', by: 'agent', scope: rel };
+    const queued = { id: suggestId(rel), path: rel, kind: 'human', act: 'grant', status: 'pending', by: 'agent', scope: rel };
     const isTest = rules.isTestPath(loaded.rules, rel);
     if ((role === 'implementer' && isTest) || (role === 'oracle-author' && !isTest)) {
       findings.push({ message: roleMessage(tool, rel, role, via), event: { tool, path: rel, role }, pending: queued });
@@ -268,7 +275,7 @@ function evaluate(payload, env) {
     findings.push({
       message: pathMessage(tool, rel, rule, via),
       event: { tool, path: rel, rule: { glob: rule.glob, tier: rule.tier } },
-      pending: { id: suggestId(rel), path: rel, kind: 'human', status: 'pending', by: 'agent', scope: rule.glob || rel },
+      pending: { id: suggestId(rel), path: rel, kind: 'human', act: 'grant', status: 'pending', by: 'agent', scope: rule.glob || rel },
     });
   };
 
@@ -295,11 +302,13 @@ function evaluate(payload, env) {
     // the end-of-session summary can list it. `by: agent` marks who queued it; it authorizes nothing.
     if (enforce && auth.autonomous && f.pending) {
       const all = ledger.decisions(root);
-      const exists = all.some((d) => d.status === 'pending' && (d.path === f.pending.path || d.id === f.pending.id));
-      // Never append over an answered id: a later pending record with the same id would become the
-      // latest and silently revoke the human's decision (latest per id wins).
+      // One request per file that asked, once: the listings group them by area (`scope`), and a
+      // pending request is listed until a human decision covers that very file.
+      const exists = all.some((d) => d.status === 'pending' && ledger.isGrant(d) && d.path === f.pending.path);
+      // Never append over an id something holds: the latest record per id wins, so it would revoke
+      // a human's decision or rewrite a question in silence.
       let id = f.pending.id;
-      for (let k = 2; all.some((d) => d.id === id && (d.status !== 'pending' || d.path !== f.pending.path)); k++) id = `${f.pending.id}-${k}`;
+      for (let k = 2; all.some((d) => d.id === id); k++) id = `${f.pending.id}-${k}`;
       if (!exists) ledger.append(root, 'decisions', { ...f.pending, id }, sid);
     }
   }

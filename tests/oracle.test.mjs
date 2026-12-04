@@ -476,7 +476,7 @@ describe('inject: repository rules context (F2.5)', () => {
     const sub = join(d, 'billing', 'sub');
     const r = await runHook(INJECT, { input: JSON.stringify({ hook_event_name: 'SessionStart', source: 'startup', cwd: sub }), env: baseEnv(), args: ['SessionStart'], cwd: sub });
     assert.ok(r.stdout.includes('`billing/**` high-risk: charges'), 'the map is found from the repository root');
-    assert.ok(/Pending human decisions.*D-billing.*billing\/\*\*/.test(r.stdout), r.stdout.slice(-400));
+    assert.ok(/Permissions asked \(1\): billing\/\*\*\./.test(r.stdout), r.stdout.slice(-400));
   });
 
   test('the pending queue survives a full open change and comes before the map', async () => {
@@ -487,7 +487,7 @@ describe('inject: repository rules context (F2.5)', () => {
     writeFileSync(join(dir, 'contracts.jsonl'), JSON.stringify({ ts: now, id: 'C-1', phase: 'EXECUTE', intent: long, scope: long, forbidden: long, proof: long }) + '\n');
     writeFileSync(join(dir, 'decisions.jsonl'), [1, 2, 3, 4, 5].map((k) => JSON.stringify({ ts: now, id: `D-${k}`, status: 'pending', by: 'agent', path: `billing/f${k}.py` })).join('\n') + '\n');
     const r = await runHook(INJECT, { input: sessionStart(d), env: baseEnv(), args: ['SessionStart'], cwd: d });
-    const q = r.stdout.search(/Pending human decisions.*D-1/);
+    const q = r.stdout.search(/Permissions asked \(5\): billing\/f1\.py/);
     assert.ok(q > 0, r.stdout.slice(-600));
     assert.ok(q < r.stdout.indexOf(HEADING), 'the queue comes before the repository rules');
   });

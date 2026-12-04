@@ -121,10 +121,17 @@ function changeContext(cwd, payload = {}) {
 // The queue an unattended session left: its own section, placed before the rules and
 // the change, and the last one ever dropped for size.
 function queueContext(cwd) {
-  const pending = ledger.pendingDecisions(cwd);
-  if (!pending.length) return '';
-  const named = pending.slice(0, 5).map((d) => `${clip(d.id, 30)} (${clip(d.question, 60) || (typeof d.path === 'string' && clip(d.path, 60)) || 'no path'})`).join(', ');
-  return `Pending human decisions (${pending.length}): ${named}${pending.length > 5 ? ', …' : ''}. Record one with /devanity decide <id> <option>.`;
+  // Questions and permissions apart: one is answered with `decide`, the other granted with `allow`.
+  const { questions: pending, areas } = ledger.owed(cwd, rulesMod.globToRegExp);
+  const lines = [];
+  if (pending.length) {
+    const named = pending.slice(0, 5).map((d) => `${clip(d.id, 30)} (${clip(d.question, 60) || 'no question'})`).join(', ');
+    lines.push(`Pending human decisions (${pending.length}): ${named}${pending.length > 5 ? ', …' : ''}. Record one with /devanity decide <id> <option>.`);
+  }
+  if (areas.length) {
+    lines.push(`Permissions asked (${areas.length}): ${areas.slice(0, 5).map((a) => clip(a.area, 60)).join(', ')}${areas.length > 5 ? ', …' : ''}. A human grants one with /devanity allow <glob>.`);
+  }
+  return lines.join('\n');
 }
 
 // The verifier's note, still one line, naming what to falsify when a change is open.

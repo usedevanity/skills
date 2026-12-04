@@ -112,13 +112,42 @@ function inScope(d, open, now = Date.now()) {
   return Number.isFinite(t) && now - t <= DECISION_TTL_MS;
 }
 function humanDecisionFor(cwd, rel, globToRegExp) {
+  // A record with no usable path (a hand-edited line) authorizes nothing and breaks nothing: a throw
+  // here would switch the guard off for every path and empty the pending list.
+  if (typeof rel !== 'string' || !rel) return null;
   const open = new Set(openContracts(cwd).map((c) => c.id));
   for (const d of decisions(cwd)) {
-    if (d.status !== 'decided' || d.by !== 'human' || !d.path || !inScope(d, open)) continue;
+    if (d.status !== 'decided' || d.by !== 'human' || typeof d.path !== 'string' || !d.path || !inScope(d, open)) continue;
     const re = globToRegExp ? globToRegExp(d.path) : null;
     if ((re && re.test(rel)) || rel === d.path || rel.startsWith(d.path.replace(/\/?$/, '/'))) return d;
   }
   return null;
+}
+
+// A permission and a question are different things to owe: a permission is a request to write
+// somewhere (a path and nothing to choose), a question has options. Records written by the guard and
+// by `/devanity allow` say `act: 'grant'`; older ones are read by their shape.
+function isGrant(d) {
+  return d.act === 'grant' || (typeof d.path === 'string' && d.path !== '' && !d.question);
+}
+// What a human owes this repository: the questions to answer, and the permissions still asked.
+// A request is one file that asked (`path`), under the area it was blocked for (`scope`: its map
+// entry, else the file). While pending it is listed whenever no human decision in scope covers
+// that file, so a grant that lapses or is refused brings it back; the file is tested against the
+// human's glob, never the area's text. A request answered by id is closed: its file is queued
+// again at the next block. A human reads requests by area: `areas` groups them.
+function owed(cwd, globToRegExp) {
+  const pending = pendingDecisions(cwd);
+  const grants = pending.filter((d) => isGrant(d) && !humanDecisionFor(cwd, d.path, globToRegExp));
+  const byArea = new Map();
+  for (const d of grants) {
+    const area = (typeof d.scope === 'string' && d.scope) || (typeof d.path === 'string' && d.path) || '?';
+    byArea.set(area, [...(byArea.get(area) || []), d]);
+  }
+  return {
+    questions: pending.filter((d) => !isGrant(d)),
+    areas: [...byArea].map(([area, requests]) => ({ area, requests })),
+  };
 }
 
 // Contracts are records {id, phase, intent, scope, forbidden?, proof?, pending?}, a compact
@@ -382,8 +411,8 @@ function cli(argv) {
 
 module.exports = {
   CONTRACT_PHASES, KINDS,
-  DECISION_TTL_MS, append, contracts, decisions, expiredContracts, humanDecisionFor, labelOf, ledgerDir,
-  openContract, openContracts, pendingDecisions, prune, read, stats,
+  DECISION_TTL_MS, append, contracts, decisions, expiredContracts, humanDecisionFor, isGrant, labelOf, ledgerDir,
+  openContract, openContracts, owed, pendingDecisions, prune, read, stats,
 };
 
 if (require.main === module) {

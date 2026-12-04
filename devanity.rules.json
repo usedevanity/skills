@@ -42,7 +42,23 @@
       "invariants": [
         "failure paths allow and leave a trace",
         "only /devanity decide writes by: human",
-        "the oracle runs only checks declared at HEAD"
+        "the oracle runs only checks declared at HEAD",
+        {
+          "id": "P-001",
+          "rule": "aprovar o contrato de uma mudança autoriza a escrita em todo o escopo que ele declara, inclusive alto risco sem oráculo, enquanto a mudança estiver aberta.",
+          "kind": "rule",
+          "from": [
+            "G-001"
+          ]
+        },
+        {
+          "id": "P-002",
+          "rule": "um pedido é um arquivo que uma sessão desassistida tentou escrever e foi bloqueada; enquanto pendente, aparece na lista sempre que nenhuma decisão humana em vigor cobre aquele arquivo, e a lista agrupa os pedidos pela área do mapa.",
+          "kind": "rule",
+          "from": [
+            "G-003"
+          ]
+        }
       ]
     },
     "scripts/**": {

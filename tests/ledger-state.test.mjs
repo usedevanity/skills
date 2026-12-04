@@ -423,7 +423,7 @@ describe('/devanity reset and status (F3.6)', () => {
     seedContract(d, {});
     ledger.append(d, 'decisions', { id: 'D1', path: 'billing/**', kind: 'human', status: 'pending', by: 'agent' });
     r = await run(MODE, { input: prompt(d, '/devanity:devanity status.'), cwd: d });
-    assert.match(r.stdout, /open change: C-1 in EXECUTE.*pending decisions: 1/);
+    assert.match(r.stdout, /open change: C-1 in EXECUTE.*pending decisions: 0; permissions asked: 1\./);
     assert.equal(readKind(d, 'contracts').length, 1, 'status writes nothing');
     const off = baseEnv(); writeFileSync(join(off.CLAUDE_CONFIG_DIR, '.devanity-state'), 'off');
     r = await run(MODE, { input: prompt(d, '/devanity status'), cwd: d, env: off });
