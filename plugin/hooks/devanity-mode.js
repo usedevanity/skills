@@ -403,8 +403,8 @@ function situation(cwd, goal) {
   let next;
   if (owedLines.length) next = `owed first: ${provisional && provisional === questions.length && !areas.length && !waiting ? '`/devanity accept` answers them all with their recommendation' : 'answer or grant the lines above'}${provisional && provisional !== questions.length ? '; `/devanity accept` answers the provisional ones' : ''}`;
   else if (c) next = `resume ${rt.clip(c.id, 40)} at ${rt.clip(c.phase, 20)}`;
+  else if (dirty) next = `review the unreviewed work (\`/devanity review\`)${goal ? `; the goal waits for it: ${rt.clip(goal, 200)}` : ''}`;
   else if (goal) next = `goal: ${rt.clip(goal, 200)}`;
-  else if (dirty) next = 'review the unreviewed work (`/devanity review`)';
   else next = 'ask the goal';
   return ['DEVANITY SITUATION (computed by the hook; the router picks the procedure):', ...lines, `next: ${next}`].join('\n');
 }

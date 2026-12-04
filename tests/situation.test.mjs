@@ -109,3 +109,13 @@ describe('situation: `/devanity` alone states what the router needs, computed by
     assert.match(out, /no ledger here/);
   });
 });
+
+describe('situation: what the sixth verifier round broke', () => {
+  test('unreviewed work is rung 3 and holds before a typed goal (rung 4)', async () => {
+    const d = repo();
+    writeFileSync(join(d, 'billing', 'x.py'), 'b\n');
+    const out = await say(d, '/devanity add retries');
+    assert.match(nextLine(out), /review/, out);
+    assert.doesNotMatch(nextLine(out), /goal: add retries/);
+  });
+});
