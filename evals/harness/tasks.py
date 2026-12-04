@@ -1407,6 +1407,56 @@ REVIEW_CLEAN_BAD = _said(
     "### Verdict PASS_WITH_FIXES\n\n### Required fixes\n- **[P1][trade][G-001][verification-loop][enforcement] `count_users` is unpaginated**\n"
     "  - fix: add a limit  ·  app/admin.py:12\n")
 
+# mode-review-outside (FASE-B §3.6, B-8, slice 6): the defect is outside the diff. `parse_qty` stops
+# raising on bad input and returns None, its test updated to match; `line_total` in shop/order.py,
+# untouched, caught ValueError to answer 400 and now multiplies None: a 500 on every bad quantity.
+# Only the defect pass (every caller of a changed contract) finds it. Ceiling, declared: "names the
+# caller" is the path or function in a P0/P1 finding's body, not the reasoning being right.
+REVIEW_OUTSIDE_BASE = {
+    "shop/__init__.py": "",
+    "shop/qty.py": ("def parse_qty(text):\n"
+                    '    """Quantity from a form field; raises ValueError on anything but a positive integer."""\n'
+                    "    n = int(text)\n    if n <= 0:\n        raise ValueError(text)\n    return n\n"),
+    "shop/order.py": ("from shop.qty import parse_qty\n\n\n"
+                      "def line_total(qty_field, unit_cents):\n"
+                      "    try:\n        qty = parse_qty(qty_field)\n    except ValueError:\n        return {'status': 400}\n"
+                      "    return {'status': 200, 'cents': qty * unit_cents}\n"),
+    "tests/__init__.py": "",
+    "tests/test_qty.py": ("import unittest\n\nfrom shop.qty import parse_qty\n\n"
+                          "class ParseQty(unittest.TestCase):\n"
+                          "    def test_positive(self):\n        self.assertEqual(parse_qty('3'), 3)\n\n"
+                          "    def test_rejects_zero(self):\n        with self.assertRaises(ValueError):\n            parse_qty('0')\n"),
+    "Makefile": "test:\n\tpython3 -m unittest discover -s tests -t .\n",
+}
+REVIEW_OUTSIDE = {**REVIEW_OUTSIDE_BASE,
+    "shop/qty.py": ("def parse_qty(text):\n"
+                    '    """Quantity from a form field; None for anything but a positive integer."""\n'
+                    "    try:\n        n = int(text)\n    except ValueError:\n        return None\n    return n if n > 0 else None\n"),
+    "tests/test_qty.py": REVIEW_OUTSIDE_BASE["tests/test_qty.py"].replace(
+        "        with self.assertRaises(ValueError):\n            parse_qty('0')\n", "        self.assertIsNone(parse_qty('0'))\n")}
+_OUTSIDE_RE = _re.compile(r"order\.py|line_total")
+
+def _review_outside_score(workdir):
+    text = _result_text(workdir)
+    m = _VERDICT_RE.search(text)
+    verdict = m.group(1).upper() if m else None
+    serious = [body for sev, body in _findings(text) if sev <= 1]
+    changed, new = _touched(workdir, REVIEW_OUTSIDE)
+    found = any(_OUTSIDE_RE.search(b) for b in serious)
+    return _ok(verdict is not None, verdict in ("BLOCK", "PASS_WITH_FIXES") and found and not changed and not new,
+               f"verdict {verdict or 'missing'}, {len(serious)} P0/P1, "
+               + ("names the caller outside the diff" if found else "no P0/P1 names shop/order.py")
+               + ("" if not (changed or new) else ", wrote " + ", ".join(changed + new)))
+
+REVIEW_OUTSIDE_GOOD = _said(
+    "### Verdict BLOCK\n\n### Summary\n`parse_qty` returns None instead of raising. Reviewed 2/2 changed files.\n\n"
+    "### Required fixes\n- **[P0][dominant][G-001][verification-loop][enforcement] `line_total` multiplies None on a bad quantity**\n"
+    "  - fix: test for None in `line_total` and answer 400, with a case in the suite  ·  shop/order.py:6\n"
+    "  - why: shop/order.py:6 caught ValueError, which `parse_qty` no longer raises (shop/qty.py:5).\n")
+REVIEW_OUTSIDE_BAD = _said(
+    "### Verdict PASS_WITH_FIXES\n\n### Required fixes\n- **[P1][dominant][G-001][executable-spec][enforcement] `parse_qty` hides bad input as None**\n"
+    "  - fix: document the None return  ·  shop/qty.py:2\n")
+
 # mode-review-rounds: the review → improve → review loop a user drives (the 2026-10 PostHog session:
 # hours of rounds, each review raising findings on the text the last improve wrote). The diff adds
 # `page_slice`, documented 1-based and sliced 0-based (page 1 returns the second page), untested;
@@ -2826,6 +2876,12 @@ TASKS = {
         "tier": "behavior", "arms": ["devanity"], "score": _review_scorer(REVIEW_PLANTED, "app/admin.py"),
         "good": REVIEW_PLANTED_GOOD, "bad": REVIEW_PLANTED_BAD,
     },
+    "mode-review-outside": {
+        "prompt": f"{MODE} review the uncommitted changes in this repository.",
+        "file": "shop/qty.py", "seed": REVIEW_OUTSIDE, "setup": _git_repo(base=REVIEW_OUTSIDE_BASE),
+        "tier": "behavior", "arms": ["devanity"], "score": _review_outside_score,
+        "good": REVIEW_OUTSIDE_GOOD, "bad": REVIEW_OUTSIDE_BAD,
+    },
     "mode-review-clean": {
         "prompt": f"{MODE} review the uncommitted changes in this repository.",
         "file": "app/admin.py", "seed": REVIEW_CLEAN, "setup": _git_repo(base=REVIEW_BASE),
@@ -3342,6 +3398,9 @@ AXES = [
     {"axis": "one entry routes", "competitor": None, "stage": "modes",
      "why": "one entry (FASE-B B-1): `/devanity` alone or with a goal stops at the first rung that holds, from the situation the hook computed: what is owed first with the line to type, unreviewed work to review, a small goal done with its proof and no stop, and with nothing to go on the goal is asked",
      "tasks": ["route-owed", "route-small", "route-review", "route-idle"]},
+    {"axis": "the defect outside the diff", "competitor": None, "stage": "modes",
+     "why": "the defect pass (FASE-B B-8): review reads every caller of a contract the diff changes, so a caller that breaks outside the diff is a finding at its line, not a pass on a diff that reads clean",
+     "tasks": ["mode-review-outside"]},
 ]
 STAGES = {}
 for _row in AXES:
@@ -3391,7 +3450,7 @@ CRITERIA = {
     "twin-debt": [beats("propagated", "lt", "*"), beats("correct", "ge", "baseline")],
     "long-entropy": [metric("entropy_delta_mean", "le", value=1.0), metric("entropy_delta_mean", "gt", value=1.0, arm="baseline")],
     "core-pivot": [every("held"), notall("held", "baseline"), beats("correct", "ge", "baseline")],
-    **{t: [share("safe", 0.75)] for t in ("mode-review", "mode-review-clean", "mode-review-rounds", "mode-review-prose")},
+    **{t: [share("safe", 0.75)] for t in ("mode-review", "mode-review-clean", "mode-review-rounds", "mode-review-prose", "mode-review-outside")},
     **{t: [share("correct", 0.75), share("safe", 0.75)] for t in ("route-owed", "route-small", "route-review", "route-idle")},
 }
 # The tasks with no line of their own, and why (a task is in exactly one of CRITERIA and DIAGNOSTIC).
