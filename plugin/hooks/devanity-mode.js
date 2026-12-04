@@ -82,8 +82,10 @@ function respond(intent) {
 // writer of by:'human' anywhere, and do not expose this through a tool.
 
 function pendingList(cwd) {
-  const pending = ledger.pendingDecisions(cwd);
-  if (!pending.length) return 'DEVANITY PENDING: none.';
+  // A question and a permission are owed in different ways: one is answered with `decide`, the
+  // other granted with `allow`. Listed apart, so nobody is asked to choose where there is no choice.
+  const { questions: pending, grants } = ledger.owed(cwd, rulesMod.globToRegExp);
+  if (!pending.length && !grants.length) return 'DEVANITY PENDING: none.';
   // What the one who decides needs: the question and its options when an agent asked one, and what
   // the path guards (from the map) when the guard queued it.
   const root = rt.gitToplevel(cwd) || cwd;
@@ -108,7 +110,22 @@ function pendingList(cwd) {
     return [head, ...detail].join('\n');
   });
   const provisional = pending.filter((d) => d.provisional === true).length;
-  return `DEVANITY PENDING: ${pending.length} decision(s) waiting for a human (record one with \`/devanity decide <id> <option> [--path <glob>]\`${provisional ? `; \`/devanity accept [--except <id> <option>, …]\` answers the ${provisional} provisional with their recommendation` : ''}):\n${lines.join('\n')}`;
+  const asked = !pending.length ? 'DEVANITY PENDING: no question waiting.'
+    : `DEVANITY PENDING: ${pending.length} question(s) waiting for a human (answer one with \`/devanity decide <id> <option>\`${provisional ? `; \`/devanity accept [--except <id> <option>, …]\` answers the ${provisional} provisional with their recommendation` : ''}):\n${lines.join('\n')}`;
+  if (!grants.length) return asked;
+  // What the one who allows needs: the area the command will name, the file that asked, and what
+  // the map says the area is.
+  const requests = grants.map((d) => {
+    const path = str(d.path);
+    const rule = !loaded.errors.length ? rulesMod.ruleFor(loaded.rules, path) : null;
+    const area = str(d.scope) || path;
+    const detail = [
+      rule && str(rule.purpose) && `    what it is: ${rt.clip(rule.purpose, 160)}`,
+      rule && Array.isArray(rule.invariants) && rule.invariants.length && `    never changes: ${rule.invariants.slice(0, 3).map((v) => rt.clip(rulesMod.invariantText(v), 160)).join('; ')}${rule.invariants.length > 3 ? '; …' : ''}`,
+    ].filter(Boolean);
+    return [`- ${rt.clip(area, 120)}${area !== path ? `  asked for: ${rt.clip(path, 120)}` : ''}  id: ${rt.clip(d.id, 40)}  queued by: ${rt.clip(str(d.by) || '?', 20)}  at: ${rt.clip(str(d.ts) || '?', 30)}`, ...detail].join('\n');
+  });
+  return `${asked}\nDEVANITY PERMISSIONS ASKED: ${grants.length} (a human allows edits with \`/devanity allow <glob> [--standing]\`; \`/devanity decide <id> no\` declines one):\n${requests.join('\n')}`;
 }
 
 // `/devanity decide <id> <option> [--path <glob>]`. An unknown id must name what it authorizes.
@@ -144,8 +161,13 @@ function allow(args, cwd, sessionId) {
   const standing = toks.includes('--standing');
   const glob = toks.find((t) => !t.startsWith('--')) || null;
   if (!glob) return 'DEVANITY ALLOW: usage is `/devanity allow <glob> [--standing]`.';
-  const id = `A-${glob.split('/')[0].replace(/\.[^.]+$/, '').replace(/[^A-Za-z0-9_-]+/g, '-') || 'path'}`;
-  return decide([id, 'yes'], glob, cwd, sessionId, { standing });
+  // One id per glob: the ledger folds records by id, so a second glob under an id already taken
+  // would replace the first grant's path and revoke it without a word.
+  const base = `A-${glob.split('/')[0].replace(/\.[^.]+$/, '').replace(/[^A-Za-z0-9_-]+/g, '-') || 'path'}`;
+  const all = ledger.decisions(cwd);
+  let id = base;
+  for (let k = 2; all.some((d) => d.id === id && d.path !== glob); k++) id = `${base}-${k}`;
+  return decide([id, 'yes'], glob, cwd, sessionId, { standing, grant: true });
 }
 
 // `/devanity accept [--except <id> <option>, <id> <option>]`: the review batch. Every pending
@@ -214,6 +236,8 @@ function decide(toks, pathGlob, cwd, sessionId, opts = {}) {
   const rejected = REJECT.test(chosen.trim().toLowerCase().replace(/[.!?,;:]+$/, '').split(/[\s,;:!?.]+/)[0] || '') || REJECT_PHRASE.test(chosen.trim());
   const record = { id, status: rejected ? 'rejected' : 'decided', by: 'human', chosen, kind: (known && known.kind) || 'human' };
   if (pathGlob) record.path = pathGlob;
+  // A permission, not an answer: typed as `allow`, or as a path under an id nobody asked.
+  if (opts.grant || (!known && pathGlob)) record.act = 'grant';
   if (opts.standing && pathGlob && !rejected) record.standing = true;   // never expires; only a typed `allow --standing` sets it
   // The answer as typed stays in `chosen`; `option` is the offered label it names, when it names
   // exactly one, so `stats` can score the recommendation against it (A0.2).
@@ -252,7 +276,8 @@ function status(cwd) {
   if (!ledger.ledgerDir(cwd)) return `DEVANITY STATUS: state ${state}; no ledger here (not a git repository).`;
   const c = ledger.openContract(cwd);
   const change = c ? `${c.id} in ${c.phase}${c.intent ? ` (${String(c.intent).replace(/\s+/g, ' ').trim()})` : ''}` : 'none';
-  return `DEVANITY STATUS: state ${state}; open change: ${change}; pending decisions: ${ledger.pendingDecisions(cwd).length}.`;
+  const owed = ledger.owed(cwd, rulesMod.globToRegExp);
+  return `DEVANITY STATUS: state ${state}; open change: ${change}; pending decisions: ${owed.questions.length}; permissions asked: ${owed.grants.length}.`;
 }
 
 // Every human prompt is one attention event (A0.1): its type, its size and the change it lands in.

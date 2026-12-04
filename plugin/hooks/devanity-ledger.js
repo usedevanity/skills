@@ -121,6 +121,23 @@ function humanDecisionFor(cwd, rel, globToRegExp) {
   return null;
 }
 
+// A permission and a question are different things to owe: a permission is a request to write
+// somewhere (a path and nothing to choose), a question has options. Records written by the guard and
+// by `/devanity allow` say `act: 'grant'`; older ones are read by their shape.
+function isGrant(d) {
+  return d.act === 'grant' || (typeof d.path === 'string' && d.path !== '' && !d.question);
+}
+// What a human owes this repository: the questions to answer, and the permissions still asked. A
+// request whose path a human decision in scope already covers is no longer asked; when that
+// decision lapses, it is asked again.
+function owed(cwd, globToRegExp) {
+  const pending = pendingDecisions(cwd);
+  return {
+    questions: pending.filter((d) => !isGrant(d)),
+    grants: pending.filter((d) => isGrant(d) && !humanDecisionFor(cwd, d.path, globToRegExp)),
+  };
+}
+
 // Contracts are records {id, phase, intent, scope, forbidden?, proof?, pending?}, a compact
 // projection of the Change Contract (skills/devanity/reference/change.schema.json). The latest
 // record per id wins; `ts` is then the time of the latest phase declaration.
@@ -382,8 +399,8 @@ function cli(argv) {
 
 module.exports = {
   CONTRACT_PHASES, KINDS,
-  DECISION_TTL_MS, append, contracts, decisions, expiredContracts, humanDecisionFor, labelOf, ledgerDir,
-  openContract, openContracts, pendingDecisions, prune, read, stats,
+  DECISION_TTL_MS, append, contracts, decisions, expiredContracts, humanDecisionFor, isGrant, labelOf, ledgerDir,
+  openContract, openContracts, owed, pendingDecisions, prune, read, stats,
 };
 
 if (require.main === module) {

@@ -1,0 +1,164 @@
+// Tests for permission as its own act, apart from a choice: a block the guard raises names
+// `/devanity allow`, never a `decide <option>` with nothing to choose; a permission request and a
+// question are listed apart by `/devanity pending`, `/devanity status` and the session-start line;
+// two grants never share a ledger id. node:test, no dependencies; every hook case spawns the script
+// against a temporary git repository.
+import { test, describe, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const hooksDir = join(root, 'plugin', 'hooks');
+const GUARD = join(hooksDir, 'devanity-guard.js');
+const MODE = join(hooksDir, 'devanity-mode.js');
+const INJECT = join(hooksDir, 'devanity-inject.js');
+const ledger = require(join(hooksDir, 'devanity-ledger.js'));
+
+const MAP = {
+  version: 1,
+  paths: {
+    'billing/**': { tier: 'high-risk', purpose: 'charges and refunds' },
+    'ops/hooks/**': { tier: 'high-risk' },
+    'ops/scripts/**': { tier: 'high-risk' },
+  },
+};
+
+let temp;
+before(() => { temp = mkdtempSync(join(tmpdir(), 'devanity-grants-')); });
+after(() => { rmSync(temp, { recursive: true, force: true }); });
+let n = 0;
+const fresh = (name = 'r') => { const d = join(temp, `${name}${++n}`); mkdirSync(d, { recursive: true }); return d; };
+function repo() {
+  const d = fresh();
+  spawnSync('git', ['init', '-q'], { cwd: d });
+  writeFileSync(join(d, 'devanity.rules.json'), JSON.stringify(MAP));
+  for (const p of ['billing', 'ops/hooks', 'ops/scripts', 'src', 'tests']) { mkdirSync(join(d, p), { recursive: true }); writeFileSync(join(d, p, p === 'tests' ? 'x.test.js' : 'x.py'), 'a\n'); }
+  return d;
+}
+function baseEnv(extra = {}) {
+  const env = { ...process.env };
+  for (const k of ['DEVANITY_AUTONOMOUS', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_SESSION_ATTENDED', 'CI', 'CLAUDE_CONFIG_DIR', 'DEVANITY_GUARDS', 'DEVANITY_AUTHORITY', 'NODE_TEST_CONTEXT']) delete env[k];
+  env.HOME = temp; env.USERPROFILE = temp; env.CLAUDE_CONFIG_DIR = fresh('cfg');
+  return { ...env, ...extra };
+}
+function run(script, { input = '', env, cwd, args = [], timeoutMs = 20000 } = {}) {
+  return new Promise((done) => {
+    const child = spawn(process.execPath, [script, ...args], { env: env || baseEnv(), cwd: cwd || temp, stdio: ['pipe', 'pipe', 'pipe'] });
+    let stdout = ''; let stderr = '';
+    child.stdout.on('data', (c) => { stdout += c; });
+    child.stderr.on('data', (c) => { stderr += c; });
+    const killer = setTimeout(() => child.kill('SIGKILL'), timeoutMs);
+    child.on('close', (code) => { clearTimeout(killer); done({ code, stdout, stderr }); });
+    child.stdin.on('error', () => {}); child.stdin.write(input); child.stdin.end();
+  });
+}
+const prompt = (cwd, text) => JSON.stringify({ hook_event_name: 'UserPromptSubmit', session_id: 's1', cwd, prompt: text });
+const edit = (cwd, rel, extra = {}) => JSON.stringify({ hook_event_name: 'PreToolUse', session_id: 's1', cwd, tool_name: 'Edit', tool_input: { file_path: join(cwd, rel) }, ...extra });
+const bash = (cwd, command) => JSON.stringify({ hook_event_name: 'PreToolUse', session_id: 's1', cwd, tool_name: 'Bash', tool_input: { command } });
+const say = (d, text, env) => run(MODE, { input: prompt(d, text), cwd: d, env });
+const tryEdit = (d, rel, extra, env) => run(GUARD, { input: edit(d, rel, extra), cwd: d, env });
+const nextStep = (r) => r.stderr.split('\n').find((l) => l.includes('Next step')) || '';
+// A question, as the Stop hook queues a `[DECIDE]` block; a permission request, as the guard queues one.
+const question = (d, id = 'G-001') => ledger.append(d, 'decisions', { id, kind: 'human', status: 'pending', by: 'agent', decide_kind: 'rule', question: 'How are refunds computed?', axis: 'billing/** × proration', options: 'prorate → by the day · full → whole cycle', recommendation: 'prorate, p=0.8' }, 's1');
+
+describe('a block the guard raises asks for permission, never for a choice', () => {
+  test('a high-risk path names `/devanity allow <glob>`: no option to pick, no decision id to copy', async () => {
+    const d = repo();
+    for (const r of [await tryEdit(d, 'billing/x.py'), await run(GUARD, { input: bash(d, 'echo hi > billing/x.py'), cwd: d })]) {
+      assert.equal(r.code, 2, r.stderr);
+      assert.ok(nextStep(r).includes('/devanity allow billing/**'), r.stderr);
+      assert.ok(!r.stderr.includes('<option>') && !r.stderr.includes('/devanity decide'), `a permission offers nothing to choose:\n${r.stderr}`);
+      assert.equal(JSON.parse(r.stdout).hookSpecificOutput.permissionDecisionReason, r.stderr.trimEnd());
+    }
+    assert.ok((await say(d, '/devanity allow billing/**')).stdout.includes('path billing/**, by human'));
+    assert.equal((await tryEdit(d, 'billing/x.py')).code, 0, 'the command the message names lifts the block');
+  });
+
+  test('a role boundary, a held area and a write outside the approved scope name `/devanity allow` too', async () => {
+    const d = repo();
+    const role = await tryEdit(d, 'tests/x.test.js', { agent_type: 'devanity:implementer', agent_id: 'a1' });
+    assert.equal(role.code, 2); assert.ok(nextStep(role).includes('/devanity allow tests/x.test.js') && !role.stderr.includes('<option>'), role.stderr);
+
+    ledger.append(d, 'contracts', { id: 'C-1', phase: 'EXECUTE', intent: 'retries', scope: 'src/**', proof: 'npm test' }, 's1');
+    ledger.append(d, 'contracts', { id: 'C-2', parent: 'C-1', agent: 'n1', phase: 'EXECUTE', intent: 'child', scope: 'src/**' }, 's1');
+    const held = await tryEdit(d, 'src/x.py');
+    assert.equal(held.code, 2); assert.ok(nextStep(held).includes('/devanity allow src/x.py') && !held.stderr.includes('<option>'), held.stderr);
+
+    const e = repo();
+    ledger.append(e, 'contracts', { id: 'C-1', phase: 'EXECUTE', intent: 'retries', scope: 'src/**', proof: 'npm test' }, 's1');
+    await say(e, '/devanity allow billing/**');
+    const outside = await tryEdit(e, 'tests/x.test.js');
+    assert.equal(outside.code, 2); assert.ok(outside.stderr.includes('outside the scope approved for change C-1'), outside.stderr);
+    assert.ok(nextStep(outside).includes('/devanity allow <glob>') && !outside.stderr.includes('<option>'), outside.stderr);
+  });
+});
+
+describe('two grants are two records', () => {
+  test('allowing a second glob that shares its first segment leaves the first one in force', async () => {
+    const d = repo();
+    await say(d, '/devanity allow ops/hooks/**');
+    await say(d, '/devanity allow ops/scripts/**');
+    assert.equal((await tryEdit(d, 'ops/hooks/x.py')).code, 0, 'the first grant must survive the second');
+    assert.equal((await tryEdit(d, 'ops/scripts/x.py')).code, 0);
+    const before = ledger.decisions(d).length;
+    await say(d, '/devanity allow ops/hooks/** --standing');
+    assert.equal(ledger.decisions(d).length, before, 'the same glob again is the same grant, now standing');
+    assert.equal(ledger.decisions(d).find((x) => x.path === 'ops/hooks/**').standing, true);
+  });
+});
+
+describe('a permission and a question are recorded and listed apart', () => {
+  test('the records say which act they are', async () => {
+    const d = repo();
+    const env = baseEnv({ DEVANITY_AUTONOMOUS: '1' });
+    await tryEdit(d, 'billing/x.py', {}, env);
+    assert.equal(ledger.pendingDecisions(d).find((x) => x.path === 'billing/x.py').act, 'grant', 'what the guard queues is a permission request');
+    await say(d, '/devanity allow ops/hooks/**');
+    assert.equal(ledger.decisions(d).find((x) => x.path === 'ops/hooks/**').act, 'grant');
+    await say(d, '/devanity decide D-new yes --path ops/scripts/**');
+    assert.equal(ledger.decisions(d).find((x) => x.id === 'D-new').act, 'grant', 'an id nobody asked, with a path: a permission in the older syntax');
+    question(d);
+    await say(d, '/devanity decide G-001 prorate');
+    assert.notEqual(ledger.decisions(d).find((x) => x.id === 'G-001').act, 'grant', 'an answer is not a grant');
+  });
+
+  test('/devanity pending lists questions under `decide` and permissions under `allow`; a permission a human already covers is no longer asked', async () => {
+    const d = repo();
+    const env = baseEnv({ DEVANITY_AUTONOMOUS: '1' });
+    await tryEdit(d, 'billing/x.py', {}, env);
+    let out = (await say(d, '/devanity pending')).stdout;
+    assert.match(out, /^DEVANITY PENDING: no question waiting\./, out);
+    assert.match(out, /DEVANITY PERMISSIONS ASKED: 1 .*\/devanity allow <glob>/, out);
+    assert.ok(out.includes('billing/**') && out.includes('billing/x.py') && out.includes('charges and refunds'), `the request names the area, the file and what the area is:\n${out}`);
+    assert.ok(!/waiting for a human[^\n]*\n- D-billing/.test(out), 'a permission is never listed as a question');
+
+    question(d);
+    out = (await say(d, '/devanity pending')).stdout;
+    assert.match(out, /^DEVANITY PENDING: 1 question\(s\) waiting for a human .*\/devanity decide <id> <option>/, out);
+    assert.ok(out.indexOf('G-001: How are refunds computed?') < out.indexOf('DEVANITY PERMISSIONS ASKED: 1'), out);
+
+    await say(d, '/devanity allow billing/**');
+    out = (await say(d, '/devanity pending')).stdout;
+    assert.ok(out.includes('G-001') && !out.includes('PERMISSIONS ASKED'), `allowed: no longer asked, the question stays:\n${out}`);
+    await say(d, '/devanity decide G-001 prorate');
+    assert.equal((await say(d, '/devanity pending')).stdout, 'DEVANITY PENDING: none.');
+  });
+
+  test('/devanity status and the session-start line count them apart', async () => {
+    const d = repo();
+    await tryEdit(d, 'billing/x.py', {}, baseEnv({ DEVANITY_AUTONOMOUS: '1' }));
+    question(d);
+    assert.match((await say(d, '/devanity status')).stdout, /pending decisions: 1; permissions asked: 1\./);
+    const start = await run(INJECT, { input: JSON.stringify({ hook_event_name: 'SessionStart', source: 'startup', cwd: d }), cwd: d, args: ['SessionStart'] });
+    assert.match(start.stdout, /Pending human decisions \(1\): G-001 \(How are refunds computed\?\)\. Record one with \/devanity decide <id> <option>\./, start.stdout.slice(0, 600));
+    assert.match(start.stdout, /Permissions asked \(1\): billing\/\*\*\. A human grants one with \/devanity allow <glob>\./, start.stdout.slice(0, 600));
+    await say(d, '/devanity allow billing/**');
+    assert.match((await say(d, '/devanity status')).stdout, /pending decisions: 1; permissions asked: 0\./);
+  });
+});
