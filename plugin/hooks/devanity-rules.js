@@ -12,6 +12,9 @@ const path = require('path');
 
 const FILE = 'devanity.rules.json';
 const TIERS = ['trivial', 'normal', 'high-risk'];
+// Who answers "may a tool write here?" on a high-risk path: a human's typed permission (`grant`, the
+// default), or the path's declared check over the tests committed at HEAD (`oracle`).
+const WRITES = ['grant', 'oracle'];
 const AUTHORITIES = ['observe', 'recommend', 'prepare', 'execute', 'commit', 'merge', 'deploy'];
 const AUTONOMY_AUTHORITIES = AUTHORITIES.slice(0, 5);       // merge/deploy are never grantable unattended
 const PURPOSE_MAX = 160;
@@ -101,7 +104,10 @@ function validate(raw) {
       // No hook ever applied a per-path authority; name where command authority is set instead.
       const { authority, ...fields } = rule;
       if (authority !== undefined) bad(`paths["${glob}"]: a path carries no authority; command authority is set per session (defaults.authority, autonomy.authority) and per command (commands)`);
-      known(fields, ['tier', 'check', 'delta', 'purpose', 'invariants', 'core'], `paths["${glob}"]`);
+      known(fields, ['tier', 'check', 'delta', 'purpose', 'invariants', 'core', 'write'], `paths["${glob}"]`);
+      if (rule.write !== undefined && !WRITES.includes(rule.write)) bad(`paths["${glob}"].write must be one of ${WRITES.join('|')}`);
+      // An oracle is a check: without one there is nothing to stand in for the permission.
+      else if (rule.write === 'oracle' && !(typeof rule.check === 'string' && rule.check.trim())) bad(`paths["${glob}"]: write oracle needs a check on the same entry`);
       checkTier(rule.tier, `paths["${glob}"]`);
       if (rule.tier === 'trivial') {
         const re = globToRegExp(glob);
@@ -686,6 +692,6 @@ function commandAuthority(rules, command) {
 }
 
 module.exports = {
-  AUTHORITIES, AUTONOMY_AUTHORITIES, FILE, PROTECTED, TIERS,
+  AUTHORITIES, AUTONOMY_AUTHORITIES, FILE, PROTECTED, TIERS, WRITES,
   authorityRank, commandAuthority, copyTargets, footprint, globCovers, globToRegExp, globWithin, invariantText, isTestPath, loadRules, parseRules, relPath, ruleFor, scopeGlobs, shellCommands, validate,
 };

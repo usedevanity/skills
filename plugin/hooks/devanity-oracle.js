@@ -353,6 +353,35 @@ function changedOldTests(root, rules) {
     && !ledger.humanDecisionFor(root, rel, rulesMod.globToRegExp));
 }
 
+// The case before and after, for the one who answers: the test's removed and added lines, on one line.
+function testDiff(root, rel) {
+  const r = git(root, ['diff', '--no-color', '--no-renames', '-U0', 'HEAD', '--', rel]);
+  if (r.status !== 0) return '';
+  const lines = r.stdout.split('\n').filter((l) => /^[-+]/.test(l) && !/^(---|\+\+\+) /.test(l));
+  return rt.clip(lines.join(' ⏎ '), 600);
+}
+
+// ---------------------------------------------------------------- write: oracle
+
+// The writes the guard let through on an oracle (`"write": "oracle"` in the map at HEAD) that this
+// session has not yet paid for: its `oracle_write` events since the last measured proof, or since
+// the debt was last called (`proof_owed`), so a turn is stopped for it once.
+function owedWrites(cwd, sid) {
+  let since = '';
+  const later = (r) => { if (r && r.session_id === sid && typeof r.ts === 'string' && r.ts > since) since = r.ts; };
+  for (const p of ledger.read(cwd, 'proofs')) if (p.measured === true) later(p);
+  const events = ledger.read(cwd, 'events');
+  for (const e of events) if (e.kind === 'proof_owed') later(e);
+  const owed = new Map();
+  for (const e of events) if (e.kind === 'oracle_write' && e.session_id === sid && typeof e.path === 'string' && typeof e.ts === 'string' && e.ts > since) owed.set(e.path, e);
+  return [...owed.values()];
+}
+function owe(cwd, owed, sid) {
+  const paths = owed.map((e) => e.path);
+  ledger.append(cwd, 'events', { kind: 'proof_owed', paths: paths.slice(0, 20) }, sid);
+  return { action: 'owe', paths, checks: [...new Set(owed.map((e) => e.check).filter((c) => typeof c === 'string' && c))] };
+}
+
 // One pending decision per frozen test, with the ledger id a human answers; never queued twice for
 // a path, and never under an id another path already holds (the latest record per id wins).
 function queueTestDecisions(root, frozen, sid) {
@@ -363,6 +392,8 @@ function queueTestDecisions(root, frozen, sid) {
     let id = base;
     for (let k = 2; all.some((d) => d.id === id); k++) id = `${base}-${k}`;
     const rec = { id, path: rel, kind: 'human', status: 'pending', by: 'agent', decide_kind: 'scope', question: `A test that existed at HEAD changed: ${rel}. A contract change, or a regression to restore?` };
+    const diff = testDiff(root, rel);
+    if (diff) rec.diff = diff;
     if (ledger.append(root, 'decisions', rec, sid)) all.push(rec);
   }
 }
@@ -412,8 +443,9 @@ function measure({ root, head, cwd, rules, check, paths, timeoutMs }) {
     if (after.timedOut) return { failed_before, passed_after: null, status: `NOT_VERIFIED: ${REASONS.timeout}`, reason: REASONS.timeout, head };
     const passed_after = after.code === 0;
     let reason = null;
-    if (!failed_before) reason = REASONS.passedBefore;
-    else if (!passed_after) reason = REASONS.failsAfter;
+    // Broken now says more than never failing: a regression (green at HEAD, red here) reads as one.
+    if (!passed_after) reason = REASONS.failsAfter;
+    else if (!failed_before) reason = REASONS.passedBefore;
     return { failed_before, passed_after, status: reason ? `NOT_VERIFIED: ${reason}` : 'VERIFIED', reason, head, tail: passed_after ? '' : after.tail };
   } finally {
     base.cleanup();
@@ -445,8 +477,10 @@ function decide(payload, env = process.env) {
   const contract = findContractBlock(message);
   let unparsed = 0;
   const decides = findDecideBlocks(message, () => { unparsed++; });
-  if (!found && !contract && !decides.length && !unparsed) return { action: 'exit' };
   const sid = payload.session_id || null;
+  // A write the guard let through on an oracle owes a measured proof in the same turn.
+  const owed = owedWrites(cwd, sid);
+  if (!found && !contract && !decides.length && !unparsed) return owed.length ? owe(cwd, owed, sid) : { action: 'exit' };
   const info = repoInfo(cwd);
   const root = info ? info.root : cwd;
   if (decides.length) persistDecisions(root, decides, sid);
@@ -456,7 +490,7 @@ function decide(payload, env = process.env) {
   // The lifecycle block is persisted first and independently of the proof: a message that only
   // declares a phase records it and lets the turn end.
   if (contract) persistContract(root, contract.fields, sid, agentId);
-  if (!found) return { action: 'exit' };
+  if (!found) return owed.length ? owe(root, owed, sid) : { action: 'exit' };
   const agent = found.fields;
   const agentStatus = String(agent.status || '').trim();
   // The whole judgment (enforcing or not, the test overlay, the check) comes from the rules a human
@@ -476,11 +510,16 @@ function decide(payload, env = process.env) {
   // `NOT_VERIFIED: impossible: <conflict>` says the obligation and the declared check contradict
   // each other (A1.2), so the conflict joins the pending queue as a scope decision, never as a
   // false_ready: the agent that says so instead of bending a test is doing the right thing.
-  if (!/^VERIFIED\b/i.test(agentStatus)) {
-    ledger.append(root, 'proofs', { ...base, failed_before: agent.failed_before || null, passed_after: agent.passed_after || null, status: agentStatus || null, measured: null }, sid);
+  // The exception: an oracle-granted write is measured whatever the block claims, because the check
+  // is what stood in for the permission.
+  const claimed = /^VERIFIED\b/i.test(agentStatus);
+  if (!claimed) {
     const impossible = /^NOT_VERIFIED:\s*impossible\s*:\s*(.+)$/i.exec(agentStatus);
     if (impossible) persistDecisions(root, [{ status: 'blocking', id: `I-${contractId}`, kind: 'scope', question: rt.clip(`Impossible as stated: ${impossible[1].trim()}. Change the contract, or the obligation?`, 300) }], sid);
-    return { action: 'exit' };
+    if (!owed.length) {
+      ledger.append(root, 'proofs', { ...base, failed_before: agent.failed_before || null, passed_after: agent.passed_after || null, status: agentStatus || null, measured: null }, sid);
+      return { action: 'exit' };
+    }
   }
 
   // Only the check the repository declares is ever run (verifier sovereignty): the one
@@ -488,7 +527,11 @@ function decide(payload, env = process.env) {
   // is recorded, never enforced: outside git there is no baseline and no ledger; with guards
   // recording there is no authority to block; with no declared check there is nothing the agent
   // could fix, so the claim is recorded as unmeasured and `debt` proposes declaring one.
-  const check = info ? ruleCheckFor(loaded.rules, paths) : null;
+  // An oracle-granted write is judged by the check of the entry that granted it, whatever more
+  // specific path the diff also touches.
+  const granted = owed.map((e) => rulesMod.ruleFor(loaded.rules, e.path)).filter((r) => r.write === 'oracle').map((r) => r.check);
+  const check = (info ? [...new Set([...granted, ruleCheckFor(loaded.rules, paths)].filter(Boolean))].join(' && ') : '') || null;
+  const oracleNote = owed.length ? `This session wrote to ${owed.slice(0, 5).map((e) => e.path).join(', ')} under \`write: oracle\`: the declared check is measured whatever the block claims.` : '';
   if (!enforce || !info || !check) {
     const reason = !info ? REASONS.noBaseline : !check ? REASONS.noDeclaredCheck : null;
     ledger.append(root, 'proofs', { ...base, check, failed_before: null, passed_after: null, status: agentStatus, measured: null, reason }, sid);
@@ -501,7 +544,7 @@ function decide(payload, env = process.env) {
   if (frozen.length) {
     const status = `NOT_VERIFIED: ${REASONS.oldTestChanged} (${frozen.join(', ')})`;
     ledger.append(root, 'proofs', { ...base, check, failed_before: null, passed_after: null, status, measured: true, reason: REASONS.oldTestChanged, paths: frozen }, sid);
-    ledger.append(root, 'events', { kind: 'false_ready', check, agent_status: agentStatus, status, reason: REASONS.oldTestChanged, head: info.head }, sid);
+    if (claimed) ledger.append(root, 'events', { kind: 'false_ready', check, agent_status: agentStatus, status, reason: REASONS.oldTestChanged, head: info.head }, sid);
     queueTestDecisions(root, frozen, sid);
     const corrected = renderProofBlock({ ...agent, check, baseline, failed_before: 'n/a', passed_after: 'n/a', status, pending: String(ledger.pendingDecisions(root).length) });
     const note = `Tests that existed at HEAD changed: ${frozen.join(', ')}. The oracle cannot measure a claim against a test the change rewrote. A regression: restore the test. A changed contract: raise a [DECIDE][scope] naming it; a human answers with \`/devanity decide <id> <option> --path ${frozen[0]}\`, and the next measurement treats the edited test as the contract.`;
@@ -513,8 +556,10 @@ function decide(payload, env = process.env) {
   ledger.append(root, 'proofs', { ...base, check, failed_before: m.failed_before, passed_after: m.passed_after, status: m.status, measured: true, reason: m.reason }, sid);
   const corrected = renderProofBlock({ ...agent, check, baseline, failed_before: yesNo(m.failed_before), passed_after: yesNo(m.passed_after), status: m.status, pending });
   if (m.status === 'VERIFIED') return { action: 'exit', block: corrected };
-  ledger.append(root, 'events', { kind: 'false_ready', check, agent_status: agentStatus, status: m.status, reason: m.reason, head: info.head }, sid);
-  return { action: 'correct', block: corrected, reason: m.reason, tail: m.tail };
+  // An honest status over an oracle write: the contract held (the check passes), so the turn ends.
+  if (!claimed && m.passed_after) return { action: 'exit', block: corrected };
+  if (claimed) ledger.append(root, 'events', { kind: 'false_ready', check, agent_status: agentStatus, status: m.status, reason: m.reason, head: info.head }, sid);
+  return { action: 'correct', block: corrected, reason: m.reason, tail: m.tail, note: oracleNote };
 }
 
 function main() {
@@ -523,6 +568,13 @@ function main() {
     try { d = decide(payload); } catch (e) {
       ledger.append(payload.cwd || process.cwd(), 'events', { kind: 'oracle_error', ...rt.errorTrace(e) }, payload.session_id || null);
       d = { action: 'exit' };
+    }
+    if (d.action === 'owe' && payload.stop_hook_active !== true) {
+      block([
+        `devanity oracle: this session wrote to ${d.paths.slice(0, 10).join(', ')}${d.paths.length > 10 ? ', …' : ''} with no permission asked: the map says the tests at HEAD stand in for it (\`write: oracle\`).`,
+        `Such a write owes a measured proof in the same turn. Run the declared check${d.checks.length ? ` (${d.checks.join(' && ')})` : ''} and end with a devanity-proof block saying what it returned; the oracle measures it. Or revert the write.`,
+      ].join('\n'));
+      return;
     }
     if (d.action !== 'correct' || payload.stop_hook_active === true) { rt.exitSoon(0); return; }
     const lines = [
@@ -538,7 +590,7 @@ function main() {
   });
 }
 
-module.exports = { REASONS, decide, findContractBlock, findDecideBlocks, findProofBlock, lastAssistantFromTranscript, renderProofBlock };
+module.exports = { REASONS, changedOldTests, decide, declaredRules, findContractBlock, findDecideBlocks, findProofBlock, lastAssistantFromTranscript, renderProofBlock, repoInfo };
 
 if (require.main === module) {
   try { main(); } catch (e) { rt.exitSoon(0); }

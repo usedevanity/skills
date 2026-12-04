@@ -44,7 +44,7 @@ function rulesContext(cwd) {
   // come first; entries are added whole while they fit, and the rest is named, never cut mid-line.
   const entry = (p) => {
     const parts = [p.rule.purpose, p.rule.invariants && p.rule.invariants.length ? `invariants: ${p.rule.invariants.map(rulesMod.invariantText).join('; ')}` : '', p.rule.check ? `check: ${p.rule.check}` : ''].filter(Boolean);
-    return `- \`${p.glob}\` ${p.rule.tier || r.defaults.tier}${p.rule.core ? ' core' : ''}${parts.length ? `: ${parts.join('; ')}` : ''}`;
+    return `- \`${p.glob}\` ${p.rule.tier || r.defaults.tier}${p.rule.core ? ' core' : ''}${p.rule.write === 'oracle' ? ' (write: oracle)' : ''}${parts.length ? `: ${parts.join('; ')}` : ''}`;
   };
   const rank = (p) => (p.rule.tier === 'high-risk' ? 2 : 0) + (p.rule.core ? 1 : 0);   // high-risk, then core: the entries never to miss
   const mapped = r.paths.filter((p) => rank(p) || p.rule.purpose || (p.rule.invariants && p.rule.invariants.length))
@@ -55,6 +55,8 @@ function rulesContext(cwd) {
     `Guards: ${rt.guardsEnforcing(loaded) ? 'enforcing' : 'recording'}`,
     mapped.length ? 'Map (high-risk: rung 4, propose and stop; core: rung 5, its invariants survive pivots):' : 'Map: no path declares a purpose, invariants, core or the high-risk tier',
   ];
+  // The one high-risk a session does not stop at: the maintainer's opt-in, read from HEAD by the guard.
+  if (mapped.some((p) => p.rule.write === 'oracle')) lines.splice(3, 0, 'write: oracle: the map authorizes the write (once committed at HEAD): write, run the entry\'s check and end the turn with a measured devanity-proof; tests that exist at HEAD stay as they are.');
   let used = lines.join('\n').length;
   for (let k = 0; k < mapped.length; k++) {
     const line = entry(mapped[k]);

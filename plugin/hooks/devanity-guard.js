@@ -8,6 +8,8 @@
 //       checkout --, git restore, truncate, dd of=, install) → same rule; read over what the shell
 //       runs (rules.shellCommands), still a heuristic: a floor, the reference CI job is the ceiling
 //   (c) a Bash command that needs more authority than the session holds → block
+//   (o) a high-risk path whose map entry, as committed at HEAD, says `"write": "oracle"` → allow,
+//       and record the write: the Stop hook measures the entry's check in the same turn
 //
 // Blocking form (Claude Code hooks reference, checked 2026-09-24 against 2.1.281): exit 2 blocks
 // the call and stderr is shown to the model; a JSON `permissionDecision: "deny"` on stdout carries
@@ -33,6 +35,7 @@ const fs = require('fs');
 const rt = require('./devanity-runtime');
 const rules = require('./devanity-rules');
 const ledger = require('./devanity-ledger');
+const oracle = require('./devanity-oracle');
 
 const FILE_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
 const PROTECTED = rules.PROTECTED;   // no rules file can demote them, no approved scope reaches them
@@ -138,7 +141,7 @@ const header = (tool, rel, via) => `devanity: blocked ${tool} on ${rel}${via ? `
 
 // `launch` says which level would have avoided the stop: the open change whose declared scope names
 // the path (one `/devanity go` approves it with the rest), a change that does not name it, or none.
-function pathMessage(tool, rel, rule, via, launch) {
+function pathMessage(tool, rel, rule, via, launch, frozen) {
   const scope = rule.glob || rel;
   const covered = launch && launch.covers && !rule.builtin;
   return [
@@ -148,6 +151,7 @@ function pathMessage(tool, rel, rule, via, launch) {
     ...(rule.purpose ? [`  what it is: ${clip(rule.purpose)}`] : []),
     ...(Array.isArray(rule.invariants) && rule.invariants.length ? [`  never changes: ${rule.invariants.slice(0, 3).map((v) => clip(rules.invariantText(v))).join('; ')}${rule.invariants.length > 3 ? '; …' : ''}`] : []),
     "  A high-risk path needs a human's permission recorded in the ledger before any tool may write to it.",
+    ...(frozen ? [`  (\`write: oracle\` stands in for it here only while the tests that existed at HEAD are as they were; changed: ${frozen.slice(0, 5).map(clip).join(', ')}${frozen.length > 5 ? ', …' : ''}. Restore them, or a human takes the edit as the contract with: ${allowCmd(frozen[0])})`] : []),
     `  Next step: a human allows it with: ${allowCmd(scope)}${covered ? `, or approves the whole scope of change ${launch.id} with: ${GO_HINT}` : ''}`,
     ...(covered || rule.builtin ? [] : [launch
       ? `  (the scope of change ${launch.id} ${launch.wide ? 'is wider than a high-risk area, so no approval covers it' : 'does not name this path'}: a scope that names it is approved whole with one ${GO_HINT})`
@@ -210,6 +214,32 @@ function scopeMessage(tool, rel, ceiling, via, launch) {
   ].join('\n');
 }
 
+// `"write": "oracle"` (FASE-B 3.4): the maintainer declared, by PR, that this path's check over the
+// tests at HEAD stands in for a typed permission. Only the map committed at HEAD says so (a tool
+// cannot write the map, and a session cannot review itself), the working tree's map must agree (a
+// human revoking it locally is heard at once), and it holds only while every test that existed at
+// HEAD is as it was (or its edit has a human decision). Null: no oracle here. {frozen}: an oracle,
+// standing down. {glob, check}: the write goes through and owes its proof to the Stop hook.
+function oracleGrant(root, rule, rel, memo) {
+  if (rule.builtin || rule.write !== 'oracle' || !rule.check) return null;
+  if (!memo.read) {
+    memo.read = true;   // HEAD's map and the changed tests are read once per call, and only here
+    const info = oracle.repoInfo(root);
+    const reviewed = info && info.head ? oracle.declaredRules(info.root, info.head) : null;
+    if (reviewed && !reviewed.errors.length) { memo.rules = reviewed.rules; memo.frozen = oracle.changedOldTests(info.root, reviewed.rules); }
+  }
+  if (!memo.rules) return null;
+  const at = rules.ruleFor(memo.rules, rel);
+  if (at.tier !== 'high-risk' || at.write !== 'oracle' || !at.check) return null;
+  return memo.frozen.length ? { frozen: memo.frozen } : { glob: at.glob, check: at.check };
+}
+// Told once per entry per session, with the first write it lets through.
+function oracleContext(root, granted, sid) {
+  const seen = new Set(ledger.read(root, 'events').filter((e) => e.kind === 'oracle_write' && e.session_id === sid).map((e) => e.glob));
+  const fresh = [...new Map(granted.filter((g) => !seen.has(g.glob)).map((g) => [g.glob, g])).values()];
+  return fresh.map((g) => rt.clip(`devanity: \`${g.glob}\` is write: oracle. This write needed no permission and owes a measured proof in this turn: run \`${g.check}\` and end with a devanity-proof block. Tests that exist at HEAD stay as they are.`, 400)).join('\n');
+}
+
 // One writer per area (A4.2): an open child change (one with a `parent`) declared by a node holds
 // the paths its scope covers; any other writer, another node or the session itself, is blocked
 // there until it closes. No lock: the ledger's open contracts are the schedule.
@@ -267,6 +297,8 @@ function evaluate(payload, env) {
   const wide = change ? rules.footprint(loaded.rules, declared).wide.length > 0 : false;
   const launchFor = (rel) => (change ? { id: change.id, wide, covers: !wide && declared.some((g) => rules.globCovers(g, rel)) } : null);
   const findings = [];
+  const granted = [];   // writes an oracle lets through: recorded only when the whole call is allowed
+  const memo = {};
 
   const checkPath = (target, via) => {
     const rel = rules.relPath(root, path.isAbsolute(target) ? target : path.join(cwd, target));
@@ -288,8 +320,10 @@ function evaluate(payload, env) {
     }
     const rule = ruleWithProtected(loaded, rel);
     if (rule.tier !== 'high-risk') return;
+    const byOracle = oracleGrant(root, rule, rel, memo);
+    if (byOracle && byOracle.glob) { granted.push({ path: rel, ...byOracle }); return; }
     findings.push({
-      message: pathMessage(tool, rel, rule, via, launchFor(rel)),
+      message: pathMessage(tool, rel, rule, via, launchFor(rel), byOracle ? byOracle.frozen : null),
       event: { tool, path: rel, rule: { glob: rule.glob, tier: rule.tier } },
       pending: { id: suggestId(rel), path: rel, kind: 'human', act: 'grant', status: 'pending', by: 'agent', scope: rule.glob || rel },
     });
@@ -310,7 +344,14 @@ function evaluate(payload, env) {
       findings.push({ message: authorityMessage(command, need, auth), event: { tool, command, authority: { need, have: auth.have } } });
     }
   }
-  if (!findings.length) return { allow: true, context: fileRel ? principleContext(root, loaded, fileRel, sid) : '' };
+  if (!findings.length) {
+    let owes = '';
+    if (enforce && granted.length) {
+      owes = oracleContext(root, granted, sid);
+      for (const g of granted) ledger.append(root, 'events', { kind: 'oracle_write', tool, path: g.path, glob: g.glob, check: g.check }, sid);
+    }
+    return { allow: true, context: [owes, fileRel ? principleContext(root, loaded, fileRel, sid) : ''].filter(Boolean).join('\n') };
+  }
 
   for (const f of findings) {
     ledger.append(root, 'events', { kind: enforce ? 'blocked' : 'would_block', ...f.event }, sid);

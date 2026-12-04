@@ -119,6 +119,13 @@
             },
             "description": "What never changes under this path. A string, or a principle object (A2.1): a rule with an id and a provenance (`from` decisions, or `declared: true`), so the next decision on the same axis is derived instead of asked. Owners come from CODEOWNERS, never from here."
           },
+          "write": {
+            "enum": [
+              "grant",
+              "oracle"
+            ],
+            "description": "High-risk write: `grant` (default) asks a human; `oracle` lets the entry's `check` at HEAD stand in."
+          },
           "core": {
             "type": "boolean",
             "description": "The stable center the product's pivots must survive, orthogonal to tier: its invariants are rigid, its content is not. A change that alters one is rung 5."
