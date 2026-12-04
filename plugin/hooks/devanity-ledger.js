@@ -112,9 +112,12 @@ function inScope(d, open, now = Date.now()) {
   return Number.isFinite(t) && now - t <= DECISION_TTL_MS;
 }
 function humanDecisionFor(cwd, rel, globToRegExp) {
+  // A record with no usable path (a hand-edited line) authorizes nothing and breaks nothing: a throw
+  // here would switch the guard off for every path and empty the pending list.
+  if (typeof rel !== 'string' || !rel) return null;
   const open = new Set(openContracts(cwd).map((c) => c.id));
   for (const d of decisions(cwd)) {
-    if (d.status !== 'decided' || d.by !== 'human' || !d.path || !inScope(d, open)) continue;
+    if (d.status !== 'decided' || d.by !== 'human' || typeof d.path !== 'string' || !d.path || !inScope(d, open)) continue;
     const re = globToRegExp ? globToRegExp(d.path) : null;
     if ((re && re.test(rel)) || rel === d.path || rel.startsWith(d.path.replace(/\/?$/, '/'))) return d;
   }

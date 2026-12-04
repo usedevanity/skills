@@ -296,7 +296,9 @@ function evaluate(payload, env) {
     // the end-of-session summary can list it. `by: agent` marks who queued it; it authorizes nothing.
     if (enforce && auth.autonomous && f.pending) {
       const all = ledger.decisions(root);
-      const exists = all.some((d) => d.status === 'pending' && (d.path === f.pending.path || d.id === f.pending.id));
+      // One request per area: the same file again, or another file of an area already asked for, adds
+      // nothing; another area does, even one that shares its first segment (and so its base id).
+      const exists = all.some((d) => d.status === 'pending' && (d.path === f.pending.path || (d.scope && d.scope === f.pending.scope)));
       // Never append over an answered id: a later pending record with the same id would become the
       // latest and silently revoke the human's decision (latest per id wins).
       let id = f.pending.id;

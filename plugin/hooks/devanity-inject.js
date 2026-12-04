@@ -129,8 +129,8 @@ function queueContext(cwd) {
     lines.push(`Pending human decisions (${pending.length}): ${named}${pending.length > 5 ? ', …' : ''}. Record one with /devanity decide <id> <option>.`);
   }
   if (grants.length) {
-    const areas = [...new Set(grants.map((d) => clip((typeof d.scope === 'string' && d.scope) || d.path, 60)))];
-    lines.push(`Permissions asked (${areas.length}): ${areas.slice(0, 5).join(', ')}${areas.length > 5 ? ', …' : ''}. A human grants one with /devanity allow <glob>.`);
+    const areas = grants.map((d) => clip((typeof d.scope === 'string' && d.scope) || d.path, 60) || '?');
+    lines.push(`Permissions asked (${grants.length}): ${areas.slice(0, 5).join(', ')}${grants.length > 5 ? ', …' : ''}. A human grants one with /devanity allow <glob>.`);
   }
   return lines.join('\n');
 }

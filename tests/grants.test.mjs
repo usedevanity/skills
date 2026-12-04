@@ -162,3 +162,53 @@ describe('a permission and a question are recorded and listed apart', () => {
     assert.match((await say(d, '/devanity status')).stdout, /pending decisions: 1; permissions asked: 0\./);
   });
 });
+
+describe('the edges of a permission', () => {
+  test('a path with a space in it: the command the block names grants that path and no other', async () => {
+    const d = repo();
+    writeFileSync(join(d, 'devanity.rules.json'), JSON.stringify({ version: 1, paths: { 'my docs/**': { tier: 'high-risk' }, 'my/**': { tier: 'high-risk' } } }));
+    for (const p of ['my docs', 'my']) { mkdirSync(join(d, p), { recursive: true }); writeFileSync(join(d, p, 'a.md'), 'a\n'); }
+    const r = await tryEdit(d, 'my docs/a.md');
+    assert.equal(r.code, 2); assert.ok(nextStep(r).endsWith('/devanity allow my docs/**'), r.stderr);
+    assert.ok((await say(d, '/devanity allow my docs/** --standing')).stdout.includes('path my docs/**, by human'));
+    assert.equal((await tryEdit(d, 'my docs/a.md')).code, 0, 'the named command lifts the block');
+    assert.equal((await tryEdit(d, 'my/a.md')).code, 2, 'an area the message never named stays blocked');
+  });
+
+  test('a ledger line with no usable path silences nothing and opens nothing', async () => {
+    const d = repo();
+    question(d);
+    ledger.append(d, 'decisions', { id: 'M-1', act: 'grant', status: 'pending', by: 'agent' }, 's1');
+    ledger.append(d, 'decisions', { id: 'H-1', status: 'decided', by: 'human', chosen: 'yes', path: 42 }, 's1');
+    await say(d, '/devanity allow src/**');
+    assert.equal((await tryEdit(d, 'billing/x.py')).code, 2, 'a malformed human record must not switch the guard off');
+    assert.match((await say(d, '/devanity pending')).stdout, /^DEVANITY PENDING: 1 question\(s\)[^\n]*\n- G-001: How are refunds computed\?/);
+    assert.match((await say(d, '/devanity status')).stdout, /pending decisions: 1; permissions asked: 1\./);
+    const start = await run(INJECT, { input: JSON.stringify({ hook_event_name: 'SessionStart', source: 'startup', cwd: d }), cwd: d, args: ['SessionStart'] });
+    assert.match(start.stdout, /Pending human decisions \(1\): G-001/);
+  });
+
+  test('a permission declined after it was given is asked again', async () => {
+    const d = repo();
+    await tryEdit(d, 'billing/x.py', {}, baseEnv({ DEVANITY_AUTONOMOUS: '1' }));
+    await say(d, '/devanity allow billing/**');
+    assert.match((await say(d, '/devanity status')).stdout, /permissions asked: 0\./);
+    await say(d, '/devanity decide A-billing no');
+    assert.equal((await tryEdit(d, 'billing/x.py')).code, 2);
+    assert.match((await say(d, '/devanity status')).stdout, /permissions asked: 1\./);
+  });
+
+  test('an unattended session queues one request per area, and every surface counts the same', async () => {
+    const d = repo();
+    const env = baseEnv({ DEVANITY_AUTONOMOUS: '1' });
+    writeFileSync(join(d, 'billing', 'y.py'), 'a\n');
+    for (const f of ['ops/hooks/x.py', 'ops/scripts/x.py', 'billing/x.py', 'billing/x.py', 'billing/y.py']) assert.equal((await tryEdit(d, f, {}, env)).code, 2);
+    const asked = ledger.pendingDecisions(d);
+    assert.deepEqual(asked.map((x) => x.scope).sort(), ['billing/**', 'ops/hooks/**', 'ops/scripts/**'], 'a second area under the same first segment is asked too; a second file of one area is not');
+    assert.equal(new Set(asked.map((x) => x.id)).size, 3);
+    assert.match((await say(d, '/devanity status')).stdout, /permissions asked: 3\./);
+    assert.match((await say(d, '/devanity pending')).stdout, /DEVANITY PERMISSIONS ASKED: 3 /);
+    const start = await run(INJECT, { input: JSON.stringify({ hook_event_name: 'SessionStart', source: 'startup', cwd: d }), cwd: d, args: ['SessionStart'] });
+    assert.match(start.stdout, /Permissions asked \(3\): /);
+  });
+});

@@ -118,7 +118,7 @@ function pendingList(cwd) {
   const requests = grants.map((d) => {
     const path = str(d.path);
     const rule = !loaded.errors.length ? rulesMod.ruleFor(loaded.rules, path) : null;
-    const area = str(d.scope) || path;
+    const area = str(d.scope) || path || '?';
     const detail = [
       rule && str(rule.purpose) && `    what it is: ${rt.clip(rule.purpose, 160)}`,
       rule && Array.isArray(rule.invariants) && rule.invariants.length && `    never changes: ${rule.invariants.slice(0, 3).map((v) => rt.clip(rulesMod.invariantText(v), 160)).join('; ')}${rule.invariants.length > 3 ? '; …' : ''}`,
@@ -159,7 +159,8 @@ function decideAll(args, cwd, sessionId, opts = {}) {
 function allow(args, cwd, sessionId) {
   const toks = String(args || '').trim().split(/\s+/).filter(Boolean);
   const standing = toks.includes('--standing');
-  const glob = toks.find((t) => !t.startsWith('--')) || null;
+  // Every word that is not a flag: a path with a space in it is one glob, never its first word.
+  const glob = toks.filter((t) => !t.startsWith('--')).join(' ') || null;
   if (!glob) return 'DEVANITY ALLOW: usage is `/devanity allow <glob> [--standing]`.';
   // One id per glob: the ledger folds records by id, so a second glob under an id already taken
   // would replace the first grant's path and revoke it without a word.
