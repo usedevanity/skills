@@ -43,6 +43,12 @@ const PROTECTED = [
 // What lifts a block here is permission, not a choice: the message names the one command that grants
 // it and offers nothing to pick.
 const ALLOW_HINT = '/devanity allow';
+// The command names a path only when typing it grants exactly that path. A name the command cannot
+// carry as typed (a first or last word `--standing`, which is the flag; a line break) is never put
+// in it: copied, it would grant something else.
+const allowCmd = (target) => (rt.allowArgs(target).glob === target && !/[\r\n]/.test(target)
+  ? `${ALLOW_HINT} ${target}`
+  : `${ALLOW_HINT} <glob> (one that covers it: this name cannot be typed as is)`);
 
 // The authority this session holds. An autonomous session never exceeds `commit`, whatever the
 // env says.
@@ -142,7 +148,7 @@ function pathMessage(tool, rel, rule, via) {
     ...(rule.purpose ? [`  what it is: ${clip(rule.purpose)}`] : []),
     ...(Array.isArray(rule.invariants) && rule.invariants.length ? [`  never changes: ${rule.invariants.slice(0, 3).map((v) => clip(rules.invariantText(v))).join('; ')}${rule.invariants.length > 3 ? '; …' : ''}`] : []),
     "  A high-risk path needs a human's permission recorded in the ledger before any tool may write to it.",
-    `  Next step: a human allows it with: ${ALLOW_HINT} ${scope}`,
+    `  Next step: a human allows it with: ${allowCmd(scope)}`,
     '  (typed by the human as a whole message; the agent does not record it — propose the change and stop)',
   ].join('\n');
 }
@@ -172,7 +178,7 @@ function roleMessage(tool, rel, role, via) {
   return [
     header(tool, rel, via),
     `  role: ${role} (agent_type): ${why}`,
-    `  Next step: hand the file to the other role, or a human allows it with: ${ALLOW_HINT} ${rel}`,
+    `  Next step: hand the file to the other role, or a human allows it with: ${allowCmd(rel)}`,
   ].join('\n');
 }
 
@@ -209,7 +215,7 @@ function heldMessage(tool, rel, held, via) {
   return [
     header(tool, rel, via),
     `  held: change ${held.id} (agent ${held.agent}) holds ${held.scope}: one writer per area, until it closes`,
-    `  Next step: wait for ${held.id} to reach DONE, replan through its parent ${held.parent}, or a human allows it with: ${ALLOW_HINT} ${rel}`,
+    `  Next step: wait for ${held.id} to reach DONE, replan through its parent ${held.parent}, or a human allows it with: ${allowCmd(rel)}`,
   ].join('\n');
 }
 
@@ -296,20 +302,17 @@ function evaluate(payload, env) {
     // the end-of-session summary can list it. `by: agent` marks who queued it; it authorizes nothing.
     if (enforce && auth.autonomous && f.pending) {
       const all = ledger.decisions(root);
-      // One request per area, while it is still asked: the same file again, or another file of an
-      // area already asked for, adds nothing; another area does, even one that shares its first
-      // segment (and so its base id). A request a human already covered (a narrower grant) no longer
-      // stands for its area. A block with no map area (a role, a held area, the ceiling) has its
-      // file as scope: those ask once per first segment, not once per file.
-      const fileScoped = (p) => p.scope === p.path;
-      const sameArea = (d) => d.path === f.pending.path || (d.scope && d.scope === f.pending.scope)
-        || (fileScoped(f.pending) && fileScoped(d) && suggestId(d.path) === f.pending.id);
+      // One request per area, while it is still asked: the same file again, or another file of the
+      // same map entry, adds nothing; anything else is its own request, so whatever stays blocked
+      // stays listed. A request a human already covered (a narrower grant) no longer stands for
+      // its area.
+      const sameArea = (d) => d.path === f.pending.path || (d.scope && d.scope === f.pending.scope);
       const exists = all.some((d) => d.status === 'pending' && ledger.isGrant(d) && typeof d.path === 'string'
         && sameArea(d) && !ledger.humanDecisionFor(root, d.path, rules.globToRegExp));
-      // Never append over an answered id: a later pending record with the same id would become the
-      // latest and silently revoke the human's decision (latest per id wins).
+      // Never append over an id something holds: the latest record per id wins, so it would revoke
+      // a human's decision or rewrite a question in silence.
       let id = f.pending.id;
-      for (let k = 2; all.some((d) => d.id === id && (d.status !== 'pending' || d.path !== f.pending.path)); k++) id = `${f.pending.id}-${k}`;
+      for (let k = 2; all.some((d) => d.id === id); k++) id = `${f.pending.id}-${k}`;
       if (!exists) ledger.append(root, 'decisions', { ...f.pending, id }, sid);
     }
   }

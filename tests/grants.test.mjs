@@ -203,6 +203,33 @@ describe('the edges of a permission', () => {
     assert.equal(grant().status, 'decided'); assert.notEqual(grant().standing, true);
   });
 
+  test('a path the command could not carry as typed is never put in a command', async () => {
+    // `--standing` as the last or first word of a name would be read as the flag: a standing grant on a sibling.
+    const d = repo();
+    writeFileSync(join(d, 'devanity.rules.json'), JSON.stringify({ version: 1, paths: { 'x --standing': { tier: 'high-risk' }, '--standing y/**': { tier: 'high-risk' }, 'x/**': { tier: 'high-risk' }, 'y/**': { tier: 'high-risk' } } }));
+    for (const p of ['x', 'y', '--standing y']) { mkdirSync(join(d, p), { recursive: true }); writeFileSync(join(d, p, 'a.md'), 'a\n'); }
+    writeFileSync(join(d, 'x --standing'), 'a\n'); writeFileSync(join(d, 'tests', 't --standing'), 'a\n');
+    for (const r of [await tryEdit(d, 'x --standing'), await tryEdit(d, '--standing y/a.md'), await tryEdit(d, 'tests/t --standing', { agent_type: 'devanity:implementer', agent_id: 'a1' })]) {
+      assert.equal(r.code, 2);
+      assert.ok(nextStep(r).includes('/devanity allow <glob>') && !nextStep(r).includes('--standing'), `no command a human would copy into a wider grant:\n${r.stderr}`);
+    }
+  });
+
+  test('the older spelling does not carry a standing grant onto another path', async () => {
+    const d = repo();
+    await say(d, '/devanity allow ops/hooks/** --standing');
+    await say(d, '/devanity decide A-ops yes --path billing/**');
+    assert.notEqual(ledger.decisions(d).find((x) => x.id === 'A-ops').standing, true);
+  });
+
+  test('a request never lands on an id something else holds', async () => {
+    const d = repo();
+    ledger.append(d, 'decisions', { id: 'D-tests', kind: 'human', status: 'pending', by: 'agent', question: 'Rewrite the old test?', path: 'tests/x.test.js' }, 's1');
+    await tryEdit(d, 'tests/x.test.js', { agent_type: 'devanity:implementer', agent_id: 'a1' }, baseEnv({ DEVANITY_AUTONOMOUS: '1' }));
+    assert.match((await say(d, '/devanity status')).stdout, /pending decisions: 1; permissions asked: 1\./);
+    assert.ok((await say(d, '/devanity pending')).stdout.includes('D-tests: Rewrite the old test?'), 'the question keeps its id and its text');
+  });
+
   test('a malformed human record tied to the open change does not switch the guard off', async () => {
     const d = repo();
     ledger.append(d, 'contracts', { id: 'C-1', phase: 'EXECUTE', intent: 'retries', scope: 'src/**', proof: 'npm test' }, 's1');
@@ -211,7 +238,7 @@ describe('the edges of a permission', () => {
     assert.equal((await run(GUARD, { input: bash(d, 'echo hi > billing/x.py'), cwd: d })).code, 2);
   });
 
-  test('an area still blocked is still asked: a narrower grant does not hide it, and files with no map area ask once per folder', async () => {
+  test('what is still blocked is still asked: a narrower grant hides no area, and a grant on one file hides no other file', async () => {
     const d = repo();
     const env = baseEnv({ DEVANITY_AUTONOMOUS: '1' });
     writeFileSync(join(d, 'billing', 'y.py'), 'a\n');
@@ -221,10 +248,21 @@ describe('the edges of a permission', () => {
     assert.match((await say(d, '/devanity status')).stdout, /permissions asked: 1\./, 'billing/** is blocked and must be listed');
     assert.ok((await say(d, '/devanity pending')).stdout.includes('billing/y.py'));
 
+    // Files with no map area are each their own request: granting one must not hide the others.
     const e = repo();
+    const impl = { agent_type: 'devanity:implementer', agent_id: 'a1' };
     for (const f of ['a', 'b', 'c']) writeFileSync(join(e, 'tests', `${f}.test.js`), 'a\n');
-    for (const f of ['a', 'b', 'c']) assert.equal((await tryEdit(e, `tests/${f}.test.js`, { agent_type: 'devanity:implementer', agent_id: 'a1' }, env)).code, 2);
-    assert.equal(ledger.pendingDecisions(e).length, 1, 'three test files an implementer may not write are one request, not three');
+    for (const f of ['a', 'b', 'c', 'a']) assert.equal((await tryEdit(e, `tests/${f}.test.js`, impl, env)).code, 2);
+    assert.match((await say(e, '/devanity status')).stdout, /permissions asked: 3\./);
+    await say(e, '/devanity allow tests/a.test.js');
+    assert.match((await say(e, '/devanity status')).stdout, /permissions asked: 2\./, 'b and c are still blocked and still listed');
+
+    // So are high-risk entries that name one file each.
+    const g = repo();
+    writeFileSync(join(g, 'devanity.rules.json'), JSON.stringify({ version: 1, paths: { 'config/prod.yml': { tier: 'high-risk' }, 'config/secrets.yml': { tier: 'high-risk' } } }));
+    mkdirSync(join(g, 'config')); for (const f of ['prod', 'secrets']) writeFileSync(join(g, 'config', `${f}.yml`), 'a\n');
+    for (const f of ['prod', 'secrets']) assert.equal((await tryEdit(g, `config/${f}.yml`, {}, env)).code, 2);
+    assert.deepEqual(ledger.pendingDecisions(g).map((x) => x.path).sort(), ['config/prod.yml', 'config/secrets.yml']);
   });
 
   test('a ledger line with no usable path silences nothing and opens nothing', async () => {

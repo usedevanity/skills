@@ -256,11 +256,24 @@ function emit(event, context) {
   }
 }
 
+// The arguments of `/devanity allow`, read one way by the handler that grants and by the guard
+// that names the command. The glob is what was typed, whole: a path as it is on disk (spaces, runs
+// of them, a word starting with `--`). `--standing` is the flag only as the first or the last word.
+function allowArgs(text) {
+  let glob = String(text || '').trim();
+  let standing = false;
+  for (const flag of [/^--standing(?:\s+|$)/, /(?:^|\s+)--standing$/]) {
+    if (flag.test(glob)) { standing = true; glob = glob.replace(flag, '').trim(); }
+  }
+  return { glob, standing };
+}
+
 module.exports = {
   AUTONOMOUS_LINE,
   FALLBACK_KERNEL,
   VERIFIER_NOTE,
   agentRole,
+  allowArgs,
   configDir,
   clip,
   emit,
