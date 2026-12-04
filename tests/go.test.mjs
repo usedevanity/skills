@@ -378,3 +378,40 @@ describe('go: what the clean-context verifier broke (F1–F7)', () => {
     assert.match(await say(d, '/devanity status'), /permissions asked: 1\./);
   });
 });
+
+describe('go: what the second verifier round broke (N3a, F8, N5a)', () => {
+  test('N3a: after `go`, a later change with a wide scope and a human `allow` widen the ceiling only by the typed glob', async () => {
+    const d = repo();
+    change(d, 'billing/**, src/**');
+    await say(d, '/devanity go');
+    await new Promise((r) => setTimeout(r, 5));
+    change(d, '**', 'C-2', { phase: 'FRAME' });
+    mkdirSync(join(d, 'docs'), { recursive: true });
+    await say(d, '/devanity allow docs/**');
+    await free(d, 'docs/a.md');
+    await blocked(d, 'tests/x.test.js');
+    await blocked(d, 'README.md');
+  });
+
+  test('F8: a bare name inside two high-risk entries lists both, and each entry a granted glob reaches is listed', async () => {
+    for (const [paths, scope, want] of [[{ '*': { tier: 'high-risk' }, 'billing/**': { tier: 'high-risk' } }, 'billing', ['*', 'billing/**']], [{ 'ops/*': { tier: 'high-risk' }, 'ops/hooks/**': { tier: 'high-risk' } }, 'ops/hooks', ['ops/*', 'ops/hooks/**']], [{ 'ops/**': { tier: 'high-risk' }, 'ops/hooks/**': { tier: 'high-risk' } }, 'ops/**', ['ops/**', 'ops/hooks/**']]]) {
+      const d = repo();
+      writeFileSync(join(d, 'devanity.rules.json'), JSON.stringify({ version: 1, paths }));
+      change(d, scope);
+      const out = await say(d, '/devanity go');
+      const line = out.split('\n').find((l) => l.includes('high-risk areas')) || '';
+      for (const a of want) assert.ok(line.includes(a), `${scope}: ${a}\n${out}`);
+    }
+  });
+
+  test('N5a: a file queued for its tier before `go` and still blocked by a role after it stays listed', async () => {
+    const d = repo();
+    writeFileSync(join(d, 'billing', 'x.test.js'), 'a\n');
+    const env = baseEnv({ DEVANITY_AUTONOMOUS: '1' });
+    change(d, 'billing/**');
+    await blocked(d, 'billing/x.test.js', {}, env);
+    await say(d, '/devanity go');
+    await blocked(d, 'billing/x.test.js', { agent_type: 'devanity:implementer', agent_id: 'n1' }, env);
+    assert.match(await say(d, '/devanity status'), /permissions asked: 1\./);
+  });
+});

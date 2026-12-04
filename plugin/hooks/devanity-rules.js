@@ -283,14 +283,17 @@ function footprint(rules, globs) {
   const areas = []; const wide = [];
   for (const glob of globs) {
     const forms = [glob.replace(/\/+$/, '') || glob, glob.replace(/\/*$/, '/**')];
-    let area = null; let over = null;
+    // Granted, a glob reaches every high-risk entry it meets; it is narrow only when each reading
+    // that meets one sits inside one. All the entries it reaches are listed.
+    const reached = new Set(); let over = null;
     for (const f of forms) {
-      const inside = risky.find((e) => e !== '**' && globWithin(f, e));
-      if (inside) area = area || inside;
-      else over = over || risky.find((e) => globsMeet(f, e)) || null;
+      const met = risky.filter((e) => globsMeet(f, e));
+      if (!met.length) continue;
+      if (!risky.some((e) => e !== '**' && globWithin(f, e))) { over = over || met[0]; continue; }
+      met.filter((e) => e !== '**').forEach((e) => reached.add(e));
     }
     if (over) wide.push({ glob, area: over });
-    else if (area) areas.push({ glob, area });
+    else for (const area of reached) areas.push({ glob, area });
   }
   return { areas, wide };
 }

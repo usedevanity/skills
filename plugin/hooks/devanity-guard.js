@@ -201,7 +201,7 @@ function approvedScope(root, c) {
   if (!granted.length) return null;
   const go = granted.some((d) => Array.isArray(d.paths));
   const paths = granted.flatMap((d) => [d.path, ...(Array.isArray(d.paths) ? d.paths : [])]).filter(str);
-  return { contract: c.id, go, decisions: granted.map((d) => d.id), approved: [...new Set([...paths, ...(go ? [] : rules.scopeGlobs(c.scope))])] };
+  return { contract: c.id, go, named: [...new Set(paths)], decisions: granted.map((d) => d.id), approved: [...new Set([...paths, ...(go ? [] : rules.scopeGlobs(c.scope))])] };
 }
 function inApproved(ceiling, rel) {
   return ceiling.approved.some((g) => rules.globCovers(g, rel));
@@ -292,7 +292,11 @@ function evaluate(payload, env) {
   const change = open[0] || null;   // ledger.openContract: the one a human decision is tied to
   // The ceiling is every open change's that a human tied a decision to: declaring another change
   // never lifts it.
-  const ceiling = open.map((c) => approvedScope(root, c)).filter(Boolean).reduce((a, b) => (a ? { contract: a.contract, go: a.go || b.go, decisions: [...a.decisions, ...b.decisions], approved: [...new Set([...a.approved, ...b.approved])] } : b), null);
+  // Once any of them was approved with `go`, only what humans named counts: no change's declared
+  // scope widens a ceiling a human approved as seen.
+  const parts = open.map((c) => approvedScope(root, c)).filter(Boolean);
+  const anyGo = parts.some((p) => p.go);
+  const ceiling = parts.length ? { contract: parts[0].contract, go: anyGo, decisions: parts.flatMap((p) => p.decisions), approved: [...new Set(parts.flatMap((p) => (anyGo ? p.named : p.approved)))] } : null;
   // What one `/devanity go` would cover: the scope the open change declares now, unless it is wider
   // than a high-risk area (refused whole).
   const declared = change ? rules.scopeGlobs(change.scope) : [];
@@ -369,6 +373,11 @@ function evaluate(payload, env) {
       let id = f.pending.id;
       for (let k = 2; all.some((d) => d.id === id); k++) id = `${f.pending.id}-${k}`;
       if (!exists) ledger.append(root, 'decisions', { ...f.pending, id }, sid);
+      else if (f.pending.why) {
+        // queued earlier for another reason: it now also stands for a block `go` does not lift
+        const held = all.find((d) => d.status === 'pending' && ledger.isGrant(d) && d.path === f.pending.path);
+        if (held && held.why !== f.pending.why && held.why !== 'role' && held.why !== 'held') ledger.append(root, 'decisions', { id: held.id, why: f.pending.why }, sid);
+      }
     }
   }
   if (!enforce) return { allow: true, reason: 'not enforcing' };
