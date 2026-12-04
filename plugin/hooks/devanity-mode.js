@@ -295,12 +295,28 @@ function writePrinciple(cwd, known, id) {
   const entry = loaded.raw.paths[area];
   const inv = Array.isArray(entry.invariants) ? entry.invariants : (entry.invariants === undefined ? (entry.invariants = []) : null);
   if (!inv) return ` The rule is recorded in the ledger only: ${rt.clip(area, 80)} has invariants the loader could not read.`;
+  // A trade answered as a ranking extends the area's order of drivers instead of adding a rule beside it.
+  const kind = typeof known.decide_kind === 'string' && known.decide_kind ? known.decide_kind : 'rule';
+  const ranked = (kind === 'trade' || kind === 'order') ? rulesMod.orderDrivers(rule) : null;
+  const order = ranked ? inv.find((v) => v && typeof v === 'object' && v.kind === 'order' && rulesMod.orderDrivers(v.rule)) : null;
+  if (order) {
+    const merged = rulesMod.mergeOrder(rulesMod.orderDrivers(order.rule), ranked);
+    if (merged.cycle) return ` The rule is recorded in the ledger only: it contradicts the order ${order.id} (${rt.clip(order.rule, 120)}).`;
+    if (merged.unranked) return ` The rule is recorded in the ledger only: the order ${order.id} does not rank ${rt.clip(merged.unranked[0], 40)} against ${rt.clip(merged.unranked[1], 40)}; a decision that ranks them places it.`;
+    const before = { rule: order.rule, from: order.from };
+    order.rule = merged.order.join(' > ');
+    order.from = [...new Set([...(Array.isArray(order.from) ? order.from : []), id])];
+    const undo = () => { order.rule = before.rule; if (before.from === undefined) delete order.from; else order.from = before.from; };
+    if (rulesMod.parseRules(JSON.stringify(loaded.raw)).errors.length) { undo(); return ' The rule is recorded in the ledger only: the map would not validate with it.'; }
+    try { require('fs').writeFileSync(loaded.file, JSON.stringify(loaded.raw, null, 2) + '\n'); } catch (e) { undo(); return ` The rule is recorded in the ledger only: ${rulesMod.FILE} could not be written.`; }
+    return ` The answer extends the order ${order.id} under ${area}: ${rt.clip(order.rule, 200)}; a trade it ranks is derived, not asked. Commit ${rulesMod.FILE}.`;
+  }
   const same = inv.find((v) => (v && typeof v === 'object' ? v.rule : v) === rule);
   if (same) return ` The map already holds it${same && typeof same === 'object' ? ` as ${same.id}` : ''}.`;
   let max = 0;
   for (const p of Object.values(loaded.raw.paths)) for (const v of (Array.isArray(p.invariants) ? p.invariants : [])) { const m = v && typeof v === 'object' ? /^P-(\d+)$/.exec(String(v.id)) : null; if (m && Number(m[1]) > max) max = Number(m[1]); }
   const pid = `P-${String(max + 1).padStart(3, '0')}`;
-  inv.push({ id: pid, rule, kind: typeof known.decide_kind === 'string' && known.decide_kind ? known.decide_kind : 'rule', from: [id] });
+  inv.push({ id: pid, rule, kind: ranked ? 'order' : kind, from: [id] });
   if (rulesMod.parseRules(JSON.stringify(loaded.raw)).errors.length) { inv.pop(); return ' The rule is recorded in the ledger only: the map would not validate with it.'; }
   try { require('fs').writeFileSync(loaded.file, JSON.stringify(loaded.raw, null, 2) + '\n'); } catch (e) { inv.pop(); return ` The rule is recorded in the ledger only: ${rulesMod.FILE} could not be written.`; }
   return ` Written to the map as ${pid} under ${area}: the next question on that axis is derived, not asked. Commit ${rulesMod.FILE}.`;

@@ -130,6 +130,7 @@ function validate(raw) {
           if (!(typeof v.id === 'string' && /^\S+$/.test(v.id))) bad(`${where}.id must be a non-empty token`);
           if (!(typeof v.rule === 'string' && v.rule.trim())) bad(`${where}.rule must be a non-empty string`);
           if (v.kind !== undefined && !(typeof v.kind === 'string' && v.kind.trim())) bad(`${where}.kind must be a non-empty string`);
+          if (v.kind === 'order' && typeof v.rule === 'string' && !orderDrivers(v.rule)) bad(`${where}: an order ranks two drivers or more, each once ("correctness > simplicity > speed")`);
           if (v.check !== undefined && !(typeof v.check === 'string' && v.check.trim())) bad(`${where}.check must be a non-empty string`);
           if (v.declared !== undefined && typeof v.declared !== 'boolean') bad(`${where}.declared must be true or false`);
           const derived = Array.isArray(v.from) && v.from.length > 0 && v.from.every((f) => typeof f === 'string' && f.trim());
@@ -296,6 +297,33 @@ function footprint(rules, globs) {
     else for (const area of reached) areas.push({ glob, area });
   }
   return { areas, wide };
+}
+
+// An order of drivers (FASE-B §3.5, `kind: order`): "a > b > c", two or more, each once; null otherwise.
+function orderDrivers(rule) {
+  const d = String(rule).split('>').map((x) => x.trim());
+  return d.length >= 2 && d.every(Boolean) && new Set(d.map((x) => x.toLowerCase())).size === d.length ? d : null;
+}
+
+// Two orders made one: the union of their rankings, sorted. A cycle contradicts; two drivers neither
+// ranks against the other leave it unplaced (a total order or nothing: a guess would decide a trade).
+function mergeOrder(existing, added) {
+  const key = (x) => x.toLowerCase();
+  const name = new Map(); const after = new Map(); const indeg = new Map();
+  for (const chain of [existing, added]) for (const x of chain) if (!name.has(key(x))) { name.set(key(x), x); after.set(key(x), new Set()); indeg.set(key(x), 0); }
+  for (const chain of [existing, added]) for (let i = 1; i < chain.length; i++) {
+    const a = key(chain[i - 1]); const b = key(chain[i]);
+    if (!after.get(a).has(b)) { after.get(a).add(b); indeg.set(b, indeg.get(b) + 1); }
+  }
+  const order = [];
+  while (order.length < name.size) {
+    const free = [...indeg].filter(([k, v]) => v === 0 && !order.includes(k)).map(([k]) => k);
+    if (!free.length) return { cycle: true };
+    if (free.length > 1) return { unranked: free.slice(0, 2).map((k) => name.get(k)) };
+    order.push(free[0]);
+    for (const b of after.get(free[0])) indeg.set(b, indeg.get(b) - 1);
+  }
+  return { order: order.map((k) => name.get(k)) };
 }
 
 // An invariant as the model and the human read it: a string as written, a principle as `id: rule`.
@@ -699,6 +727,8 @@ function commandAuthority(rules, command) {
 }
 
 module.exports = {
+  orderDrivers,
+  mergeOrder,
   AUTHORITIES, AUTONOMY_AUTHORITIES, FILE, PROTECTED, TIERS, WRITES,
   authorityRank, commandAuthority, copyTargets, footprint, globCovers, globToRegExp, globWithin, invariantText, isTestPath, loadRules, parseRules, relPath, ruleFor, scopeGlobs, shellCommands, validate,
 };
