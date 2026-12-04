@@ -93,3 +93,9 @@ describe('the repository: one entry, three depth rows, a typed surface of intent
     for (const p of [join(root, 'README.md'), join(unit, 'README.md')]) assert.ok(!read(p).includes('/devanity improve'), p);
   });
 });
+
+test('without the hooks, the lead says in one line that nothing is enforced (S9); no eval fixture types improve', () => {
+  const lead = readFileSync(join(unit, 'modes', 'lead.md'), 'utf8');
+  assert.match(lead, /nothing is enforced/i);
+  assert.ok(!readFileSync(join(root, 'evals', 'harness', 'tasks.py'), 'utf8').includes('/devanity improve'));
+});

@@ -102,7 +102,19 @@ export function checkDecisionExamples(text) {
 // decision states each option as cases (`A → consequence; also decides <another concrete case>`), and
 // its rule removes future questions: one that restates the guard or creates a future human act (an
 // approval, a recorded decision or acceptance, a typed act) is a permission or a toll, not a rule.
-const HUMAN_ACT = /\bhuman\b|\bapprov|\bauthori[sz]|\brecorded (?:\w+ )?(?:decision|acceptance)\b|\bsign[- ]?off\b|\/[a-z-]+ (?:allow|decide|go|accept)\b/i;
+// deferred: a phrase list, not understanding: a paraphrase outside it passes, and review and the
+// verifier judge the rest; revisit when a live run shows one through.
+const HUMAN_ACT = new RegExp([
+  String.raw`\bhuman (?:decision|approval|sign|review|permission|act)`,
+  String.raw`\bapprov(?:e|es|ed|al)\b`,
+  String.raw`\bsign(?:s|ed)?[- ]off\b`,
+  String.raw`\b(?:recorded|logged|written) (?:\w+ )?(?:decision|acceptance)\b`,
+  String.raw`\b(?:decision|acceptance) is (?:recorded|logged)\b`,
+  String.raw`\bask(?:s|ed)? (?:the|a|an) [\w-]+ (?:before|first)\b`,
+  String.raw`\buntil (?:someone|somebody|a human|a maintainer|the [\w-]+|an? [\w-]+) (?:allows|approves|decides|grants|signs)`,
+  String.raw`\bauthori[sz]ed by\b`,
+  String.raw`(?:^|[\s\x60(])\/[\w:-]+ (?:allow|decide|go|accept)\b`,
+].join('|'), 'i');
 export function checkRootDecisions(text) {
   const errors = [];
   const lines = text.replace(/\r\n?/g, '\n').split('\n');
@@ -261,7 +273,7 @@ export function validate(skillsDir) {
       for (const m of [...modes].sort()) if (hintModes.length && !reach.has(m)) err(skill, `mode "${m}" is unreachable: not typed in argument-hint, not named by SKILL.md or by a mode it names`);
       // A mode the hint does not type is reached through the route: an example that types it teaches a verb that is gone.
       for (const file of hintModes.length ? [...scanFiles, join(root, 'README.md')].filter(existsSync) : []) {
-        for (const t of readFileSync(file, 'utf8').matchAll(new RegExp(`\`/${skill} ([a-z][a-z-]*)`, 'g'))) {
+        for (const t of readFileSync(file, 'utf8').matchAll(new RegExp(`(?:^|[\\s\x60>*(])/${skill}(?::${skill})?\\s+([a-z][a-z-]*)`, 'gm'))) {
           if (modes.has(t[1]) && !hintModes.includes(t[1])) err(skill, `${file.slice(root.length + 1)}: \`/${skill} ${t[1]}\` types a mode the argument-hint does not; write the request as a goal (\`/${skill} fix G-001\`)`);
         }
       }

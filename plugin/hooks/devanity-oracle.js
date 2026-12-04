@@ -480,7 +480,7 @@ function decide(payload, env = process.env) {
   const sid = payload.session_id || null;
   // A write the guard let through on an oracle owes a measured proof in the same turn.
   const owed = owedWrites(cwd, sid);
-  if (!found && !contract && !decides.length && !unparsed) return owed.length ? owe(cwd, owed, sid) : { action: 'exit' };
+  if (!found && !contract && !decides.length && !unparsed) return owed.length && payload.stop_hook_active !== true ? owe(cwd, owed, sid) : { action: 'exit' };
   const info = repoInfo(cwd);
   const root = info ? info.root : cwd;
   if (decides.length) persistDecisions(root, decides, sid);
@@ -490,7 +490,7 @@ function decide(payload, env = process.env) {
   // The lifecycle block is persisted first and independently of the proof: a message that only
   // declares a phase records it and lets the turn end.
   if (contract) persistContract(root, contract.fields, sid, agentId);
-  if (!found) return owed.length ? owe(root, owed, sid) : { action: 'exit' };
+  if (!found) return owed.length && payload.stop_hook_active !== true ? owe(root, owed, sid) : { action: 'exit' };
   const agent = found.fields;
   const agentStatus = String(agent.status || '').trim();
   // The whole judgment (enforcing or not, the test overlay, the check) comes from the rules a human

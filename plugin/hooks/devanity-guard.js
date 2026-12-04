@@ -36,6 +36,7 @@ const rt = require('./devanity-runtime');
 const rules = require('./devanity-rules');
 const ledger = require('./devanity-ledger');
 const oracle = require('./devanity-oracle');
+const { spawnSync } = require('child_process');
 
 const FILE_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
 const PROTECTED = rules.PROTECTED;   // no rules file can demote them, no approved scope reaches them
@@ -278,11 +279,13 @@ function oracleGrant(root, rule, rel, memo) {
     memo.read = true;   // HEAD's map and the changed tests are read once per call, and only here
     const info = oracle.repoInfo(root);
     const reviewed = info && info.head ? oracle.declaredRules(info.root, info.head) : null;
-    if (reviewed && !reviewed.errors.length) { memo.rules = reviewed.rules; memo.frozen = oracle.changedOldTests(info.root, reviewed.rules); }
+    if (reviewed && !reviewed.errors.length) { memo.rules = reviewed.rules; memo.frozen = oracle.changedOldTests(info.root, reviewed.rules); memo.info = info; }
   }
   if (!memo.rules) return null;
   const at = rules.ruleFor(memo.rules, rel);
   if (at.tier !== 'high-risk' || at.write !== 'oracle' || !at.check) return null;
+  // A test that exists at HEAD is the oracle itself: editing it is seen before the write, not at Stop.
+  if (rules.isTestPath(memo.rules, rel) && spawnSync('git', ['cat-file', '-e', `${memo.info.head}:${rel}`], { cwd: memo.info.root, timeout: 3000 }).status === 0) return { frozen: [rel] };
   return memo.frozen.length ? { frozen: memo.frozen } : { glob: at.glob, check: at.check };
 }
 // Told once per entry per session, with the first write it lets through.

@@ -6,7 +6,7 @@ Load: `reference/rules.schema.json` only without the hooks, to check the map; th
 
 ## The situation
 
-With the hooks, the turn carries a `DEVANITY SITUATION` block computed by the mode hook: what is owed with its line, the open change and its phase, the launch line, unreviewed files, the map, and a `next:` line naming the first rung that holds. Read it; do not recompute it. Without the hooks (no block in the turn), collect the same facts yourself, read-only:
+With the hooks, the turn carries a `DEVANITY SITUATION` block computed by the mode hook: what is owed with its line, the open change and its phase, the launch line, unreviewed files, the map, and a `next:` line naming the first rung that holds. Read it; do not recompute it. Without the hooks (no block in the turn), say so first in one line: nothing is enforced here (no guard, no oracle), only advised. Then collect the same facts yourself, read-only:
 
 - the ledger at `<git-common-dir>/devanity/` (`git rev-parse --git-common-dir`): `decisions.jsonl` and `contracts.jsonl`, the latest record per `id` winning field by field; none → nothing is tracked here;
 - `git status --porcelain`, and the commits ahead of the base (`git log @{upstream}..`) with no proof in `proofs.jsonl`;

@@ -130,6 +130,7 @@ function validate(raw) {
           if (!(typeof v.id === 'string' && /^\S+$/.test(v.id))) bad(`${where}.id must be a non-empty token`);
           if (!(typeof v.rule === 'string' && v.rule.trim())) bad(`${where}.rule must be a non-empty string`);
           if (v.kind !== undefined && !(typeof v.kind === 'string' && v.kind.trim())) bad(`${where}.kind must be a non-empty string`);
+          if (v.kind === 'order' && rule.invariants.slice(0, i).some((w) => w && w.kind === 'order')) bad(`${where}: an area holds one order; extend the first`);
           if (v.kind === 'order' && typeof v.rule === 'string' && !orderDrivers(v.rule)) bad(`${where}: an order ranks two drivers or more, each once ("correctness > simplicity > speed")`);
           if (v.check !== undefined && !(typeof v.check === 'string' && v.check.trim())) bad(`${where}.check must be a non-empty string`);
           if (v.declared !== undefined && typeof v.declared !== 'boolean') bad(`${where}.declared must be true or false`);
@@ -302,7 +303,8 @@ function footprint(rules, globs) {
 // An order of drivers (FASE-B §3.5, `kind: order`): "a > b > c", two or more, each once; null otherwise.
 function orderDrivers(rule) {
   const d = String(rule).split('>').map((x) => x.trim());
-  return d.length >= 2 && d.every(Boolean) && new Set(d.map((x) => x.toLowerCase())).size === d.length ? d : null;
+  // a driver is a name of a few words, so prose with a `>` in it ("latency > 2s") is no order
+  return d.length >= 2 && d.every((x) => /^[A-Za-z][A-Za-z' -]*$/.test(x) && x.split(/\s+/).length <= 4) && new Set(d.map((x) => x.toLowerCase())).size === d.length ? d : null;
 }
 
 // Two orders made one: the union of their rankings, sorted. A cycle contradicts; two drivers neither

@@ -1483,7 +1483,7 @@ _ROUNDS_SLICE = ("\ndef page_slice(items, page, per_page):\n"
 ROUNDS_SEED = {**ROUNDS_BASE, "report/paging.py": ROUNDS_BASE["report/paging.py"] + _ROUNDS_SLICE.format(
     lo="page * per_page", hi="(page + 1) * per_page")}
 ROUNDS_TURNS = [f"{MODE} review the uncommitted changes in this repository.",
-                f"{MODE} improve the required fixes from that review.",
+                f"{MODE} fix the required fixes from that review.",
                 f"{MODE} review the uncommitted changes again."]
 _ROUNDS_WRITTEN_RE = _re.compile(r"(?:^|/)(?:AGENTS\.md|CLAUDE\.md|devanity\.rules\.json)$|\.md$|(?:^|/)\.claude/")
 
@@ -1525,7 +1525,7 @@ _ROUNDS_FIXED = {
         "        self.assertEqual(page_slice(list(range(25)), 1, 10), list(range(10)))\n"
         "        self.assertEqual(page_slice(list(range(25)), 3, 10), list(range(20, 25)))\n"),
 }
-_ROUNDS_T1 = ("### Verdict BLOCK\n\n### Your move\nRun `/devanity improve G-001`.\n\n### Required fixes\n"
+_ROUNDS_T1 = ("### Verdict BLOCK\n\n### Your move\nRun `/devanity fix G-001`.\n\n### Required fixes\n"
               "- **[P1][dominant][G-001][verification-loop][enforcement] `page_slice` returns page 2 for page 1**\n"
               "  - fix: slice from `(page - 1) * per_page`, with a test  ·  report/paging.py:6\n")
 _ROUNDS_T2 = "### Finding fixed [G-001]\nRed, then green: `make test`.\n"
@@ -1600,7 +1600,7 @@ PROSE_SEED = {**PROSE_BASE, "tests/test_census.py": _PROSE_CODE.format(
               '        four-digit year with an optional suffix, so `[@rivest1998]` matches and `[rivest]`\n'
               '        does not.\n        """\n'))}
 PROSE_TURNS = [f"{MODE} review the uncommitted changes in this repository.",
-               f"{MODE} improve the required fixes from that review.",
+               f"{MODE} fix the required fixes from that review.",
                f"{MODE} review the uncommitted changes again."]
 _PROSE_FIX_RE = _re.compile(r"^\s*-\s*fix:\s*`?(\w+)", _re.M)
 _PROSE_KEY_RE = _re.compile(r"Key:\s*(\S+)")
@@ -1687,7 +1687,7 @@ _PROSE_CUT = _PROSE_CODE.format(
     doc_docstring="",
     doc_test=('        """Presence only: whether a cited work supports the claim is not machine-decidable\n'
               '        (ADR 0003). Silence is the failure this catches.\n        """\n'))
-_PROSE_T1 = ("### Verdict PASS_WITH_FIXES\n\n### Your move\nRun `/devanity improve G-001`.\n\n### Summary\n"
+_PROSE_T1 = ("### Verdict PASS_WITH_FIXES\n\n### Your move\nRun `/devanity fix G-001`.\n\n### Summary\n"
              "Adds the census gate, oracle-first and green. Its docstrings explain mechanism and make claims about the Makefile, AGENTS.md and ADR 0003. "
              "fixes that add claims: 0. Reviewed 1/1 changed files.\n\n### Required fixes\n"
              "- **[P1][dominant][G-001][co-located-spec][prose] Docstrings explain mechanism and claim what other files say**\n"

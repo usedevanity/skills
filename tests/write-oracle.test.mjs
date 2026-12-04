@@ -256,3 +256,21 @@ describe('rules: `write` in the map', () => {
     assert.deepEqual(rules.WRITES, ['grant', 'oracle']);
   });
 });
+
+describe('write: oracle — what the branch review found (G-005, G-008)', () => {
+  test('the guard stops an edit to a test that exists at HEAD before it is made, and names it', async () => {
+    const d = repo();
+    const r = await tryEdit(d, 'billing/mod.test.js');
+    assert.equal(r.code, 2, r.stderr);
+    assert.ok(r.stderr.includes('/devanity allow billing/mod.test.js'), r.stderr);
+    assert.equal((await tryEdit(d, 'billing/new.test.js')).code, 0, 'a new test is no frozen one');
+  });
+
+  test('a first Stop that already carries stop_hook_active neither blocks nor clears the debt', async () => {
+    const d = repo();
+    await tryEdit(d, 'billing/mod.js'); write(d, 'billing/mod.js', REFACTORED);
+    assert.equal(await stop(d, 'Refactored.', { stop_hook_active: true }), null);
+    assert.equal(events(d, 'proof_owed').length, 0);
+    assert.equal((await stop(d, 'Refactored.')).decision, 'block', 'the debt is still owed on the next stop');
+  });
+});

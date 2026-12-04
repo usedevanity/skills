@@ -77,3 +77,27 @@ describe('the repository: what the model copies', () => {
     for (const f of readdirSync(join(unit, 'modes'))) assert.ok(!readFileSync(join(unit, 'modes', f), 'utf8').includes('/devanity improve'), f);
   });
 });
+
+describe('what the seventh verifier round broke (E1, E3)', () => {
+  test('E1: paraphrases of a future human act fail; product words that only sound like one pass', () => {
+    for (const rule of ['each schema change is signed off by the DBA', 'a decision is recorded for every exception', 'ask the maintainer before touching billing',
+      'high-risk paths stay blocked until someone allows them', 'type `/devanity:devanity allow src/**` first'])
+      failsWith(checkRootDecisions(decision({ rule })), 'creates a future human act');
+    for (const rule of ['ids are human-readable slugs', 'authorization tokens expire after one hour', 'client and server go through the gateway'])
+      assert.deepEqual(checkRootDecisions(decision({ rule })), [], rule);
+  });
+
+  test('E3: a typed mode fails however it is written: a fence line, prose, namespaced, bold, two spaces', () => {
+    for (const body of ['```\n/foo improve G-001\n```', '```\n> /foo improve G-001\n```', 'Then run /foo improve G-001.', 'Run `/foo:foo improve G-001`.', 'Run **/foo improve** now.', 'Run `/foo  improve`.']) {
+      const dir = mkdtempSync(join(tmpdir(), 'examples-'));
+      try {
+        mkdirSync(join(dir, 'foo', 'modes'), { recursive: true });
+        writeFileSync(join(dir, 'foo', 'SKILL.md'), "---\nname: foo\ndescription: d\nargument-hint: '[goal] | plan [args]'\n---\n\n`modes/lead.md`\n");
+        writeFileSync(join(dir, 'foo', 'modes', 'plan.md'), '# plan\n');
+        writeFileSync(join(dir, 'foo', 'modes', 'lead.md'), '# lead\n\n`modes/improve.md`\n');
+        writeFileSync(join(dir, 'foo', 'modes', 'improve.md'), `# improve\n\n${body}\n`);
+        failsWith(validate(dir), 'types a mode the argument-hint does not');
+      } finally { rmSync(dir, { recursive: true, force: true }); }
+    }
+  });
+});

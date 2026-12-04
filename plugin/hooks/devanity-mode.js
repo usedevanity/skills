@@ -44,8 +44,14 @@ function normalize(prompt) {
 // the skill reads (modes/<word>.md) is a goal for the router.
 const GOAL = /^\/(?:devanity:)?devanity\s+(\S[\s\S]*)$/i;
 const ACTS = new Set(['decide', 'accept', 'allow']);
+// The words the skill takes typed (its argument-hint): a mode only the route reaches (improve, lead)
+// is a goal here, so the router gets the situation.
 function modeWords() {
-  try { return new Set(require('fs').readdirSync(require('path').join(__dirname, '..', 'skills', 'devanity', 'modes')).filter((f) => f.endsWith('.md')).map((f) => f.slice(0, -3))); } catch (e) { return new Set(); }
+  try {
+    const hint = /^argument-hint:\s*'([^']*)'/m.exec(require('fs').readFileSync(require('path').join(__dirname, '..', 'skills', 'devanity', 'SKILL.md'), 'utf8'));
+    const group = hint && /[a-z]+(?:\|[a-z]+)+/.exec(hint[1].replace(/\[[a-z ]+\]/g, ' '));
+    return new Set(group ? group[0].split('|') : []);
+  } catch (e) { return new Set(); }
 }
 function goalOf(raw) {
   const m = GOAL.exec(String(raw || '').trim());
@@ -283,7 +289,7 @@ function accept(args, cwd, sessionId) {
 // The answer becomes a principle of its area (the eigen step): the `rule:` the block carried, written
 // into the map under the axis's area with `from: [id]`, so the next question on that axis is derived
 // instead of asked. Only a valid map with an entry for the area takes it; anything else is said.
-function writePrinciple(cwd, known, id) {
+function writePrinciple(cwd, known, id, chosen = '') {
   const rule = typeof known.rule === 'string' ? known.rule.trim() : '';
   if (!rule) return '';
   const root = rt.gitToplevel(cwd) || cwd;
@@ -298,6 +304,14 @@ function writePrinciple(cwd, known, id) {
   // A trade answered as a ranking extends the area's order of drivers instead of adding a rule beside it.
   const kind = typeof known.decide_kind === 'string' && known.decide_kind ? known.decide_kind : 'rule';
   const ranked = (kind === 'trade' || kind === 'order') ? rulesMod.orderDrivers(rule) : null;
+  // The ranking is the recommended answer's: an answer that picked another option says nothing about it.
+  if (ranked) {
+    const said = String(chosen).trim().toLowerCase();
+    const label = String(ledger.labelOf(known.options, known.recommendation) || '').toLowerCase();
+    if (!(said && (said === label || said === ranked[0].toLowerCase() || said.startsWith(ranked[0].toLowerCase())))) {
+      return ` The rule is recorded in the ledger only: it ranks ${rt.clip(ranked.join(' > '), 120)}, the recommended answer's, and the answer chose ${rt.clip(chosen, 40)}; a decision whose rule ranks it as chosen writes the order.`;
+    }
+  }
   const order = ranked ? inv.find((v) => v && typeof v === 'object' && v.kind === 'order' && rulesMod.orderDrivers(v.rule)) : null;
   if (order) {
     const merged = rulesMod.mergeOrder(rulesMod.orderDrivers(order.rule), ranked);
@@ -361,7 +375,7 @@ function decide(toks, pathGlob, cwd, sessionId, opts = {}) {
   if (opts.say) return opts.say();
   const scope = pathGlob || (known && known.path) || null;
   if (rejected) return `DEVANITY DECISION REJECTED: ${id} = ${chosen}, by human. ${scope ? `Guarded edits under ${scope} stay blocked.` : 'It authorizes no edit.'}${known && known.provisional === true ? ' Revert the provisional slice it names.' : ''}`;
-  const principle = known ? writePrinciple(cwd, known, id) : '';
+  const principle = known ? writePrinciple(cwd, known, id, chosen) : '';
   if (!scope) return `DEVANITY DECISION RECORDED: ${id} = ${chosen}, by human. It records the answer and authorizes no edit; \`/devanity allow <glob>\` authorizes edits.${principle}`;
   const lasts = record.standing ? 'until a human revokes it (standing)' : change ? `while change ${change.id} is open` : `for ${Math.round(ledger.DECISION_TTL_MS / 3600000)} h`;
   return `DEVANITY DECISION RECORDED: ${id} = ${chosen}, path ${scope}, by human. Guarded edits under that path are allowed ${lasts}.${principle}`;
@@ -375,6 +389,15 @@ function decide(toks, pathGlob, cwd, sessionId, opts = {}) {
 function dirtyFiles(root) {
   const r = spawnSync('git', ['status', '--porcelain=v1', '-z', '--untracked-files=normal'], { cwd: root, encoding: 'utf8', timeout: 3000 });
   return r.status === 0 ? r.stdout.split('\0').filter((x) => x.length > 3).length : null;
+}
+// Commits ahead of the upstream with no proof recorded at HEAD (§3.1 rung 3, beside a dirty tree).
+function aheadUnproven(root) {
+  const up = spawnSync('git', ['rev-parse', '--abbrev-ref', '@{upstream}'], { cwd: root, encoding: 'utf8', timeout: 3000 });
+  if (up.status !== 0) return null;
+  const n = Number(spawnSync('git', ['rev-list', '--count', '@{upstream}..HEAD'], { cwd: root, encoding: 'utf8', timeout: 3000 }).stdout.trim()) || 0;
+  if (!n) return null;
+  const head = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8', timeout: 3000 }).stdout.trim();
+  return ledger.read(root, 'proofs').some((p) => p && p.head === head) ? null : { n, upstream: up.stdout.trim() };
 }
 function situation(cwd, goal) {
   if (!ledger.ledgerDir(cwd)) return 'DEVANITY SITUATION: no ledger here (not a git repository); nothing is tracked. The router collects the state itself.';
@@ -397,13 +420,15 @@ function situation(cwd, goal) {
   if (c) lines.push(`- open change: ${rt.clip(c.id, 40)} in ${rt.clip(c.phase, 20)}${c.intent ? ` (${rt.clip(c.intent, 100)})` : ''}`);
   const dirty = dirtyFiles(root);
   if (dirty) lines.push(`- unreviewed: ${dirty} changed file(s) in the working tree`);
+  const ahead = aheadUnproven(root);
+  if (ahead) lines.push(`- unreviewed: ${ahead.n} commit(s) ahead of ${rt.clip(ahead.upstream, 60)} with no proof`);
   if (!loaded.present) lines.push('- map: no devanity.rules.json → `/devanity init` drafts one');
   else if (loaded.errors.length) lines.push(`- map: devanity.rules.json does not load (${rt.clip(loaded.errors[0], 120)})`);
   const provisional = questions.filter((q) => q.provisional === true).length;
   let next;
   if (owedLines.length) next = `owed first: ${provisional && provisional === questions.length && !areas.length && !waiting ? '`/devanity accept` answers them all with their recommendation' : 'answer or grant the lines above'}${provisional && provisional !== questions.length ? '; `/devanity accept` answers the provisional ones' : ''}`;
   else if (c) next = `resume ${rt.clip(c.id, 40)} at ${rt.clip(c.phase, 20)}`;
-  else if (dirty) next = `review the unreviewed work (\`/devanity review\`)${goal ? `; the goal waits for it: ${rt.clip(goal, 200)}` : ''}`;
+  else if (dirty || ahead) next = `review the unreviewed work (\`/devanity review\`)${goal ? `; the goal waits for it: ${rt.clip(goal, 200)}` : ''}`;
   else if (goal) next = `goal: ${rt.clip(goal, 200)}`;
   else next = 'ask the goal';
   return ['DEVANITY SITUATION (computed by the hook; the router picks the procedure):', ...lines, `next: ${next}`].join('\n');
@@ -484,7 +509,10 @@ function main() {
       else if (intent === 'report') out = withSituation(respond(intent), cwd, null);
       else if (goalOf(raw)) out = withSituation('', cwd, goalOf(raw));
       else out = respond(intent);
-    } catch (e) { out = ''; }
+    } catch (e) {
+      out = '';
+      try { ledger.append(payload.cwd || process.cwd(), 'events', { kind: 'mode_error', ...rt.errorTrace(e) }, payload.session_id || null); } catch (_) { /* the trace is best effort */ }
+    }
     rt.emit('UserPromptSubmit', out);
   });
 }

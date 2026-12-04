@@ -29,3 +29,20 @@ test('the eval plants the defect outside the diff, and its references score it',
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /\[\] True/, 'the caller that breaks is not in the diff');
 });
+
+test('the planted caller really breaks on the seed and answers 400 on the base', () => {
+  const r = spawnSync('python3', ['-c', [
+    'import sys, os, tempfile, importlib; sys.path.insert(0, "evals/harness"); import tasks',
+    'def load(files):',
+    '    d = tempfile.mkdtemp()',
+    '    for k, v in files.items():',
+    '        os.makedirs(os.path.dirname(os.path.join(d, k)) or d, exist_ok=True); open(os.path.join(d, k), "w").write(v)',
+    '    for m in [m for m in sys.modules if m == "shop" or m.startswith("shop.")]: del sys.modules[m]',
+    '    sys.path.insert(0, d); mod = importlib.import_module("shop.order"); sys.path.pop(0); return mod',
+    'print(load(tasks.REVIEW_OUTSIDE_BASE).line_total("abc", 100))',
+    'try: load(tasks.REVIEW_OUTSIDE).line_total("abc", 100); print("no break")',
+    'except TypeError: print("breaks")',
+  ].join('\n')], { cwd: root, encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout.trim(), "{'status': 400}\nbreaks");
+});

@@ -119,3 +119,26 @@ describe('situation: what the sixth verifier round broke', () => {
     assert.doesNotMatch(nextLine(out), /goal: add retries/);
   });
 });
+
+describe('situation: what the branch review found (G-003, G-006)', () => {
+  test('commits ahead of the base with no proof are unreviewed work too; a proof at HEAD settles them', async () => {
+    const d = repo();
+    const base = git(d, 'rev-parse', '--abbrev-ref', 'HEAD').stdout.trim();
+    git(d, 'checkout', '-q', '-b', 'feat');
+    git(d, 'branch', '-q', `--set-upstream-to=${base}`);
+    writeFileSync(join(d, 'billing', 'x.py'), 'c\n');
+    git(d, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-qam', 'ahead');
+    const out = await say(d, '/devanity add retries');
+    assert.match(out, /unreviewed: 1 commit\(s\) ahead of/);
+    assert.match(nextLine(out), /review/);
+    ledger.append(d, 'proofs', { kind: 'proof', head: git(d, 'rev-parse', 'HEAD').stdout.trim(), status: 'VERIFIED', measured: true }, 's1');
+    assert.match(nextLine(await say(d, '/devanity add retries')), /goal: add retries/);
+  });
+
+  test('a mode only the route reaches is a goal for the situation: `/devanity improve G-001` gets the block', async () => {
+    const d = repo();
+    assert.match(await say(d, '/devanity improve G-001'), /DEVANITY SITUATION/);
+    assert.match(await say(d, '/devanity lead'), /DEVANITY SITUATION/);
+    assert.equal(await say(d, '/devanity debt'), '');
+  });
+});

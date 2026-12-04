@@ -183,7 +183,7 @@ describe('/devanity allow is authority, apart from any choice', () => {
 describe('kind: order — the order of drivers is a principle; a trade answered as `a > b` extends it (FASE-B §3.5, slice 7)', () => {
   const rulesMod = require(join(hooksDir, 'devanity-rules.js'));
   const withOrder = (rule) => ({ version: 1, paths: { 'billing/**': { tier: 'high-risk', invariants: [{ id: 'P-001', kind: 'order', rule, declared: true }] } } });
-  const trade = (id, rule, axis = `billing/** × ${id}`) => decideBlock('blocking', id, `Which driver wins in ${id}?`, { rule, axis, options: 'a → x; also decides y · b → z; also decides w' }).replace('[rule]', '[trade]');
+  const trade = (id, rule, axis = `billing/** × ${id}`) => decideBlock('blocking', id, `Which driver wins in ${id}?`, { rule, axis, options: 'a → x; also decides y · b → z; also decides w', recommendation: 'a, p=0.7' }).replace('[rule]', '[trade]');
 
   test('an order names two drivers or more, each once', () => {
     assert.deepEqual(rulesMod.parseRules(JSON.stringify(withOrder('correctness > simplicity > speed'))).errors, []);
@@ -215,5 +215,26 @@ describe('kind: order — the order of drivers is a principle; a trade answered 
     assert.ok(loose.stdout.includes('does not rank'), loose.stdout);
     assert.equal(readMap(d).paths['billing/**'].invariants[0].rule, 'correctness > simplicity > speed');
     assert.equal(ledger.decisions(d).find((x) => x.id === 'G-002').status, 'decided', 'the answer itself is recorded');
+  });
+});
+
+describe('kind: order — what the seventh verifier round found', () => {
+  const rulesMod = require(join(hooksDir, 'devanity-rules.js'));
+  const trade = (id, rule, options = 'a → x; also decides y · b → z; also decides w', recommendation = 'a, p=0.7') =>
+    decideBlock('blocking', id, `Which driver wins in ${id}?`, { rule, axis: `billing/** × ${id}`, options, recommendation }).replace('[rule]', '[trade]');
+
+  test('a ranking is the recommended option\'s: the other option answered writes no order', async () => {
+    const d = repo();
+    await run(ORACLE, { input: stopPayload(d, trade('G-001', 'speed > correctness')), cwd: d });
+    const ans = await run(MODE, { input: prompt(d, '/devanity decide G-001 b'), cwd: d });
+    assert.equal(readMap(d).paths['billing/**'].invariants, undefined, ans.stdout);
+    assert.ok(ans.stdout.includes('ledger only'), ans.stdout);
+  });
+
+  test('prose with `>` is no order; an area holds one order', () => {
+    assert.equal(rulesMod.orderDrivers('retry when latency > 2s'), null);
+    assert.deepEqual(rulesMod.orderDrivers('correctness > time to market'), ['correctness', 'time to market']);
+    const two = { version: 1, paths: { 'billing/**': { tier: 'high-risk', invariants: [{ id: 'P-001', kind: 'order', rule: 'a > b', declared: true }, { id: 'P-002', kind: 'order', rule: 'c > d', declared: true }] } } };
+    assert.ok(rulesMod.parseRules(JSON.stringify(two)).errors.some((e) => e.includes('one order')));
   });
 });
