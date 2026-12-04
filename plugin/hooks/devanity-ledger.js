@@ -111,17 +111,33 @@ function inScope(d, open, now = Date.now()) {
   const t = Date.parse(d.ts || '');
   return Number.isFinite(t) && now - t <= DECISION_TTL_MS;
 }
+// The human decisions that authorize right now: decided, by a human, in scope. One given for a
+// change dies with it: an id closed and declared again is a new opening, and nothing a human said
+// before the close comes back with it.
+function inForce(cwd) {
+  const open = new Set(openContracts(cwd).map((c) => c.id));
+  const closed = new Map();   // when each change last closed
+  for (const r of read(cwd, 'contracts')) if (r && r.id && isClosed(r) && typeof r.ts === 'string') closed.set(r.id, r.ts);
+  return decisions(cwd).filter((d) => d.status === 'decided' && d.by === 'human' && inScope(d, open)
+    && !(d.contract && d.standing !== true && closed.get(d.contract) > d.ts));   // ISO timestamps: text order is time order
+}
 function humanDecisionFor(cwd, rel, globToRegExp) {
   // A record with no usable path (a hand-edited line) authorizes nothing and breaks nothing: a throw
   // here would switch the guard off for every path and empty the pending list.
   if (typeof rel !== 'string' || !rel) return null;
-  const open = new Set(openContracts(cwd).map((c) => c.id));
-  for (const d of decisions(cwd)) {
-    if (d.status !== 'decided' || d.by !== 'human' || typeof d.path !== 'string' || !d.path || !inScope(d, open)) continue;
-    const re = globToRegExp ? globToRegExp(d.path) : null;
-    if ((re && re.test(rel)) || rel === d.path || rel.startsWith(d.path.replace(/\/?$/, '/'))) return d;
+  const covers = (g) => typeof g === 'string' && g !== '' && ((globToRegExp && globToRegExp(g).test(rel)) || rel === g || rel.startsWith(g.replace(/\/?$/, '/')));
+  let approved = null;
+  for (const d of inForce(cwd)) {
+    if (covers(d.path)) return d;   // typed for the path: it comes before a scope that merely covers it
+    // `/devanity go`: the scope of a change, approved whole (`paths`). It never reaches the rules
+    // file or the ledger, and the guard keeps a role's boundary and a held area under it (`go`).
+    if (!approved && Array.isArray(d.paths) && d.paths.some(covers) && !rulesMod.PROTECTED.some((p) => p.re.test(rel))) approved = { ...d, go: true };
   }
-  return null;
+  return approved;
+}
+// The approval `/devanity go` recorded for a change, while it stands: the scope as the human saw it.
+function approval(cwd, contractId) {
+  return inForce(cwd).find((d) => Array.isArray(d.paths) && d.contract === contractId) || null;
 }
 
 // A permission and a question are different things to owe: a permission is a request to write
@@ -273,6 +289,12 @@ function stats(cwd, now = Date.now()) {
       blocked: count(events, (e) => e.kind === 'blocked'),
       would_block: count(events, (e) => e.kind === 'would_block'),
     },
+    // Human acts by kind: an answer (`decide`, `accept`), a permission (`allow`), a launch (`go`).
+    acts: {
+      decide: count(dec, (d) => d.by === 'human' && !isGrant(d)),
+      allow: count(dec, (d) => d.by === 'human' && isGrant(d) && !Array.isArray(d.paths)),
+      go: count(dec, (d) => d.by === 'human' && Array.isArray(d.paths)),
+    },
     attention: attention(events, open),
     recommendation: recommendation(dec),
     principles: principles(cwd, dec),
@@ -371,6 +393,7 @@ function renderStats(s) {
     `proofs: ${s.proofs.verified} VERIFIED · ${s.proofs.not_verified} NOT_VERIFIED · ${s.proofs.false_ready} false_ready`,
     `contracts: ${s.contracts.open} open · ${s.contracts.done} done · ${s.contracts.abandoned} abandoned · ${s.contracts.expired} expired`,
     `guards: ${s.events.blocked} blocked · ${s.events.would_block} would_block`,
+    `acts: ${s.acts.decide} decide · ${s.acts.allow} allow · ${s.acts.go} go`,
     `attention: ${s.attention.human_turns} human turns · ${s.attention.decide} decide · ${s.attention.command} command · ${s.attention.message} message · ${s.attention.in_open_change} in the open change`,
     `recommendation: ${s.recommendation.scored} of ${s.recommendation.decided} decided answers scored · ${s.recommendation.matched} matched the recommendation${renderKinds(s.recommendation.by_kind)}${s.recommendation.log_loss.scored ? ` · log-loss ${s.recommendation.log_loss.mean} over ${s.recommendation.log_loss.scored}` : ''}`,
     s.principles.candidates.length
@@ -411,7 +434,7 @@ function cli(argv) {
 
 module.exports = {
   CONTRACT_PHASES, KINDS,
-  DECISION_TTL_MS, append, contracts, decisions, expiredContracts, humanDecisionFor, isGrant, labelOf, ledgerDir,
+  DECISION_TTL_MS, append, approval, contracts, decisions, expiredContracts, humanDecisionFor, inForce, isGrant, labelOf, ledgerDir,
   openContract, openContracts, owed, pendingDecisions, prune, read, stats,
 };
 

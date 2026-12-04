@@ -490,6 +490,7 @@ describe('ledger CLI (F3.7)', () => {
       proofs: { verified: 1, not_verified: 2, false_ready: 1 },
       contracts: { open: 1, done: 1, abandoned: 1, expired: 1 },
       events: { blocked: 1, would_block: 2 },
+      acts: { decide: 1, allow: 0, go: 0 },
       attention: { human_turns: 0, decide: 0, command: 0, message: 0, in_open_change: 0 },
       recommendation: { decided: 1, scored: 0, matched: 0, by_kind: {}, log_loss: { scored: 0, mean: null } },
       principles: { candidates: [] },

@@ -66,6 +66,10 @@ function globToRegExp(glob) {
   return new RegExp('^' + re + '$');
 }
 
+// Paths no rules file can demote: rewriting them is how an agent would grant itself authority. Only
+// a permission typed for the path itself reaches them, never a change's approved scope.
+const PROTECTED = [FILE, '.git/devanity/**'].map((glob) => ({ glob, re: globToRegExp(glob) }));
+
 // Specificity: literal characters win over wildcards; ties go to the later declaration.
 function specificity(glob) { return glob.replace(/\*+|\?/g, '').length; }
 
@@ -215,6 +219,70 @@ function ruleFor(rules, rel) {
 // reading the guard, the ledger and the oracle share.
 function globCovers(glob, rel) {
   return globToRegExp(glob).test(rel) || rel === glob || rel.startsWith(glob.replace(/\/?$/, '/'));
+}
+
+// ---- a declared scope against the map ------------------------------------------------------------
+// A change's `scope:` as the globs it names.
+function scopeGlobs(scope) {
+  return String(scope || '').split(/[,\s]+/).filter(Boolean);
+}
+
+// Two globs compared segment by segment. `**` alone in a segment is zero or more segments before a
+// `/`, one or more at the end; anything else is one segment. A glob this reading cannot follow (a
+// `**` glued to text, too many segments or `**`) is never taken for narrow: `globWithin` says no,
+// `globsMeet` says yes.
+const SCOPE_SEGMENTS_MAX = 32;
+const SCOPE_DEEP_MAX = 4;
+const wild = (s) => /[*?]/.test(s);
+function segments(glob) {
+  const segs = String(glob).split('/');
+  const ok = segs.length <= SCOPE_SEGMENTS_MAX && segs.filter((s) => s === '**').length <= SCOPE_DEEP_MAX && !segs.some((s) => s !== '**' && s.includes('**'));
+  return ok ? segs : null;
+}
+function within(a, b) {
+  if (!b.length) return !a.length;
+  if (b[0] === '**') return b.length === 1 ? a.length > 0 : within(a, b.slice(1)) || (a.length > 0 && within(a.slice(1), b));
+  if (!a.length || a[0] === '**') return false;
+  const seg = b[0] === '*' || (wild(a[0]) ? a[0] === b[0] : globToRegExp(b[0]).test(a[0]));   // two patterns: the same text, or no
+  return seg && within(a.slice(1), b.slice(1));
+}
+function meets(a, b) {
+  if (!a.length || !b.length) return !a.length && !b.length;
+  if (a[0] !== '**' && b[0] === '**') return meets(b, a);
+  if (a[0] === '**') return a.length === 1 || meets(a.slice(1), b) || meets(a, b.slice(1));
+  const seg = wild(a[0]) ? (wild(b[0]) || globToRegExp(a[0]).test(b[0])) : globToRegExp(b[0]).test(a[0]);   // two patterns: maybe
+  return seg && meets(a.slice(1), b.slice(1));
+}
+// Every path `inner` matches is matched by `outer`. Sound, not complete: false when it cannot tell.
+function globWithin(inner, outer) {
+  const a = segments(inner); const b = segments(outer);
+  return Boolean(a && b) && within(a, b);
+}
+// Some path may match both. Complete, not sound: true when it cannot tell.
+function globsMeet(g, h) {
+  const a = segments(g); const b = segments(h);
+  return !(a && b) || meets(a, b);
+}
+
+// What a declared scope reaches in the map's high-risk tier, glob by glob: `areas` are the globs
+// inside one high-risk entry (what approving the scope grants there), `wide` the ones that may
+// reach an entry without staying inside any (what `/devanity go` refuses). A name with no wildcard
+// covers itself and what is under it (globCovers), so both readings are judged.
+function footprint(rules, globs) {
+  const risky = rules.paths.filter((p) => p.rule.tier === 'high-risk').map((p) => p.glob);
+  const areas = []; const wide = [];
+  for (const glob of globs) {
+    const forms = wild(glob) ? [glob] : [glob.replace(/\/+$/, ''), glob.replace(/\/*$/, '/**')];
+    let area = null; let over = null;
+    for (const f of forms) {
+      const inside = risky.find((e) => globWithin(f, e));
+      if (inside) area = area || inside;
+      else over = over || risky.find((e) => globsMeet(f, e)) || null;
+    }
+    if (over) wide.push({ glob, area: over });
+    else if (area) areas.push({ glob, area });
+  }
+  return { areas, wide };
 }
 
 // An invariant as the model and the human read it: a string as written, a principle as `id: rule`.
@@ -618,6 +686,6 @@ function commandAuthority(rules, command) {
 }
 
 module.exports = {
-  AUTHORITIES, AUTONOMY_AUTHORITIES, FILE, TIERS,
-  authorityRank, commandAuthority, copyTargets, globCovers, globToRegExp, invariantText, isTestPath, loadRules, parseRules, relPath, ruleFor, shellCommands, validate,
+  AUTHORITIES, AUTONOMY_AUTHORITIES, FILE, PROTECTED, TIERS,
+  authorityRank, commandAuthority, copyTargets, footprint, globCovers, globToRegExp, globWithin, invariantText, isTestPath, loadRules, parseRules, relPath, ruleFor, scopeGlobs, shellCommands, validate,
 };

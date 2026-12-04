@@ -6,8 +6,8 @@
 // `stop devanity`, `normal mode` -> off; `/devanity on` -> on (and the kernel is
 // re-injected, since a session that started while off never received it);
 // bare `/devanity` -> reports the state; `/devanity status` adds the open change
-// and the pending queue; `/devanity reset` abandons the open change. Any other
-// prompt -> no output.
+// and the pending queue; `/devanity reset` abandons the open change; `/devanity go`
+// approves the open change's declared scope. Any other prompt -> no output.
 // Matching is case-insensitive and ignores trailing punctuation; a prompt that
 // merely contains one of the phrases ("add a normal mode toggle") never fires.
 //
@@ -15,6 +15,7 @@
 // ponytail's hooks/ponytail-mode-tracker.js (https://github.com/DietrichGebert/ponytail,
 // (c) 2026 DietrichGebert, MIT License), rewritten for this contract.
 
+const { spawnSync } = require('child_process');
 const rt = require('./devanity-runtime');
 const ledger = require('./devanity-ledger');
 const rulesMod = require('./devanity-rules');
@@ -27,8 +28,8 @@ const ACCEPT = /^\/(?:devanity:)?devanity\s+accept(?:\s+(.*))?$/i;
 const ALLOW = /^\/(?:devanity:)?devanity\s+allow(?:\s+(.*))?$/i;
 // Argument-less verbs handled here, not by the skill. `pending`, `status` only read the ledger;
 // `reset` writes only contract records with phase ABANDONED (never a decision, never
-// by:'human' on a decision).
-const VERBS = new Set(['off', 'on', 'pending', 'reset', 'status']);
+// by:'human' on a decision); `go` records its approval through `decide`, like `allow`.
+const VERBS = new Set(['go', 'off', 'on', 'pending', 'reset', 'status']);
 const OFF_PHRASES = new Set(['stop devanity', 'normal mode']);
 
 function normalize(prompt) {
@@ -126,7 +127,8 @@ function pendingList(cwd) {
     ].filter(Boolean);
     return [`- ${rt.clip(area, 120)}${files.length ? `  asked for: ${few(files, 120)}` : ''}  id: ${few(rs.map((r) => r.id), 40)}  queued by: ${rt.clip(str(d.by) || '?', 20)}  at: ${rt.clip(str(d.ts) || '?', 30)}`, ...detail].join('\n');
   });
-  return `${asked}\nDEVANITY PERMISSIONS ASKED: ${areas.length} (a human allows edits with \`/devanity allow <glob> [--standing]\`; \`/devanity decide <id> no\` declines one):\n${requests.join('\n')}`;
+  const waiting = launchLine(launch(cwd));
+  return `${asked}\nDEVANITY PERMISSIONS ASKED: ${areas.length} (a human allows edits with \`/devanity allow <glob> [--standing]\`; \`/devanity decide <id> no\` declines one):\n${requests.join('\n')}${waiting ? `\n${waiting}` : ''}`;
 }
 
 // `/devanity decide <id> <option> [--path <glob>]`. An unknown id must name what it authorizes.
@@ -167,6 +169,73 @@ function allow(args, cwd, sessionId) {
   let id = base;
   for (let k = 2; all.some((d) => d.id === id && d.path !== glob); k++) id = `${base}-${k}`;
   return decide([id, 'yes'], glob, cwd, sessionId, { standing, grant: true });
+}
+
+// ---- the launch -------------------------------------------------------------
+//
+// `/devanity go`: one typed word approves the contract of the open change. The scope it declared
+// then, read against the map, is what the human grants: high-risk areas inside it may be written
+// and it becomes the write ceiling, for as long as the change is open. The scope is copied into the
+// record (`paths`), so a scope the agent declares afterwards grants nothing. A glob that may reach
+// a high-risk area without staying inside one map entry is refused: the areas a human grants are
+// the ones the map names, never a width the agent chose. It is `decide` under a `GRANT-` id, so
+// the one writer of by:'human' stays one.
+
+// Tests at HEAD the scope covers: approved, they are the planned contract change (the oracle's
+// frozen-test stop reads the same grant). Null when git cannot say.
+function testsInScope(root, rules, globs) {
+  const r = spawnSync('git', ['ls-tree', '-r', '--name-only', '-z', 'HEAD'], { cwd: root, encoding: 'utf8', timeout: 3000, maxBuffer: 64 * 1024 * 1024 });
+  if (r.status !== 0) return null;
+  return r.stdout.split('\0').filter((f) => f && rulesMod.isTestPath(rules, f) && globs.some((g) => rulesMod.globCovers(g, f)));
+}
+const few = (xs, n = 8, max = 120) => `${xs.slice(0, n).map((x) => rt.clip(x, max)).join(', ')}${xs.length > n ? `, … (${xs.length - n} more)` : ''}`;
+
+// What `/devanity go` would approve right now: the open change, its declared scope and what that
+// scope reaches in the map. Null without an open change.
+function launch(cwd) {
+  const change = ledger.openContract(cwd);
+  if (!change) return null;
+  const root = rt.gitToplevel(cwd) || cwd;
+  const loaded = rulesMod.loadRules(root);
+  const globs = rulesMod.scopeGlobs(change.scope);
+  const approved = ledger.approval(cwd, change.id);
+  // approved already, and the scope declared now is the one approved: nothing waits
+  const settled = Boolean(approved) && globs.every((g) => approved.paths.includes(g));
+  return { change, root, loaded, globs, settled, ...rulesMod.footprint(loaded.rules, globs) };
+}
+// One line for the listings while a change waits for its `go`: only when approving it would grant
+// something the default does not (a high-risk area), and only when `go` would not refuse it.
+function launchLine(l) {
+  if (!l || l.settled || !l.globs.length || l.loaded.errors.length) return '';
+  const id = rt.clip(l.change.id, 40);
+  if (l.wide.length) return `Change ${id} declares a scope wider than a high-risk area (${rt.clip(l.wide[0].glob, 80)} over ${rt.clip(l.wide[0].area, 80)}): \`/devanity go\` refuses it until the scope names each area.`;
+  if (!l.areas.length) return '';
+  return `\`/devanity go\` approves the scope of change ${id} in one act: ${few(l.globs)} (high-risk: ${few([...new Set(l.areas.map((a) => a.area))])}).`;
+}
+
+function go(cwd, sessionId) {
+  if (!ledger.ledgerDir(cwd)) return 'DEVANITY GO: no ledger here (not a git repository); nothing recorded.';
+  const l = launch(cwd);
+  if (!l) return 'DEVANITY GO: no open change to approve; nothing recorded. A change declares its contract first (a `devanity-contract:` block naming its scope).';
+  const id = rt.clip(l.change.id, 40);
+  if (l.loaded.errors.length) return `DEVANITY GO: ${rulesMod.FILE} does not load, so the scope of change ${id} cannot be read against the map; nothing recorded.`;
+  if (!l.globs.length) return `DEVANITY GO: change ${id} declares no scope; nothing recorded. Its \`devanity-contract:\` block names the paths it writes, then \`/devanity go\`.`;
+  if (l.wide.length) {
+    const named = l.wide.slice(0, 5).map((w) => `\`${rt.clip(w.glob, 80)}\` (over ${rt.clip(w.area, 80)})`).join(', ');
+    return `DEVANITY GO REFUSED: the scope of change ${id} names ${named}${l.wide.length > 5 ? ', …' : ''}, wider than a high-risk area of the map; nothing recorded. A scope names each high-risk area it writes, as the map entry or a path inside it; the change declares it again, then \`/devanity go\`.`;
+  }
+  const areas = [...new Set(l.areas.map((a) => a.area))];
+  const tests = testsInScope(l.root, l.loaded.rules, l.globs);
+  return decide([`GRANT-${l.change.id}`, 'go'], null, cwd, sessionId, {
+    grant: true,
+    paths: l.globs,
+    say: () => [
+      `DEVANITY GO: change ${id} approved, by human. Its scope is the write ceiling while it is open: ${few(l.globs, 20)}.`,
+      `  high-risk areas it may write: ${areas.length ? few(areas, 20) : 'none'}`,
+      ...(tests ? [`  tests at HEAD it may rewrite${tests.length ? ` (${tests.length})` : ''}: ${tests.length ? few(tests) : 'none'}`] : []),
+      '  Outside the scope a human widens it with `/devanity allow <glob>`; `/devanity reset` ends it. It is not authority to merge or deploy.',
+    ].join('\n'),
+  });
 }
 
 // `/devanity accept [--except <id> <option>, <id> <option>]`: the review batch. Every pending
@@ -227,7 +296,7 @@ function decide(toks, pathGlob, cwd, sessionId, opts = {}) {
   if (!id || !chosen) return 'DEVANITY DECIDE: usage is `/devanity decide <id> <option> [--path <glob>]`, or several: `<id> <option>, <id> <option> [--path <glob>]`.';
   if (!ledger.ledgerDir(cwd)) return 'DEVANITY DECIDE: no ledger here (not a git repository); nothing recorded.';
   const known = ledger.decisions(cwd).find((d) => d.id === id);
-  if (!known && !pathGlob) {
+  if (!known && !pathGlob && !opts.paths) {
     const ids = ledger.pendingDecisions(cwd).map((d) => `${rt.clip(d.id, 40)} (${typeof d.path === 'string' && d.path ? rt.clip(d.path, 120) : 'no path'})`);
     return `DEVANITY DECIDE: "${rt.clip(id, 40)}" is not a known decision; a human decision must name what it authorizes. Re-run with \`--path <glob>\`, or pick a pending id: ${ids.length ? ids.join(', ') : 'none pending'}.`;
   }
@@ -235,6 +304,7 @@ function decide(toks, pathGlob, cwd, sessionId, opts = {}) {
   const rejected = REJECT.test(chosen.trim().toLowerCase().replace(/[.!?,;:]+$/, '').split(/[\s,;:!?.]+/)[0] || '') || REJECT_PHRASE.test(chosen.trim());
   const record = { id, status: rejected ? 'rejected' : 'decided', by: 'human', chosen, kind: (known && known.kind) || 'human' };
   if (pathGlob) record.path = pathGlob;
+  if (opts.paths) record.paths = opts.paths;   // `/devanity go`: the scope as approved
   // A permission, not an answer: typed as `allow`, or as a path under an id nobody asked.
   if (opts.grant || (!known && pathGlob)) record.act = 'grant';
   if (opts.standing && pathGlob && !rejected) record.standing = true;
@@ -250,13 +320,22 @@ function decide(toks, pathGlob, cwd, sessionId, opts = {}) {
   // after ledger.DECISION_TTL_MS; it never authorizes every later session.
   const change = ledger.openContract(cwd);
   record.contract = record.standing ? null : (change ? change.id : null);   // null, not absent: the ledger merges field by field
-  if (!ledger.append(cwd, 'decisions', record, sessionId)) return 'DEVANITY DECIDE: the ledger could not be written; nothing recorded.';
+  if (!ledger.append(cwd, 'decisions', record, sessionId)) return `DEVANITY ${opts.paths ? 'GO' : 'DECIDE'}: the ledger could not be written; nothing recorded.`;
+  if (opts.say) return opts.say();
   const scope = pathGlob || (known && known.path) || null;
   if (rejected) return `DEVANITY DECISION REJECTED: ${id} = ${chosen}, by human. ${scope ? `Guarded edits under ${scope} stay blocked.` : 'It authorizes no edit.'}${known && known.provisional === true ? ' Revert the provisional slice it names.' : ''}`;
   const principle = known ? writePrinciple(cwd, known, id) : '';
   if (!scope) return `DEVANITY DECISION RECORDED: ${id} = ${chosen}, by human. It records the answer and authorizes no edit; \`/devanity allow <glob>\` authorizes edits.${principle}`;
   const lasts = record.standing ? 'until a human revokes it (standing)' : change ? `while change ${change.id} is open` : `for ${Math.round(ledger.DECISION_TTL_MS / 3600000)} h`;
   return `DEVANITY DECISION RECORDED: ${id} = ${chosen}, path ${scope}, by human. Guarded edits under that path are allowed ${lasts}.${principle}`;
+}
+
+// A `go` that cannot be read records nothing, says so and leaves a trace: silence would read as approval.
+function launchAct(cwd, sessionId) {
+  try { return go(cwd, sessionId); } catch (e) {
+    ledger.append(cwd, 'events', { kind: 'go_error', ...rt.errorTrace(e) }, sessionId);
+    return 'DEVANITY GO: the open change could not be read; nothing recorded. Type `/devanity go` again.';
+  }
 }
 
 // ---- open change --------------------------------------------------
@@ -280,7 +359,9 @@ function status(cwd) {
   const c = ledger.openContract(cwd);
   const change = c ? `${c.id} in ${c.phase}${c.intent ? ` (${String(c.intent).replace(/\s+/g, ' ').trim()})` : ''}` : 'none';
   const owed = ledger.owed(cwd, rulesMod.globToRegExp);
-  return `DEVANITY STATUS: state ${state}; open change: ${change}; pending decisions: ${owed.questions.length}; permissions asked: ${owed.areas.length}.`;
+  const l = launch(cwd);
+  const scope = l && l.settled ? ` Change ${rt.clip(c.id, 40)}: scope approved (\`/devanity go\`), the write ceiling while it is open.` : (launchLine(l) && ` ${launchLine(l)}`);
+  return `DEVANITY STATUS: state ${state}; open change: ${change}; pending decisions: ${owed.questions.length}; permissions asked: ${owed.areas.length}.${scope}`;
 }
 
 // Every human prompt is one attention event (A0.1): its type, its size and the change it lands in.
@@ -308,6 +389,7 @@ function main() {
       if (d) out = decideAll(d[1], cwd, payload.session_id);
       else if (a) out = accept(a[1], cwd, payload.session_id);
       else if (w) out = allow(w[1], cwd, payload.session_id);
+      else if (intent === 'go') out = launchAct(cwd, payload.session_id);
       else if (intent === 'pending') out = pendingList(cwd);
       else if (intent === 'reset') out = reset(cwd, payload.session_id);
       else if (intent === 'status') out = status(cwd);

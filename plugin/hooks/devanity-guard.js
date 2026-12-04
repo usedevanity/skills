@@ -35,14 +35,11 @@ const rules = require('./devanity-rules');
 const ledger = require('./devanity-ledger');
 
 const FILE_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
-// Paths no rules file can demote: rewriting them is how an agent would grant itself authority.
-const PROTECTED = [
-  { glob: rules.FILE, re: rules.globToRegExp(rules.FILE) },
-  { glob: '.git/devanity/**', re: rules.globToRegExp('.git/devanity/**') },
-];
+const PROTECTED = rules.PROTECTED;   // no rules file can demote them, no approved scope reaches them
 // What lifts a block here is permission, not a choice: the message names the one command that grants
 // it and offers nothing to pick.
 const ALLOW_HINT = '/devanity allow';
+const GO_HINT = '/devanity go';
 // The command names a path only when typing it grants exactly that path. A name the command cannot
 // carry as typed (a first or last word `--standing`, which is the flag; a line break) is never put
 // in it: copied, it would grant something else.
@@ -139,8 +136,11 @@ const clip = (text) => rt.clip(text, 160);
 
 const header = (tool, rel, via) => `devanity: blocked ${tool} on ${rel}${via ? ` (via: ${via})` : ''}`;
 
-function pathMessage(tool, rel, rule, via) {
+// `launch` says which level would have avoided the stop: the open change whose declared scope names
+// the path (one `/devanity go` approves it with the rest), a change that does not name it, or none.
+function pathMessage(tool, rel, rule, via, launch) {
   const scope = rule.glob || rel;
+  const covered = launch && launch.covers && !rule.builtin;
   return [
     header(tool, rel, via),
     `  rule: ${rule.glob ? `${rule.glob} → tier ${rule.tier}` : `tier ${rule.tier}`}${rule.builtin ? ' (built-in: protects the rules and the ledger)' : ' (devanity.rules.json)'}`,
@@ -148,7 +148,10 @@ function pathMessage(tool, rel, rule, via) {
     ...(rule.purpose ? [`  what it is: ${clip(rule.purpose)}`] : []),
     ...(Array.isArray(rule.invariants) && rule.invariants.length ? [`  never changes: ${rule.invariants.slice(0, 3).map((v) => clip(rules.invariantText(v))).join('; ')}${rule.invariants.length > 3 ? '; …' : ''}`] : []),
     "  A high-risk path needs a human's permission recorded in the ledger before any tool may write to it.",
-    `  Next step: a human allows it with: ${allowCmd(scope)}`,
+    `  Next step: a human allows it with: ${allowCmd(scope)}${covered ? `, or approves the whole scope of change ${launch.id} with: ${GO_HINT}` : ''}`,
+    ...(covered || rule.builtin ? [] : [launch
+      ? `  (the scope of change ${launch.id} ${launch.wide ? 'is wider than a high-risk area, so no approval covers it' : 'does not name this path'}: a scope that names it is approved whole with one ${GO_HINT})`
+      : `  (no change is open: one that declares this path in its scope is approved whole with one ${GO_HINT})`]),
     '  (typed by the human as a whole message; the agent does not record it — propose the change and stop)',
   ].join('\n');
 }
@@ -185,22 +188,25 @@ function roleMessage(tool, rel, role, via) {
 // The approved scope (A1.4): once a human decision with a path is tied to the open change, the
 // union of those paths and the change's declared scope is the write ceiling. An agent-declared
 // scope alone limits nothing: the authority is the human's `allow <glob>` (or `decide --path`).
-function approvedScope(root) {
-  const c = ledger.openContract(root);
+// Approved with `/devanity go`, the ceiling is the scope as the human saw it plus what they allowed
+// since: a scope declared afterwards widens nothing.
+function approvedScope(root, c) {
   if (!c) return null;
-  const granted = ledger.decisions(root).filter((d) => d.status === 'decided' && d.by === 'human' && typeof d.path === 'string' && d.path && d.contract === c.id);
+  const str = (g) => typeof g === 'string' && g !== '';
+  const granted = ledger.inForce(root).filter((d) => d.contract === c.id && (str(d.path) || Array.isArray(d.paths)));
   if (!granted.length) return null;
-  const declared = String(c.scope || '').split(/[,\s]+/).filter(Boolean);
-  return { contract: c.id, decisions: granted.map((d) => d.id), approved: [...new Set([...granted.map((d) => d.path), ...declared])] };
+  const go = granted.some((d) => Array.isArray(d.paths));
+  const paths = granted.flatMap((d) => [d.path, ...(Array.isArray(d.paths) ? d.paths : [])]).filter(str);
+  return { contract: c.id, go, decisions: granted.map((d) => d.id), approved: [...new Set([...paths, ...(go ? [] : rules.scopeGlobs(c.scope))])] };
 }
 function inApproved(ceiling, rel) {
   return ceiling.approved.some((g) => rules.globCovers(g, rel));
 }
-function scopeMessage(tool, rel, ceiling, via) {
+function scopeMessage(tool, rel, ceiling, via, launch) {
   return [
     header(tool, rel, via),
-    `  outside the scope approved for change ${ceiling.contract}: ${ceiling.approved.join(', ')} (decision ${ceiling.decisions.join(', ')} and the change's scope)`,
-    `  Next step: a human widens it with: ${ALLOW_HINT} <glob>, or the change closes`,
+    `  outside the scope approved for change ${ceiling.contract}: ${ceiling.approved.join(', ')} (decision ${ceiling.decisions.join(', ')}${ceiling.go ? '' : " and the change's scope"})`,
+    `  Next step: a human widens it with: ${ALLOW_HINT} <glob>${launch && launch.covers ? `, approves the scope as the change declares it now with: ${GO_HINT}` : ''}, or the change closes`,
   ].join('\n');
 }
 
@@ -252,14 +258,21 @@ function evaluate(payload, env) {
   const enforce = rt.guardsEnforcing(loaded, env);   // one decision for guard, oracle and rules context
   const auth = sessionAuthority(loaded, env);
   const role = rt.agentRole(payload.agent_type);
-  const ceiling = approvedScope(root);
   const open = ledger.openContracts(root);   // read once: a command naming many paths asks for each
+  const change = open[0] || null;   // ledger.openContract: the one a human decision is tied to
+  const ceiling = approvedScope(root, change);
+  // What one `/devanity go` would cover: the scope the open change declares now, unless it is wider
+  // than a high-risk area (refused whole).
+  const declared = change ? rules.scopeGlobs(change.scope) : [];
+  const wide = change ? rules.footprint(loaded.rules, declared).wide.length > 0 : false;
+  const launchFor = (rel) => (change ? { id: change.id, wide, covers: !wide && declared.some((g) => rules.globCovers(g, rel)) } : null);
   const findings = [];
 
   const checkPath = (target, via) => {
     const rel = rules.relPath(root, path.isAbsolute(target) ? target : path.join(cwd, target));
     if (!rel) return;
-    if (ledger.humanDecisionFor(root, rel, rules.globToRegExp)) return;   // a human decision on the path lifts every block below
+    const human = ledger.humanDecisionFor(root, rel, rules.globToRegExp);
+    if (human && !human.go) return;   // a permission typed for the path lifts every block below
     const queued = { id: suggestId(rel), path: rel, kind: 'human', act: 'grant', status: 'pending', by: 'agent', scope: rel };
     const isTest = rules.isTestPath(loaded.rules, rel);
     if ((role === 'implementer' && isTest) || (role === 'oracle-author' && !isTest)) {
@@ -267,13 +280,16 @@ function evaluate(payload, env) {
     }
     const held = heldBy(open, rel, payload.agent_id ? String(payload.agent_id) : null);
     if (held) findings.push({ message: heldMessage(tool, rel, held, via), event: { tool, path: rel, held: { contract: held.id, agent: held.agent, scope: held.scope } }, pending: queued });
+    // The approved scope of the change (`/devanity go`) lifts the two blocks below, the ceiling and
+    // the high-risk path; a role's boundary and a held area above still take a permission typed for the path.
+    if (human) return;
     if (ceiling && !inApproved(ceiling, rel)) {
-      findings.push({ message: scopeMessage(tool, rel, ceiling, via), event: { tool, path: rel, scope: { contract: ceiling.contract, approved: ceiling.approved } }, pending: queued });
+      findings.push({ message: scopeMessage(tool, rel, ceiling, via, launchFor(rel)), event: { tool, path: rel, scope: { contract: ceiling.contract, approved: ceiling.approved } }, pending: queued });
     }
     const rule = ruleWithProtected(loaded, rel);
     if (rule.tier !== 'high-risk') return;
     findings.push({
-      message: pathMessage(tool, rel, rule, via),
+      message: pathMessage(tool, rel, rule, via, launchFor(rel)),
       event: { tool, path: rel, rule: { glob: rule.glob, tier: rule.tier } },
       pending: { id: suggestId(rel), path: rel, kind: 'human', act: 'grant', status: 'pending', by: 'agent', scope: rule.glob || rel },
     });
