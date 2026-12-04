@@ -1,0 +1,111 @@
+// Tests for the situation (FASE-B 3.1): `/devanity` alone, or with a goal, makes the hook compute the
+// state the router reads — what is owed (with the exact line to type), the open change and its phase,
+// work not reviewed, the map — and name the first rung of the route that holds. The hook never chooses
+// the procedure; it states the facts and the rung. node:test, no dependencies.
+import { test, describe, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const MODE = join(root, 'plugin', 'hooks', 'devanity-mode.js');
+const ledger = require(join(root, 'plugin', 'hooks', 'devanity-ledger.js'));
+
+const MAP = { version: 1, paths: { 'billing/**': { tier: 'high-risk' } } };
+let temp;
+before(() => { temp = mkdtempSync(join(tmpdir(), 'devanity-situation-')); });
+after(() => { rmSync(temp, { recursive: true, force: true }); });
+let n = 0;
+const fresh = (name = 'r') => { const d = join(temp, `${name}${++n}`); mkdirSync(d, { recursive: true }); return d; };
+const git = (cwd, ...a) => spawnSync('git', a, { cwd, encoding: 'utf8' });
+function repo({ map = MAP } = {}) {
+  const d = fresh();
+  git(d, 'init', '-q');
+  if (map) writeFileSync(join(d, 'devanity.rules.json'), JSON.stringify(map));
+  mkdirSync(join(d, 'billing')); writeFileSync(join(d, 'billing', 'x.py'), 'a\n');
+  git(d, 'add', '-A'); git(d, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-qm', 'c');
+  return d;
+}
+function env() {
+  const e = { ...process.env };
+  for (const k of ['DEVANITY_AUTONOMOUS', 'CLAUDE_CODE_ENTRYPOINT', 'CI', 'CLAUDE_CONFIG_DIR', 'DEVANITY_GUARDS', 'NODE_TEST_CONTEXT']) delete e[k];
+  e.HOME = temp; e.CLAUDE_CONFIG_DIR = fresh('cfg');
+  return e;
+}
+const say = (d, text, e = env()) => new Promise((done) => {
+  const c = spawn(process.execPath, [MODE], { env: e, cwd: d, stdio: ['pipe', 'pipe', 'pipe'] });
+  let out = ''; c.stdout.on('data', (x) => { out += x; });
+  c.on('close', () => done(out));
+  c.stdin.end(JSON.stringify({ hook_event_name: 'UserPromptSubmit', session_id: 's1', cwd: d, prompt: text }));
+});
+const provisional = (d, id) => ledger.append(d, 'decisions', { id, kind: 'human', status: 'pending', by: 'agent', provisional: true, question: `Name for ${id}?`, options: 'short → a · long → b', recommendation: 'short, p=0.7', acted: 'src/a.js' }, 's1');
+const nextLine = (out) => out.split('\n').find((l) => l.startsWith('next:')) || '';
+
+describe('situation: `/devanity` alone states what the router needs, computed by the hook (S1)', () => {
+  test('owed answers come first, with the exact line to type; the open change and its phase are there too', async () => {
+    const d = repo();
+    ledger.append(d, 'contracts', { id: 'C-1', phase: 'EXECUTE', intent: 'retries', scope: 'src/**' }, 's1');
+    provisional(d, 'G-1'); provisional(d, 'G-2');
+    const out = await say(d, '/devanity');
+    assert.match(out, /^DEVANITY STATE: on/);
+    assert.match(out, /DEVANITY SITUATION/);
+    assert.match(nextLine(out), /owed/);
+    assert.ok(nextLine(out).includes('/devanity accept'), out);
+    assert.ok(out.includes('/devanity decide G-1 short') && out.includes('/devanity decide G-2 short'), out);
+    assert.match(out, /open change: C-1 in EXECUTE/);
+    assert.ok(out.indexOf('G-1') < out.indexOf('open change'), 'what is owed is listed before the rest');
+  });
+
+  test('a permission asked names its `allow`; a change waiting for its approval names `go`', async () => {
+    const d = repo();
+    ledger.append(d, 'decisions', { id: 'D-billing', path: 'billing/x.py', scope: 'billing/**', kind: 'human', act: 'grant', status: 'pending', by: 'agent' }, 's1');
+    ledger.append(d, 'contracts', { id: 'C-1', phase: 'EXECUTE', scope: 'billing/**' }, 's1');
+    const out = await say(d, '/devanity');
+    assert.ok(out.includes('/devanity allow billing/**'), out);
+    assert.ok(out.includes('/devanity go'), out);
+    assert.match(nextLine(out), /owed/);
+  });
+
+  test('then the rungs in order: an open change resumes at its phase; else unreviewed work goes to review; else the goal', async () => {
+    const d = repo();
+    ledger.append(d, 'contracts', { id: 'C-1', phase: 'VERIFY', scope: 'src/**' }, 's1');
+    writeFileSync(join(d, 'billing', 'x.py'), 'b\n');
+    assert.match(nextLine(await say(d, '/devanity')), /resume C-1 at VERIFY/);
+    ledger.append(d, 'contracts', { id: 'C-1', phase: 'DONE' }, 's1');
+    const dirty = await say(d, '/devanity');
+    assert.match(dirty, /unreviewed: 1 changed file/);
+    assert.match(nextLine(dirty), /review/);
+    const e = repo();
+    const idle = await say(e, '/devanity');
+    assert.match(nextLine(idle), /goal/);
+    assert.ok(!idle.includes('init'), 'a repository with a map is not offered init');
+  });
+
+  test('with a goal, the goal is the rung once nothing is owed; a mode word is the skill\'s, not the situation\'s', async () => {
+    const d = repo();
+    const out = await say(d, '/devanity add retries to the uploader');
+    assert.match(out, /DEVANITY SITUATION/);
+    assert.match(nextLine(out), /goal: add retries to the uploader/);
+    assert.equal(await say(d, '/devanity review'), '');
+    assert.equal(await say(d, '/devanity plan the retries'), '');
+    provisional(d, 'G-1');
+    assert.match(nextLine(await say(d, '/devanity add retries')), /owed/);
+  });
+
+  test('no map: one line offers init; off: the state line only; not a git repository: the state and that nothing is tracked', async () => {
+    const d = repo({ map: null });
+    assert.ok((await say(d, '/devanity')).includes('/devanity init'));
+    const e = env();
+    await say(d, '/devanity off', e);
+    assert.equal((await say(d, '/devanity', e)).trim().split('\n').length, 1);
+    const plain = fresh();
+    const out = await say(plain, '/devanity');
+    assert.match(out, /^DEVANITY STATE: on/);
+    assert.match(out, /no ledger here/);
+  });
+});

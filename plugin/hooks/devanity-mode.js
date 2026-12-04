@@ -40,6 +40,21 @@ function normalize(prompt) {
     .replace(/\s+/g, ' ');
 }
 
+// `/devanity <goal>`: anything after the command that is not a hook verb, an authority act or a mode
+// the skill reads (modes/<word>.md) is a goal for the router.
+const GOAL = /^\/(?:devanity:)?devanity\s+(\S[\s\S]*)$/i;
+const ACTS = new Set(['decide', 'accept', 'allow']);
+function modeWords() {
+  try { return new Set(require('fs').readdirSync(require('path').join(__dirname, '..', 'skills', 'devanity', 'modes')).filter((f) => f.endsWith('.md')).map((f) => f.slice(0, -3))); } catch (e) { return new Set(); }
+}
+function goalOf(raw) {
+  const m = GOAL.exec(String(raw || '').trim());
+  if (!m) return null;
+  const first = m[1].split(/\s+/)[0].toLowerCase().replace(/[.!?,;:]+$/, '');
+  if (VERBS.has(first) || ACTS.has(first) || modeWords().has(first)) return null;
+  return m[1].replace(/\s+/g, ' ').trim();
+}
+
 // Returns one of VERBS | 'report' | null.
 function intentOf(prompt) {
   const text = normalize(prompt);
@@ -331,6 +346,57 @@ function decide(toks, pathGlob, cwd, sessionId, opts = {}) {
   return `DEVANITY DECISION RECORDED: ${id} = ${chosen}, path ${scope}, by human. Guarded edits under that path are allowed ${lasts}.${principle}`;
 }
 
+// ---- the situation (FASE-B 3.1) ---------------------------------------------
+//
+// What the router reads, computed here so the model collects nothing: what is owed (with the line to
+// type), the open change and its phase, work not reviewed, the map. `next:` names the first rung of
+// the route that holds; the procedure stays the router's (modes/lead.md). Read-only.
+function dirtyFiles(root) {
+  const r = spawnSync('git', ['status', '--porcelain=v1', '-z', '--untracked-files=normal'], { cwd: root, encoding: 'utf8', timeout: 3000 });
+  return r.status === 0 ? r.stdout.split('\0').filter((x) => x.length > 3).length : null;
+}
+function situation(cwd, goal) {
+  if (!ledger.ledgerDir(cwd)) return 'DEVANITY SITUATION: no ledger here (not a git repository); nothing is tracked. The router collects the state itself.';
+  const root = rt.gitToplevel(cwd) || cwd;
+  const loaded = rulesMod.loadRules(root);
+  const { questions, areas } = ledger.owed(cwd, rulesMod.globToRegExp);
+  const lines = [];
+  const owedLines = [];
+  for (const q of questions.slice(0, 5)) {
+    const label = ledger.labelOf(q.options, q.recommendation) || '<option>';
+    owedLines.push(`- owed: ${rt.clip(q.id, 40)}${q.provisional === true ? ' [provisional]' : ''}${typeof q.question === 'string' ? ` (${rt.clip(q.question, 100)})` : ''} → \`/devanity decide ${rt.clip(q.id, 40)} ${label}\``);
+  }
+  if (questions.length > 5) owedLines.push(`- owed: … ${questions.length - 5} more (\`/devanity pending\`)`);
+  for (const a of areas.slice(0, 5)) owedLines.push(`- permission asked: ${rt.clip(a.area, 80)} → \`/devanity allow ${rt.clip(a.area, 80)}\``);
+  const l = launch(cwd);
+  const waiting = launchLine(l);
+  if (waiting) owedLines.push(`- launch: ${waiting}`);
+  lines.push(...owedLines);
+  const c = l && l.change;
+  if (c) lines.push(`- open change: ${rt.clip(c.id, 40)} in ${rt.clip(c.phase, 20)}${c.intent ? ` (${rt.clip(c.intent, 100)})` : ''}`);
+  const dirty = dirtyFiles(root);
+  if (dirty) lines.push(`- unreviewed: ${dirty} changed file(s) in the working tree`);
+  if (!loaded.present) lines.push('- map: no devanity.rules.json → `/devanity init` drafts one');
+  else if (loaded.errors.length) lines.push(`- map: devanity.rules.json does not load (${rt.clip(loaded.errors[0], 120)})`);
+  const provisional = questions.filter((q) => q.provisional === true).length;
+  let next;
+  if (owedLines.length) next = `owed first: ${provisional && provisional === questions.length && !areas.length && !waiting ? '`/devanity accept` answers them all with their recommendation' : 'answer or grant the lines above'}${provisional && provisional !== questions.length ? '; `/devanity accept` answers the provisional ones' : ''}`;
+  else if (c) next = `resume ${rt.clip(c.id, 40)} at ${rt.clip(c.phase, 20)}`;
+  else if (goal) next = `goal: ${rt.clip(goal, 200)}`;
+  else if (dirty) next = 'review the unreviewed work (`/devanity review`)';
+  else next = 'ask the goal';
+  return ['DEVANITY SITUATION (computed by the hook; the router picks the procedure):', ...lines, `next: ${next}`].join('\n');
+}
+function withSituation(head, cwd, goal) {
+  if (rt.readState() === 'off') return head;
+  let body;
+  try { body = situation(cwd, goal); } catch (e) {
+    ledger.append(cwd, 'events', { kind: 'situation_error', ...rt.errorTrace(e) }, null);
+    body = 'DEVANITY SITUATION: unavailable; the router collects the state itself.';
+  }
+  return head ? `${head}\n${body}` : body;
+}
+
 // A `go` that cannot be read records nothing, says so and leaves a trace: silence would read as approval.
 function launchAct(cwd, sessionId) {
   try { return go(cwd, sessionId); } catch (e) {
@@ -394,6 +460,8 @@ function main() {
       else if (intent === 'pending') out = pendingList(cwd);
       else if (intent === 'reset') out = reset(cwd, payload.session_id);
       else if (intent === 'status') out = status(cwd);
+      else if (intent === 'report') out = withSituation(respond(intent), cwd, null);
+      else if (goalOf(raw)) out = withSituation('', cwd, goalOf(raw));
       else out = respond(intent);
     } catch (e) { out = ''; }
     rt.emit('UserPromptSubmit', out);
