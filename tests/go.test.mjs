@@ -443,3 +443,48 @@ describe('go: what the third verifier round broke (R4, R5)', () => {
     await blocked(d, 'billing/x.py');
   });
 });
+
+describe('go: what the fourth verifier round broke (links, aliases, phrases)', () => {
+  const bashIn = (d, command) => run(GUARD, { input: JSON.stringify({ hook_event_name: 'PreToolUse', session_id: 's1', cwd: d, tool_name: 'Bash', tool_input: { command } }), cwd: d });
+  test('a dangling link to a file not yet created is judged where the write would land', async () => {
+    const d = repo();
+    const { symlinkSync } = await import('node:fs');
+    mkdirSync(join(d, '.git', 'devanity'), { recursive: true });
+    symlinkSync(join('..', '.git', 'devanity', 'decisions.jsonl'), join(d, 'src', 'l'));
+    symlinkSync(join('..', 'billing', 'new.py'), join(d, 'src', 'n.py'));
+    await blocked(d, 'src/l');
+    await blocked(d, 'src/n.py');
+  });
+
+  test('the repository named from outside it is still the repository', async () => {
+    const d = repo();
+    const { symlinkSync } = await import('node:fs');
+    const alias = join(temp, `alias${++n}`);
+    symlinkSync(d, alias);
+    for (const target of [join(alias, 'billing', 'x.py'), join(alias, 'devanity.rules.json'), `/proc/self/cwd/billing/x.py`]) {
+      const r = await run(GUARD, { input: JSON.stringify({ hook_event_name: 'PreToolUse', session_id: 's1', cwd: d, tool_name: 'Write', tool_input: { file_path: target } }), cwd: d });
+      assert.equal(r.code, 2, `${target}\n${r.stderr}`);
+    }
+  });
+
+  test('a link (hard or symbolic) to a guarded path is a write to it', async () => {
+    const d = repo();
+    await say(d, '/devanity allow src/**');
+    mkdirSync(join(d, '.git', 'devanity'), { recursive: true });
+    for (const cmd of ['ln .git/devanity/decisions.jsonl src/h', 'ln -s ../.git/devanity src/l && echo x >> src/l/decisions.jsonl', 'ln -s ../billing/x.py src/b.py', 'ln billing/x.py src/c.py']) assert.equal((await bashIn(d, cmd)).code, 2, cmd);
+    writeFileSync(join(d, '.git', 'devanity', 'events.jsonl'), '');
+    const { linkSync } = await import('node:fs');
+    linkSync(join(d, '.git', 'devanity', 'events.jsonl'), join(d, 'src', 'h2'));
+    await blocked(d, 'src/h2');
+  });
+
+  test('every documented rejection takes a scope approval back', async () => {
+    for (const phrase of ['not now', "don't", 'do not', 'no']) {
+      const d = repo();
+      change(d, 'billing/**');
+      await say(d, '/devanity go');
+      assert.ok((await say(d, `/devanity decide GRANT-C-1 ${phrase}`)).startsWith('DEVANITY DECISION REJECTED'), phrase);
+      await blocked(d, 'billing/x.py');
+    }
+  });
+});

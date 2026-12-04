@@ -316,13 +316,13 @@ function decide(toks, pathGlob, cwd, sessionId, opts = {}) {
     const ids = ledger.pendingDecisions(cwd).map((d) => `${rt.clip(d.id, 40)} (${typeof d.path === 'string' && d.path ? rt.clip(d.path, 120) : 'no path'})`);
     return `DEVANITY DECIDE: "${rt.clip(id, 40)}" is not a known decision; a human decision must name what it authorizes. Re-run with \`--path <glob>\`, or pick a pending id: ${ids.length ? ids.join(', ') : 'none pending'}.`;
   }
-  // A scope approval is given again only by `/devanity go`, which reads the scope declared now: a
-  // `yes` under its id would restore a scope nobody is looking at.
-  if (known && Array.isArray(known.paths) && !opts.paths && !REJECT.test(chosen.trim().toLowerCase().split(/[\s,;:!?.]+/)[0] || '')) {
-    return `DEVANITY DECIDE: ${rt.clip(id, 40)} is a scope approval; \`/devanity go\` approves the open change's scope again; nothing recorded.`;
-  }
   // A "no" answers the question and authorizes nothing: recorded as rejected, never as decided.
   const rejected = REJECT.test(chosen.trim().toLowerCase().replace(/[.!?,;:]+$/, '').split(/[\s,;:!?.]+/)[0] || '') || REJECT_PHRASE.test(chosen.trim());
+  // A scope approval is given again only by `/devanity go`, which reads the scope declared now: a
+  // `yes` under its id would restore a scope nobody is looking at.
+  if (known && Array.isArray(known.paths) && !opts.paths && !rejected) {
+    return `DEVANITY DECIDE: ${rt.clip(id, 40)} is a scope approval; \`/devanity go\` approves the open change's scope again; nothing recorded.`;
+  }
   const record = { id, status: rejected ? 'rejected' : 'decided', by: 'human', chosen, kind: (known && known.kind) || 'human' };
   if (pathGlob) record.path = pathGlob;
   if (opts.paths) record.paths = opts.paths;   // `/devanity go`: the scope as approved
