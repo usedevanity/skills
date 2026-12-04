@@ -209,10 +209,15 @@ describe('the edges of a permission', () => {
     writeFileSync(join(d, 'devanity.rules.json'), JSON.stringify({ version: 1, paths: { 'x --standing': { tier: 'high-risk' }, '--standing y/**': { tier: 'high-risk' }, 'x/**': { tier: 'high-risk' }, 'y/**': { tier: 'high-risk' } } }));
     for (const p of ['x', 'y', '--standing y']) { mkdirSync(join(d, p), { recursive: true }); writeFileSync(join(d, p, 'a.md'), 'a\n'); }
     writeFileSync(join(d, 'x --standing'), 'a\n'); writeFileSync(join(d, 'tests', 't --standing'), 'a\n');
-    for (const r of [await tryEdit(d, 'x --standing'), await tryEdit(d, '--standing y/a.md'), await tryEdit(d, 'tests/t --standing', { agent_type: 'devanity:implementer', agent_id: 'a1' })]) {
+    writeFileSync(join(d, 'tests', 'a\u2028b.test.js'), 'a\n');
+    const impl = { agent_type: 'devanity:implementer', agent_id: 'a1' };
+    for (const r of [await tryEdit(d, 'x --standing'), await tryEdit(d, '--standing y/a.md'), await tryEdit(d, 'tests/t --standing', impl), await tryEdit(d, 'tests/a\u2028b.test.js', impl)]) {
       assert.equal(r.code, 2);
-      assert.ok(nextStep(r).includes('/devanity allow <glob>') && !nextStep(r).includes('--standing'), `no command a human would copy into a wider grant:\n${r.stderr}`);
+      assert.ok(nextStep(r).includes('/devanity allow <glob>') && !nextStep(r).includes('--standing') && !nextStep(r).includes('\u2028'), `no command a human would copy into a wider grant:\n${r.stderr}`);
+      // The placeholder typed as it stands is not a grant.
+      assert.match((await say(d, nextStep(r).split('with: ')[1])).stdout, /^DEVANITY ALLOW: usage/);
     }
+    assert.equal(ledger.decisions(d).filter((x) => x.by === 'human').length, 0);
   });
 
   test('the older spelling does not carry a standing grant onto another path', async () => {
@@ -242,11 +247,14 @@ describe('the edges of a permission', () => {
     const d = repo();
     const env = baseEnv({ DEVANITY_AUTONOMOUS: '1' });
     writeFileSync(join(d, 'billing', 'y.py'), 'a\n');
-    await tryEdit(d, 'billing/x.py', {}, env);
+    for (const f of ['x', 'y']) await tryEdit(d, `billing/${f}.py`, {}, env);
     await say(d, '/devanity allow billing/x.py');
+    assert.match((await say(d, '/devanity status')).stdout, /permissions asked: 1\./, 'the request stands for billing/**: a grant on one file leaves the area asked');
     assert.equal((await tryEdit(d, 'billing/y.py', {}, env)).code, 2);
-    assert.match((await say(d, '/devanity status')).stdout, /permissions asked: 1\./, 'billing/** is blocked and must be listed');
-    assert.ok((await say(d, '/devanity pending')).stdout.includes('billing/y.py'));
+    assert.equal(ledger.pendingDecisions(d).length, 1, 'and the area, still asked, is not asked twice');
+    assert.ok((await say(d, '/devanity pending')).stdout.includes('billing/**'));
+    await say(d, '/devanity allow billing/**');
+    assert.match((await say(d, '/devanity status')).stdout, /permissions asked: 0\./);
 
     // Files with no map area are each their own request: granting one must not hide the others.
     const e = repo();

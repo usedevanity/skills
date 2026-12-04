@@ -46,7 +46,7 @@ const ALLOW_HINT = '/devanity allow';
 // The command names a path only when typing it grants exactly that path. A name the command cannot
 // carry as typed (a first or last word `--standing`, which is the flag; a line break) is never put
 // in it: copied, it would grant something else.
-const allowCmd = (target) => (rt.allowArgs(target).glob === target && !/[\r\n]/.test(target)
+const allowCmd = (target) => (rt.allowArgs(target).glob === target && !/[\r\n\u2028\u2029]/.test(target)
   ? `${ALLOW_HINT} ${target}`
   : `${ALLOW_HINT} <glob> (one that covers it: this name cannot be typed as is)`);
 
@@ -304,11 +304,10 @@ function evaluate(payload, env) {
       const all = ledger.decisions(root);
       // One request per area, while it is still asked: the same file again, or another file of the
       // same map entry, adds nothing; anything else is its own request, so whatever stays blocked
-      // stays listed. A request a human already covered (a narrower grant) no longer stands for
-      // its area.
+      // stays listed.
       const sameArea = (d) => d.path === f.pending.path || (d.scope && d.scope === f.pending.scope);
       const exists = all.some((d) => d.status === 'pending' && ledger.isGrant(d) && typeof d.path === 'string'
-        && sameArea(d) && !ledger.humanDecisionFor(root, d.path, rules.globToRegExp));
+        && sameArea(d) && ledger.stillAsked(root, d, rules.globToRegExp));
       // Never append over an id something holds: the latest record per id wins, so it would revoke
       // a human's decision or rewrite a question in silence.
       let id = f.pending.id;

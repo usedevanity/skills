@@ -130,14 +130,18 @@ function humanDecisionFor(cwd, rel, globToRegExp) {
 function isGrant(d) {
   return d.act === 'grant' || (typeof d.path === 'string' && d.path !== '' && !d.question);
 }
-// What a human owes this repository: the questions to answer, and the permissions still asked. A
-// request whose path a human decision in scope already covers is no longer asked; when that
-// decision lapses, it is asked again.
+// A request stands for its area (`scope`: the map entry the guard blocked under, else its path),
+// and is met only when a human decision in scope covers that area: a grant narrower than what was
+// asked leaves the rest asked, and a grant that lapses or is refused brings the request back.
+function stillAsked(cwd, d, globToRegExp) {
+  return !humanDecisionFor(cwd, typeof d.scope === 'string' && d.scope ? d.scope : d.path, globToRegExp);
+}
+// What a human owes this repository: the questions to answer, and the permissions still asked.
 function owed(cwd, globToRegExp) {
   const pending = pendingDecisions(cwd);
   return {
     questions: pending.filter((d) => !isGrant(d)),
-    grants: pending.filter((d) => isGrant(d) && !humanDecisionFor(cwd, d.path, globToRegExp)),
+    grants: pending.filter((d) => isGrant(d) && stillAsked(cwd, d, globToRegExp)),
   };
 }
 
@@ -403,7 +407,7 @@ function cli(argv) {
 module.exports = {
   CONTRACT_PHASES, KINDS,
   DECISION_TTL_MS, append, contracts, decisions, expiredContracts, humanDecisionFor, isGrant, labelOf, ledgerDir,
-  openContract, openContracts, owed, pendingDecisions, prune, read, stats,
+  openContract, openContracts, owed, pendingDecisions, prune, read, stats, stillAsked,
 };
 
 if (require.main === module) {

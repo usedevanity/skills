@@ -158,7 +158,8 @@ function decideAll(args, cwd, sessionId, opts = {}) {
 // It is `decide` with a `yes` under an `A-` id, so the one writer of by:'human' stays one.
 function allow(args, cwd, sessionId) {
   const { glob, standing } = rt.allowArgs(args);
-  if (!glob) return 'DEVANITY ALLOW: usage is `/devanity allow <glob> [--standing]`.';
+  // `<glob>` is the placeholder a block prints when it cannot name the path: typed as it stands, it is not a grant.
+  if (!glob || /^<[^>]*>/.test(glob)) return 'DEVANITY ALLOW: usage is `/devanity allow <glob> [--standing]`.';
   // One id per glob: the ledger folds records by id, so a second glob under an id already taken
   // would replace the first grant's path and revoke it without a word.
   const base = `A-${glob.split('/')[0].replace(/\.[^.]+$/, '').replace(/[^A-Za-z0-9_-]+/g, '-') || 'path'}`;
