@@ -47,6 +47,15 @@ describe('root decisions: options as cases, a rule that removes questions', () =
     assert.deepEqual(checkRootDecisions(decision()), [], 'other kinds owe no expiry');
   });
 
+  test('G-009 verifier round: the kind is read in any case, and the words are read in the sense the form asks', () => {
+    const bent = 'a permission gate is done when its allow and deny cases are tested; whether its callers reach it is left to review.';
+    for (const kind of ['Acceptance', 'ACCEPTANCE']) failsWith(checkRootDecisions(decision({ rule: bent, kind })), 'names no accepted risk');
+    failsWith(checkRootDecisions(decision({ kind: 'acceptence' })), 'unknown kind "acceptence"');
+    failsWith(checkRootDecisions(decision({ rule: 'caller-coverage risk is accepted for calls routed through the gateway.', kind: 'acceptance' })), 'no expiry');
+    failsWith(checkRootDecisions(decision({ rule: 'the delete endpoint accepts JSON until the v2 router ships.', kind: 'acceptance' })), 'names no accepted risk');
+    failsWith(checkRootDecisions(decision({ rule: 'caller-coverage risk is not accepted until a sweep exists.', kind: 'acceptance' })), 'names no accepted risk');
+  });
+
   test('a dormant one-liner has neither, and is not judged', () => {
     assert.deepEqual(checkRootDecisions('- [DECIDE][dormant][G-003][trade] T — worth doing when x — anchors K\n'), []);
   });

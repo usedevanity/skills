@@ -115,6 +115,7 @@ const HUMAN_ACT = new RegExp([
   String.raw`\bauthori[sz]ed by\b`,
   String.raw`(?:^|[\s\x60(])\/[\w:-]+ (?:allow|decide|go|accept)\b`,
 ].join('|'), 'i');
+const DECIDE_KINDS = ['rule', 'trade', 'acceptance', 'scope', 'design'];
 export function checkRootDecisions(text) {
   const errors = [];
   const lines = text.replace(/\r\n?/g, '\n').split('\n');
@@ -124,12 +125,15 @@ export function checkRootDecisions(text) {
     const nested = [];
     for (let j = i + 1; j < lines.length && /^\s+- /.test(lines[j]); j++) nested.push(lines[j].trim());
     const field = (f) => nested.find((l) => l.startsWith(`- ${f}:`))?.slice(f.length + 3).trim() ?? '';
-    const [, id, kind, title] = m;
+    const [, id, rawKind, title] = m;
+    const kind = rawKind.trim().toLowerCase();
+    if (!DECIDE_KINDS.includes(kind)) errors.push(`example decision "${title}" (${id}) has unknown kind "${rawKind}" (${DECIDE_KINDS.join(' | ')})`);
     if (HUMAN_ACT.test(field('rule'))) errors.push(`example decision "${title}" (${id}) has a rule that creates a future human act or restates the guard: a root rule removes questions (a permission is \`allow\`/\`go\`, never a decision)`);
     // G-009: an acceptance is the human taking on a risk now, so its rule names the risk accepted and when the acceptance ends.
+    // deferred: words, not meaning: "accepted until the lock frees" passes; review and the verifier judge the sense; revisit when a live run shows one through.
     if (kind === 'acceptance') {
-      if (!/\baccept(?:s|ed)\b/i.test(field('rule'))) errors.push(`example acceptance "${title}" (${id}) names no accepted risk in its rule (\`<risk> is accepted …\`)`);
-      else if (!/\b(?:until|expires?|expiry|through)\b/i.test(field('rule'))) errors.push(`example acceptance "${title}" (${id}) has no expiry in its rule (\`… until <date or condition>\`)`);
+      if (!/\b(?<!\b(?:not|never) )accepted\b/i.test(field('rule'))) errors.push(`example acceptance "${title}" (${id}) names no accepted risk in its rule (\`<risk> is accepted …\`)`);
+      else if (!/\b(?:until|expires?|expiry)\b/i.test(field('rule'))) errors.push(`example acceptance "${title}" (${id}) has no expiry in its rule (\`… until <date or condition>\`)`);
     }
     for (const opt of field('options').split(' · ').filter(Boolean)) {
       if (!/\balso decides\b/.test(opt)) errors.push(`example decision "${title}" (${id}): option "${opt.split(/\s+→/)[0].trim()}" names no other case it decides (\`; also decides <case>\`)`);
