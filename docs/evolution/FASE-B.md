@@ -190,6 +190,8 @@ Descartado: o prompt de permissão nativo do host (`permissionDecision: "ask"`).
 
 Ordem por dependência; o `plan` é dono do sequenciamento. As fatias 1 a 4 tocam caminhos `high-risk`: cada uma é PR aprovada pelo mantenedor, com `devanity-proof`, verifier de contexto limpo e `review`. Em toda fatia o check que falha vem antes.
 
+**Como foi entregue (2026-12-05):** o mantenedor escolheu um PR só para as fatias 1–7 (#57), em vez de um por fatia; cada fatia é um commit com seu check, e o verifier e o `review` julgaram o conjunto. A rodada do `review` achou que `write: oracle` lido no `HEAD` deixava a sessão se conceder escrita commitando o opt-in; a resposta (G-011, `session-start`, `P-003`) ancora o opt-in, os testes congelados e o check declarado no commit em que a sessão começou.
+
 | # | Fatia | Check que falha primeiro | Depende de |
 |---|---|---|---|
 | 1 | Mensagens do guard citam `go`/`allow`; `act: grant`; `status` e `pending` separam o que é pergunta do que é permissão | `tests/guard.test.mjs`, `tests/decide-rules.test.mjs` | — |
@@ -216,4 +218,5 @@ As fatias 1 a 3 atacam a carga de paradas e não dependem do roteador; por isso 
 - Nada aqui está medido: sem A0.3, a fase não poderá afirmar que a atenção caiu, só contar os atos depois.
 - `write: oracle` troca um portão humano por um teste; a qualidade desse teste é julgada uma vez, no PR do opt-in.
 - Detecção de escrita por Bash continua heurística; o teto é o job de CI.
+- A regra do validador que recusa um `rule:` que cria ato humano futuro é uma lista de frases (`deferred:` em `scripts/validate.mjs`): uma paráfrase fora dela passa, e um termo de produto como "approved by the payment provider" é recusado; o `review` e o verifier julgam o resto.
 - A situação calculada pelo hook depende de `git` responder dentro do orçamento do hook; fora dele o roteador recebe "estado indisponível" e coleta sozinho.
