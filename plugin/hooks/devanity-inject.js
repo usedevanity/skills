@@ -55,8 +55,9 @@ function rulesContext(cwd) {
     `Guards: ${rt.guardsEnforcing(loaded) ? 'enforcing' : 'recording'}`,
     mapped.length ? 'Map (high-risk: rung 4, propose and stop; core: rung 5, its invariants survive pivots):' : 'Map: no path declares a purpose, invariants, core or the high-risk tier',
   ];
-  // The one high-risk a session does not stop at: the maintainer's opt-in, read from HEAD by the guard.
-  if (mapped.some((p) => p.rule.write === 'oracle')) lines.splice(3, 0, 'write: oracle: the map authorizes the write (once committed at HEAD): write, run the entry\'s check and end the turn with a measured devanity-proof; tests that exist at HEAD stay as they are.');
+  // The one high-risk a session does not stop at: the maintainer's opt-in, read by the guard at the
+  // commit the session started at (G-011), so committing it in the session grants nothing.
+  if (mapped.some((p) => p.rule.write === 'oracle')) lines.splice(3, 0, 'write: oracle: the map as committed when this session started authorizes the write (an opt-in the session commits grants nothing): write, run the entry\'s check and end the turn with a measured devanity-proof; tests that existed at the session\'s start stay as they are.');
   let used = lines.join('\n').length;
   for (let k = 0; k < mapped.length; k++) {
     const line = entry(mapped[k]);
@@ -133,6 +134,8 @@ function queueContext(cwd) {
   if (areas.length) {
     lines.push(`Permissions asked (${areas.length}): ${areas.slice(0, 5).map((a) => clip(a.area, 60)).join(', ')}${areas.length > 5 ? ', …' : ''}. A human grants one with /devanity allow <glob>.`);
   }
+  // A change an unattended session declared and could not start: its launch line (FASE-B S7).
+  try { const waiting = require('./devanity-mode').launchLine(require('./devanity-mode').launch(cwd)); if (waiting) lines.push(`Waiting for its launch: ${waiting}`); } catch (e) { /* the queue is best effort */ }
   return lines.join('\n');
 }
 

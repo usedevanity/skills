@@ -8,7 +8,7 @@
 //       checkout --, git restore, truncate, dd of=, install) → same rule; read over what the shell
 //       runs (rules.shellCommands), still a heuristic: a floor, the reference CI job is the ceiling
 //   (c) a Bash command that needs more authority than the session holds → block
-//   (o) a high-risk path whose map entry, as committed at HEAD, says `"write": "oracle"` → allow,
+//   (o) a high-risk path whose map entry, as committed at the session's start, says `"write": "oracle"` → allow,
 //       and record the write: the Stop hook measures the entry's check in the same turn
 //
 // Blocking form (Claude Code hooks reference, checked 2026-09-24 against 2.1.281): exit 2 blocks
@@ -204,11 +204,12 @@ function pathMessage(tool, rel, rule, via, launch, frozen) {
     ...(rule.purpose ? [`  what it is: ${clip(rule.purpose)}`] : []),
     ...(Array.isArray(rule.invariants) && rule.invariants.length ? [`  never changes: ${rule.invariants.slice(0, 3).map((v) => clip(rules.invariantText(v))).join('; ')}${rule.invariants.length > 3 ? '; …' : ''}`] : []),
     "  A high-risk path needs a human's permission recorded in the ledger before any tool may write to it.",
-    ...(frozen ? [`  (\`write: oracle\` stands in for it here only while the tests that existed at HEAD are as they were; changed: ${frozen.slice(0, 5).map(clip).join(', ')}${frozen.length > 5 ? ', …' : ''}. Restore them, or a human takes the edit as the contract with: ${allowCmd(frozen[0])})`] : []),
+    ...(frozen ? [`  (\`write: oracle\` stands in for it here only while the tests that existed at the session's start (its HEAD then) are as they were; changed: ${frozen.slice(0, 5).map(clip).join(', ')}${frozen.length > 5 ? ', …' : ''}. Restore them, or a human takes the edit as the contract with: ${allowCmd(frozen[0])})`] : []),
     `  Next step: a human allows it with: ${allowCmd(scope)}${covered ? `, or approves the whole scope of change ${launch.id} with: ${GO_HINT}` : ''}`,
     ...(covered || rule.builtin ? [] : [launch
       ? `  (the scope of change ${launch.id} ${launch.wide ? 'is wider than a high-risk area, so no approval covers it' : 'does not name this path'}: a scope that names it is approved whole with one ${GO_HINT})`
       : `  (no change is open: one that declares this path in its scope is approved whole with one ${GO_HINT})`]),
+    ...(rule.builtin ? [] : ['  (what would have avoided this stop: `/devanity allow <glob> --standing` lasts until a human revokes it; a path whose tests are strong enough is declared `"write": "oracle"` in the map, by a reviewed PR, and asks nobody)']),
     '  (typed by the human as a whole message; the agent does not record it — propose the change and stop)',
   ].join('\n');
 }
@@ -280,7 +281,7 @@ function oracleGrant(root, rule, rel, memo, sid) {
     // that commits the opt-in itself is not granted by it; one with no recorded start, by nothing.
     memo.read = true;
     const info = oracle.repoInfo(root);
-    const anchor = info ? ledger.sessionHead(info.root, sid) : null;
+    const anchor = info ? ledger.sessionHead(info.root, sid, { granting: true }) : null;
     const reviewed = anchor ? oracle.declaredRules(info.root, anchor) : null;
     if (reviewed && !reviewed.errors.length) { memo.rules = reviewed.rules; memo.frozen = oracle.changedOldTests(info.root, reviewed.rules, anchor); memo.info = { ...info, head: anchor }; }
   }
@@ -295,7 +296,7 @@ function oracleGrant(root, rule, rel, memo, sid) {
 function oracleContext(root, granted, sid) {
   const seen = new Set(ledger.read(root, 'events').filter((e) => e.kind === 'oracle_write' && e.session_id === sid).map((e) => e.glob));
   const fresh = [...new Map(granted.filter((g) => !seen.has(g.glob)).map((g) => [g.glob, g])).values()];
-  return fresh.map((g) => rt.clip(`devanity: \`${g.glob}\` is write: oracle. This write needed no permission and owes a measured proof in this turn: run \`${g.check}\` and end with a devanity-proof block. Tests that exist at HEAD stay as they are.`, 400)).join('\n');
+  return fresh.map((g) => rt.clip(`devanity: \`${g.glob}\` is write: oracle. This write needed no permission and owes a measured proof in this turn: run \`${g.check}\` and end with a devanity-proof block. Tests that existed at the session's start stay as they are.`, 400)).join('\n');
 }
 
 // One writer per area (A4.2): an open child change (one with a `parent`) declared by a node holds
@@ -336,6 +337,13 @@ function evaluate(payload, env) {
   if (!root) return { allow: true, reason: 'no git' };            // no ledger: record nothing, block nothing
   const loaded = rules.loadRules(root);
   const sid = payload.session_id || null;
+  // The session's start commit (G-011), when SessionStart did not record it: the first tool call runs
+  // before anything the session does, so HEAD here is still the commit the session began at.
+  if (sid && !ledger.sessionHead(root, String(sid))) {
+    const h = spawnSync('git', ['rev-parse', '--verify', '-q', 'HEAD'], { cwd: root, encoding: 'utf8', timeout: 3000 });
+    // `inferred`: the trace that SessionStart did not record it, and the mark that it grants nothing.
+    if (h.status === 0 && h.stdout.trim()) ledger.recordSessionStart(root, String(sid), h.stdout.trim(), { inferred: true });
+  }
 
   if (loaded.errors.length) {
     const seen = ledger.read(root, 'events').some((e) => e.kind === 'rules_invalid' && e.session_id === sid);
@@ -392,23 +400,27 @@ function evaluate(payload, env) {
     const queued = { id: suggestId(rel), path: rel, kind: 'human', act: 'grant', status: 'pending', by: 'agent', scope: rel };
     const isTest = rules.isTestPath(loaded.rules, rel);
     if ((role === 'implementer' && isTest) || (role === 'oracle-author' && !isTest)) {
-      findings.push({ message: roleMessage(tool, rel, role, via), event: { tool, path: rel, role }, pending: { ...queued, why: 'role' } });
+      findings.push({ message: roleMessage(tool, rel, role, via), event: { tool, path: rel, level: 'allow', role }, pending: { ...queued, why: 'role' } });
     }
     const held = heldBy(open, rel, payload.agent_id ? String(payload.agent_id) : null);
-    if (held) findings.push({ message: heldMessage(tool, rel, held, via), event: { tool, path: rel, held: { contract: held.id, agent: held.agent, scope: held.scope } }, pending: { ...queued, why: 'held' } });
+    if (held) findings.push({ message: heldMessage(tool, rel, held, via), event: { tool, path: rel, level: 'allow', held: { contract: held.id, agent: held.agent, scope: held.scope } }, pending: { ...queued, why: 'held' } });
     // The approved scope of the change (`/devanity go`) lifts the two blocks below, the ceiling and
     // the high-risk path; a role's boundary and a held area above still take a permission typed for the path.
     if (human) return;
-    if (ceiling && !inApproved(ceiling, rel)) {
-      findings.push({ message: scopeMessage(tool, rel, ceiling, via, launchFor(rel)), event: { tool, path: rel, scope: { contract: ceiling.contract, approved: ceiling.approved } }, pending: queued });
-    }
+    // Who answers "may I write here?" (FASE-B 3.3): the oracle in the map first, then the approved
+    // scope, then a typed permission.
     const rule = ruleWithProtected(loaded, rel);
-    if (rule.tier !== 'high-risk') return;
-    const byOracle = oracleGrant(root, rule, rel, memo, payload.session_id ? String(payload.session_id) : null);
+    const byOracle = rule.tier === 'high-risk' ? oracleGrant(root, rule, rel, memo, payload.session_id ? String(payload.session_id) : null) : null;
     if (byOracle && byOracle.glob) { granted.push({ path: rel, ...byOracle }); return; }
+    if (ceiling && !inApproved(ceiling, rel)) {
+      const l = launchFor(rel);
+      findings.push({ message: scopeMessage(tool, rel, ceiling, via, l), event: { tool, path: rel, level: l && l.covers ? 'go' : 'allow', scope: { contract: ceiling.contract, approved: ceiling.approved } }, pending: queued });
+    }
+    if (rule.tier !== 'high-risk') return;
+    const l = launchFor(rel);
     findings.push({
-      message: pathMessage(tool, rel, rule, via, launchFor(rel), byOracle ? byOracle.frozen : null),
-      event: { tool, path: rel, rule: { glob: rule.glob, tier: rule.tier } },
+      message: pathMessage(tool, rel, rule, via, l, byOracle ? byOracle.frozen : null),
+      event: { tool, path: rel, level: l && l.covers && !rule.builtin ? 'go' : 'allow', rule: { glob: rule.glob, tier: rule.tier } },
       pending: { id: suggestId(rel), path: rel, kind: 'human', act: 'grant', status: 'pending', by: 'agent', scope: rule.glob || rel },
     });
   };

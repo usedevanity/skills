@@ -232,7 +232,8 @@ function launchLine(l) {
   const id = rt.clip(l.change.id, 40);
   if (l.wide.length) return `Change ${id} declares a scope wider than a high-risk area (${rt.clip(l.wide[0].glob, 80)} over ${rt.clip(l.wide[0].area, 80)}): \`/devanity go\` refuses it until the scope names each area.`;
   if (!l.areas.length) return '';
-  return `\`/devanity go\` approves the scope of change ${id} in one act: ${few(l.globs)} (high-risk: ${few([...new Set(l.areas.map((a) => a.area))])}).`;
+  // Every glob and area whole: `go` grants the scope as declared, so nothing it grants is hidden.
+  return `\`/devanity go\` approves the scope of change ${id} in one act: ${few(l.globs, Infinity, Infinity)} (high-risk: ${few([...new Set(l.areas.map((a) => a.area))], Infinity, Infinity)}).`;
 }
 
 function go(cwd, sessionId) {
@@ -252,8 +253,8 @@ function go(cwd, sessionId) {
     grant: true,
     paths: l.globs,
     say: () => [
-      `DEVANITY GO: change ${id} approved, by human. Its scope is the write ceiling while it is open: ${few(l.globs, Infinity)}.`,
-      `  high-risk areas it may write: ${areas.length ? few(areas, Infinity) : 'none'}`,
+      `DEVANITY GO: change ${id} approved, by human. Its scope is the write ceiling while it is open: ${few(l.globs, Infinity, Infinity)}.`,
+      `  high-risk areas it may write: ${areas.length ? few(areas, Infinity, Infinity) : 'none'}`,
       ...(tests ? [`  tests at HEAD it may rewrite${tests.length ? ` (${tests.length})` : ''}: ${tests.length ? few(tests) : 'none'}`] : []),
       '  Outside the scope a human widens it with `/devanity allow <glob>`; `/devanity reset` ends it. It is not authority to merge or deploy.',
     ].join('\n'),
@@ -277,12 +278,16 @@ function accept(args, cwd, sessionId) {
     }
     out.push(decideAll(m[1], cwd, sessionId));
   }
-  const provisional = ledger.pendingDecisions(cwd).filter((d) => d.provisional === true && !excepted.has(d.id));
+  const all = ledger.pendingDecisions(cwd).filter((d) => d.provisional === true && !excepted.has(d.id));
+  // A risk is signed one by one (FASE-B 3.3): the batch answers everything else.
+  const risks = all.filter((d) => d.decide_kind === 'acceptance');
+  const provisional = all.filter((d) => d.decide_kind !== 'acceptance');
+  for (const d of risks) out.push(`DEVANITY ACCEPT: ${rt.clip(d.id, 40)} is a risk acceptance; a human signs it alone with \`/devanity decide ${rt.clip(d.id, 40)} <option>\`.`);
   for (const d of provisional) {
     const label = ledger.labelOf(d.options, d.recommendation) || String(d.recommendation || '').trim().split(/[\s,;:!?.]+/)[0];
     out.push(label ? decide([d.id, label], null, cwd, sessionId, {}) : `DEVANITY ACCEPT: ${rt.clip(d.id, 40)} names no recommendation; answer it with \`/devanity decide ${rt.clip(d.id, 40)} <option>\`.`);
   }
-  if (!provisional.length && !m[1]) return 'DEVANITY ACCEPT: no provisional decision pending.';
+  if (!all.length && !m[1]) return 'DEVANITY ACCEPT: no provisional decision pending.';
   return out.join('\n');
 }
 
@@ -375,7 +380,10 @@ function decide(toks, pathGlob, cwd, sessionId, opts = {}) {
   if (opts.say) return opts.say();
   const scope = pathGlob || (known && known.path) || null;
   if (rejected) return `DEVANITY DECISION REJECTED: ${id} = ${chosen}, by human. ${scope ? `Guarded edits under ${scope} stay blocked.` : 'It authorizes no edit.'}${known && known.provisional === true ? ' Revert the provisional slice it names.' : ''}`;
-  const principle = known ? writePrinciple(cwd, known, id, chosen) : '';
+  // A risk acceptance expires and nothing stands in for it (FASE-B 3.3): never a principle of the map.
+  const principle = !known ? '' : known.decide_kind === 'acceptance'
+    ? ' A risk acceptance is recorded in the ledger only, never written to the map: it lasts as its rule says, and no later case derives from it.'
+    : writePrinciple(cwd, known, id, chosen);
   if (!scope) return `DEVANITY DECISION RECORDED: ${id} = ${chosen}, by human. It records the answer and authorizes no edit; \`/devanity allow <glob>\` authorizes edits.${principle}`;
   const lasts = record.standing ? 'until a human revokes it (standing)' : change ? `while change ${change.id} is open` : `for ${Math.round(ledger.DECISION_TTL_MS / 3600000)} h`;
   return `DEVANITY DECISION RECORDED: ${id} = ${chosen}, path ${scope}, by human. Guarded edits under that path are allowed ${lasts}.${principle}`;
@@ -399,12 +407,9 @@ function aheadUnproven(root) {
   const head = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8', timeout: 3000 }).stdout.trim();
   return ledger.read(root, 'proofs').some((p) => p && p.head === head) ? null : { n, upstream: up.stdout.trim() };
 }
-function situation(cwd, goal) {
-  if (!ledger.ledgerDir(cwd)) return 'DEVANITY SITUATION: no ledger here (not a git repository); nothing is tracked. The router collects the state itself.';
-  const root = rt.gitToplevel(cwd) || cwd;
-  const loaded = rulesMod.loadRules(root);
+// What is owed, one line each with the line to type: the situation and `status` read the same.
+function owedNow(cwd) {
   const { questions, areas } = ledger.owed(cwd, rulesMod.globToRegExp);
-  const lines = [];
   const owedLines = [];
   for (const q of questions.slice(0, 5)) {
     const label = ledger.labelOf(q.options, q.recommendation) || '<option>';
@@ -415,11 +420,24 @@ function situation(cwd, goal) {
   const l = launch(cwd);
   const waiting = launchLine(l);
   if (waiting) owedLines.push(`- launch: ${waiting}`);
-  lines.push(...owedLines);
+  return { questions, areas, owedLines, l, waiting };
+}
+function situation(cwd, goal) {
+  if (!ledger.ledgerDir(cwd)) return 'DEVANITY SITUATION: no ledger here (not a git repository); nothing is tracked. The router collects the state itself.';
+  const root = rt.gitToplevel(cwd) || cwd;
+  const loaded = rulesMod.loadRules(root);
+  const { questions, areas, owedLines, l, waiting } = owedNow(cwd);
+  const lines = [...owedLines];
   const c = l && l.change;
   if (c) lines.push(`- open change: ${rt.clip(c.id, 40)} in ${rt.clip(c.phase, 20)}${c.intent ? ` (${rt.clip(c.intent, 100)})` : ''}`);
   const dirty = dirtyFiles(root);
   if (dirty) lines.push(`- unreviewed: ${dirty} changed file(s) in the working tree`);
+  // git did not answer: the router is told, and collects that part itself (FASE-B §11).
+  const unknown = dirty === null;
+  if (unknown) {
+    lines.push('- unreviewed: state unavailable (git did not answer); collect `git status` yourself');
+    ledger.append(cwd, 'events', { kind: 'situation_partial', missing: 'git status' }, null);
+  }
   const ahead = aheadUnproven(root);
   if (ahead) lines.push(`- unreviewed: ${ahead.n} commit(s) ahead of ${rt.clip(ahead.upstream, 60)} with no proof`);
   if (!loaded.present) lines.push('- map: no devanity.rules.json → `/devanity init` drafts one');
@@ -428,6 +446,7 @@ function situation(cwd, goal) {
   let next;
   if (owedLines.length) next = `owed first: ${provisional && provisional === questions.length && !areas.length && !waiting ? '`/devanity accept` answers them all with their recommendation' : 'answer or grant the lines above'}${provisional && provisional !== questions.length ? '; `/devanity accept` answers the provisional ones' : ''}`;
   else if (c) next = `resume ${rt.clip(c.id, 40)} at ${rt.clip(c.phase, 20)}`;
+  else if (unknown) next = 'state unavailable: collect `git status` and the commits ahead of the base, then take the first rung that holds';
   else if (dirty || ahead) next = `review the unreviewed work (\`/devanity review\`)${goal ? `; the goal waits for it: ${rt.clip(goal, 200)}` : ''}`;
   else if (goal) next = `goal: ${rt.clip(goal, 200)}`;
   else next = 'ask the goal';
@@ -471,19 +490,20 @@ function status(cwd) {
   if (!ledger.ledgerDir(cwd)) return `DEVANITY STATUS: state ${state}; no ledger here (not a git repository).`;
   const c = ledger.openContract(cwd);
   const change = c ? `${c.id} in ${c.phase}${c.intent ? ` (${String(c.intent).replace(/\s+/g, ' ').trim()})` : ''}` : 'none';
-  const owed = ledger.owed(cwd, rulesMod.globToRegExp);
-  const l = launch(cwd);
-  const scope = l && l.settled ? ` Change ${rt.clip(c.id, 40)}: scope approved (\`/devanity go\`), the write ceiling while it is open.` : (launchLine(l) && ` ${launchLine(l)}`);
-  return `DEVANITY STATUS: state ${state}; open change: ${change}; pending decisions: ${owed.questions.length}; permissions asked: ${owed.areas.length}.${scope}`;
+  const { questions, areas, owedLines, l } = owedNow(cwd);
+  const scope = l && l.settled ? `\nChange ${rt.clip(c.id, 40)}: scope approved (\`/devanity go\`), the write ceiling while it is open.` : '';
+  return `DEVANITY STATUS: state ${state}; open change: ${change}; pending decisions: ${questions.length}; permissions asked: ${areas.length}.${owedLines.length ? `\n${owedLines.join('\n')}` : ''}${scope}`;
 }
 
 // Every human prompt is one attention event (A0.1): its type, its size and the change it lands in.
 // The text itself never enters the ledger. Best effort, like every ledger write.
-function recordTurn(cwd, raw, type, sessionId, decisionId) {
+function recordTurn(cwd, raw, type, sessionId, decisionId, act, actPath) {
   try {
     const c = ledger.openContract(cwd);
     const rec = { kind: 'human_turn', type, chars: raw.length, contract: c ? c.id : null, phase: c ? c.phase : null };
     if (decisionId) rec.decision = decisionId;
+    if (act) rec.act = act;            // decide · accept · allow · go: what `stats` counts per change
+    if (actPath) rec.path = actPath;   // the glob a permission names, never the prompt's text
     ledger.append(cwd, 'events', rec, sessionId);
   } catch (e) { /* measurement never costs the command it measures */ }
 }
@@ -498,7 +518,9 @@ function main() {
       const a = ACCEPT.exec(raw);
       const w = ALLOW.exec(raw);
       const intent = intentOf(raw);
-      if (raw) recordTurn(cwd, raw, d || a ? 'decide' : raw.startsWith('/') ? 'command' : 'message', payload.session_id, d ? String(d[1] || '').trim().split(/\s+/)[0] : null);
+      const act = d ? 'decide' : a ? 'accept' : w ? 'allow' : intent === 'go' ? 'go' : null;
+      const actPath = w ? (String(w[1] || '').trim().split(/\s+/).find((t) => t && !t.startsWith('--')) || null) : null;
+      if (raw) recordTurn(cwd, raw, d || a ? 'decide' : raw.startsWith('/') ? 'command' : 'message', payload.session_id, d ? String(d[1] || '').trim().split(/\s+/)[0] : null, act, actPath);
       if (d) out = decideAll(d[1], cwd, payload.session_id);
       else if (a) out = accept(a[1], cwd, payload.session_id);
       else if (w) out = allow(w[1], cwd, payload.session_id);
@@ -517,8 +539,13 @@ function main() {
   });
 }
 
-try {
-  main();
-} catch (e) {
-  rt.exitSoon(0);
+// What `/devanity go` would approve, read by the session-start queue too (one computation).
+module.exports = { launch, launchLine };
+
+if (require.main === module) {
+  try {
+    main();
+  } catch (e) {
+    rt.exitSoon(0);
+  }
 }

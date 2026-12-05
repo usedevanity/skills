@@ -250,7 +250,7 @@ function repoInfo(cwd) {
 function changedPaths(root, head) {
   const set = new Set();
   if (head) {
-    const d = git(root, ['diff', '--name-only', '-z', 'HEAD']);
+    const d = git(root, ['diff', '--name-only', '-z', head]);
     if (d.status === 0) for (const p of d.stdout.split('\0')) if (p) set.add(p);
   }
   const s = git(root, ['status', '--porcelain=v1', '-z', '--untracked-files=all']);
@@ -354,8 +354,8 @@ function changedOldTests(root, rules, head = 'HEAD') {
 }
 
 // The case before and after, for the one who answers: the test's removed and added lines, on one line.
-function testDiff(root, rel) {
-  const r = git(root, ['diff', '--no-color', '--no-renames', '-U0', 'HEAD', '--', rel]);
+function testDiff(root, rel, base = 'HEAD') {
+  const r = git(root, ['diff', '--no-color', '--no-renames', '-U0', base, '--', rel]);
   if (r.status !== 0) return '';
   const lines = r.stdout.split('\n').filter((l) => /^[-+]/.test(l) && !/^(---|\+\+\+) /.test(l));
   return rt.clip(lines.join(' ⏎ '), 600);
@@ -384,15 +384,15 @@ function owe(cwd, owed, sid) {
 
 // One pending decision per frozen test, with the ledger id a human answers; never queued twice for
 // a path, and never under an id another path already holds (the latest record per id wins).
-function queueTestDecisions(root, frozen, sid) {
+function queueTestDecisions(root, frozen, sid, from = 'HEAD') {
   const all = ledger.decisions(root);
   for (const rel of frozen) {
     if (all.some((d) => d.path === rel)) continue;   // queued, answered or rejected before: not asked again
     const base = `T-${rel.replace(/[^A-Za-z0-9_-]+/g, '-')}`;
     let id = base;
     for (let k = 2; all.some((d) => d.id === id); k++) id = `${base}-${k}`;
-    const rec = { id, path: rel, kind: 'human', status: 'pending', by: 'agent', decide_kind: 'scope', question: `A test that existed at HEAD changed: ${rel}. A contract change, or a regression to restore?` };
-    const diff = testDiff(root, rel);
+    const rec = { id, path: rel, kind: 'human', status: 'pending', by: 'agent', decide_kind: 'scope', question: `A test that existed at the session's start changed: ${rel}. A contract change, or a regression to restore?` };
+    const diff = testDiff(root, rel, from);
     if (diff) rec.diff = diff;
     if (ledger.append(root, 'decisions', rec, sid)) all.push(rec);
   }
@@ -497,17 +497,22 @@ function decide(payload, env = process.env) {
   // reviewed: HEAD's, or the working tree's before the first commit.
   // Read at the session's start commit when one is recorded (G-011): a commit the session made cannot
   // swap the check it is measured with.
+  // No start recorded means no tool call ran this session (the guard infers it on the first), so HEAD
+  // has not moved and is the start.
   const anchor = (info && ledger.sessionHead(root, sid)) || (info ? info.head : null);
+  // The change measured is the session's, from its start commit: a session that commits before its
+  // Stop is measured over what it committed too, never over an empty diff against a HEAD it moved.
+  const from = anchor || (info ? info.head : null);
   const loaded = info ? declaredRules(root, anchor) : rulesMod.loadRules(root);
   const enforce = rt.guardsEnforcing(loaded, env);
   const pending = agent.pending !== undefined ? agent.pending : String(ledger.pendingDecisions(root).length);
   // A proof without a `contract` field links to the contract declared in the same message.
   const contractId = agent.contract || (contract ? contract.fields.id : null) || 'adhoc';
   // `probes` is the verifier's count (run/survived); the oracle records it and never measures it.
-  const paths = info ? changedPaths(root, info.head) : [];
+  const paths = info ? changedPaths(root, from) : [];
   // The block's scope, else the ledger's: an empty `scope:` line records nothing, so it decides nothing either.
   const scope = (contract && contract.fields.scope) || (ledger.contracts(root).find((c) => c.id === contractId) || {}).scope;
-  const base = { kind: 'proof', contract: contractId, check: null, agent_check: agent.check || null, head: info ? info.head : null, agent_status: agentStatus, probes: agent.probes || null, pending, enforce, ...(agentId ? { node: agentId } : {}), ...(info ? { ...changeCost(root, info.head, loaded.rules, paths), ...scopeCoverage(scope, paths) } : {}) };
+  const base = { kind: 'proof', contract: contractId, check: null, agent_check: agent.check || null, head: info ? info.head : null, agent_status: agentStatus, probes: agent.probes || null, pending, enforce, ...(agentId ? { node: agentId } : {}), ...(info ? { ...changeCost(root, from, loaded.rules, paths), ...scopeCoverage(scope, paths) } : {}) };
 
   // An honest NOT_VERIFIED, or a status that claims nothing, needs no re-run. One of them asks:
   // `NOT_VERIFIED: impossible: <conflict>` says the obligation and the declared check contradict
@@ -542,20 +547,20 @@ function decide(payload, env = process.env) {
     return { action: 'exit' };
   }
 
-  const baseline = info.head ? `HEAD@${info.head.slice(0, 12)} + tests overlay` : 'empty tree + tests overlay';
+  const baseline = from ? `${from === info.head ? 'HEAD' : 'session start'}@${from.slice(0, 12)} + tests overlay` : 'empty tree + tests overlay';
   const frozen = info.head ? changedOldTests(root, loaded.rules, anchor || 'HEAD') : [];
   if (frozen.length) {
     const status = `NOT_VERIFIED: ${REASONS.oldTestChanged} (${frozen.join(', ')})`;
     ledger.append(root, 'proofs', { ...base, check, failed_before: null, passed_after: null, status, measured: true, reason: REASONS.oldTestChanged, paths: frozen }, sid);
     if (claimed) ledger.append(root, 'events', { kind: 'false_ready', check, agent_status: agentStatus, status, reason: REASONS.oldTestChanged, head: info.head }, sid);
-    queueTestDecisions(root, frozen, sid);
+    queueTestDecisions(root, frozen, sid, anchor || 'HEAD');
     const corrected = renderProofBlock({ ...agent, check, baseline, failed_before: 'n/a', passed_after: 'n/a', status, pending: String(ledger.pendingDecisions(root).length) });
-    const note = `Tests that existed at HEAD changed: ${frozen.join(', ')}. The oracle cannot measure a claim against a test the change rewrote. A regression: restore the test. A changed contract: raise a [DECIDE][scope] naming it; a human answers with \`/devanity decide <id> <option> --path ${frozen[0]}\`, and the next measurement treats the edited test as the contract.`;
+    const note = `Tests that existed at the session's start changed: ${frozen.join(', ')}. The oracle cannot measure a claim against a test the change rewrote. A regression: restore the test. A changed contract: raise a [DECIDE][scope] naming it; a human takes the edit as the contract with \`/devanity allow ${frozen[0]}\` (recorded as a decision with \`--path ${frozen[0]}\`), and the next measurement treats the edited test as it is.`;
     return { action: 'correct', block: corrected, reason: REASONS.oldTestChanged, note };
   }
 
   const timeoutMs = Math.max(1000, parseInt(env.DEVANITY_ORACLE_TIMEOUT_MS, 10) || DEFAULT_TIMEOUT_MS);
-  const m = measure({ root, head: info.head, cwd, rules: loaded.rules, check, paths, timeoutMs });
+  const m = measure({ root, head: from, cwd, rules: loaded.rules, check, paths, timeoutMs });
   ledger.append(root, 'proofs', { ...base, check, failed_before: m.failed_before, passed_after: m.passed_after, status: m.status, measured: true, reason: m.reason }, sid);
   const corrected = renderProofBlock({ ...agent, check, baseline, failed_before: yesNo(m.failed_before), passed_after: yesNo(m.passed_after), status: m.status, pending });
   if (m.status === 'VERIFIED') return { action: 'exit', block: corrected };
@@ -574,7 +579,7 @@ function main() {
     }
     if (d.action === 'owe' && payload.stop_hook_active !== true) {
       block([
-        `devanity oracle: this session wrote to ${d.paths.slice(0, 10).join(', ')}${d.paths.length > 10 ? ', …' : ''} with no permission asked: the map says the tests at HEAD stand in for it (\`write: oracle\`).`,
+        `devanity oracle: this session wrote to ${d.paths.slice(0, 10).join(', ')}${d.paths.length > 10 ? ', …' : ''} with no permission asked: the map at the session's start says its tests stand in for it (\`write: oracle\`).`,
         `Such a write owes a measured proof in the same turn. Run the declared check${d.checks.length ? ` (${d.checks.join(' && ')})` : ''} and end with a devanity-proof block saying what it returned; the oracle measures it. Or revert the write.`,
       ].join('\n'));
       return;

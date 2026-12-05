@@ -491,6 +491,8 @@ describe('ledger CLI (F3.7)', () => {
       contracts: { open: 1, done: 1, abandoned: 1, expired: 1 },
       events: { blocked: 1, would_block: 2 },
       acts: { decide: 1, allow: 0, go: 0 },
+      acts_per_change: { closed_changes: 2, decide: 0, accept: 0, allow: 0, go: 0 },
+      grants_repeated: [],
       attention: { human_turns: 0, decide: 0, command: 0, message: 0, in_open_change: 0 },
       recommendation: { decided: 1, scored: 0, matched: 0, by_kind: {}, log_loss: { scored: 0, mean: null } },
       principles: { candidates: [] },

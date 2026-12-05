@@ -300,10 +300,14 @@ function stats(cwd, now = Date.now()) {
     },
     // Human acts by kind: an answer (`decide`, `accept`), a permission (`allow`), a launch (`go`).
     acts: {
-      decide: count(dec, (d) => d.by === 'human' && !isGrant(d)),
-      allow: count(dec, (d) => d.by === 'human' && isGrant(d) && !Array.isArray(d.paths)),
-      go: count(dec, (d) => d.by === 'human' && Array.isArray(d.paths)),
+      decide: count(dec, (d) => d.by === 'human' && d.status === 'decided' && !isGrant(d)),
+      allow: count(dec, (d) => d.by === 'human' && d.status === 'decided' && isGrant(d) && !Array.isArray(d.paths)),
+      go: count(dec, (d) => d.by === 'human' && d.status === 'decided' && Array.isArray(d.paths)),
     },
+    // The FASE-B §9 signals, from the typed turns (a record per id folds repeats away): acts per
+    // closed change, and the areas granted again and again (debt proposes `--standing` or an oracle).
+    acts_per_change: actsPerChange(events, all),
+    grants_repeated: grantsRepeated(cwd, events),
     attention: attention(events, open),
     recommendation: recommendation(dec),
     principles: principles(cwd, dec),
@@ -338,7 +342,8 @@ function principles(cwd, dec) {
   if (!loaded.present || loaded.errors.length) return { candidates: [] };
   const groups = new Map();
   for (const d of dec) {
-    if (d.status !== 'decided' || d.by !== 'human' || typeof d.path !== 'string' || !d.path) continue;
+    // A permission never writes a principle (FASE-B 3.3): repeated ones are `grants_repeated`.
+    if (d.status !== 'decided' || d.by !== 'human' || d.act === 'grant' || typeof d.path !== 'string' || !d.path) continue;
     const area = rulesMod.ruleFor(loaded.rules, d.path).glob;
     if (!area) continue;
     const key = `${area}\u0000${d.decide_kind || 'unknown'}`;
@@ -348,6 +353,23 @@ function principles(cwd, dec) {
   const candidates = [...groups.values()].filter((g) => g.decisions.length >= PRINCIPLE_MIN)
     .sort((a, b) => a.area.localeCompare(b.area) || a.kind.localeCompare(b.kind));
   return { candidates };
+}
+
+function actsPerChange(events, all) {
+  const closed = new Set(all.filter((c) => isClosed(c)).map((c) => c.id));
+  const out = { closed_changes: closed.size, decide: 0, accept: 0, allow: 0, go: 0 };
+  for (const e of events) if (e.kind === 'human_turn' && closed.has(e.contract) && Object.prototype.hasOwnProperty.call(out, e.act) && e.act !== 'closed_changes') out[e.act]++;
+  return out;
+}
+function grantsRepeated(cwd, events) {
+  const loaded = rulesMod.loadRules(rt.gitToplevel(cwd) || cwd);
+  const counts = new Map();
+  for (const e of events) {
+    if (e.kind !== 'human_turn' || e.act !== 'allow' || typeof e.path !== 'string' || !e.path) continue;
+    const area = (!loaded.errors.length && loaded.present && rulesMod.ruleFor(loaded.rules, e.path).glob) || e.path;
+    counts.set(area, (counts.get(area) || 0) + 1);
+  }
+  return [...counts].filter(([, c]) => c >= 2).map(([area, count]) => ({ area, count })).sort((a, b) => b.count - a.count || a.area.localeCompare(b.area));
 }
 
 // Human turns (A0.1): what the developer's attention was spent on, and how much of it landed
@@ -403,6 +425,8 @@ function renderStats(s) {
     `contracts: ${s.contracts.open} open · ${s.contracts.done} done · ${s.contracts.abandoned} abandoned · ${s.contracts.expired} expired`,
     `guards: ${s.events.blocked} blocked · ${s.events.would_block} would_block`,
     `acts: ${s.acts.decide} decide · ${s.acts.allow} allow · ${s.acts.go} go`,
+    `acts per closed change: ${s.acts_per_change.closed_changes} closed · ${s.acts_per_change.decide} decide · ${s.acts_per_change.accept} accept · ${s.acts_per_change.allow} allow · ${s.acts_per_change.go} go`,
+    `grants repeated: ${s.grants_repeated.length ? s.grants_repeated.map((g) => `${g.area} ×${g.count}`).join(' · ') : 'none'}`,
     `attention: ${s.attention.human_turns} human turns · ${s.attention.decide} decide · ${s.attention.command} command · ${s.attention.message} message · ${s.attention.in_open_change} in the open change`,
     `recommendation: ${s.recommendation.scored} of ${s.recommendation.decided} decided answers scored · ${s.recommendation.matched} matched the recommendation${renderKinds(s.recommendation.by_kind)}${s.recommendation.log_loss.scored ? ` · log-loss ${s.recommendation.log_loss.mean} over ${s.recommendation.log_loss.scored}` : ''}`,
     s.principles.candidates.length
@@ -444,14 +468,17 @@ function cli(argv) {
 // The commit a session started at (G-011): what the map grants by itself (`write: oracle`, the
 // declared check) is read there, never at a HEAD the session moved. Recorded once per session: a
 // resume, a compaction or a clear does not move it.
-function sessionHead(cwd, sid) {
+// `granting`: only a start the SessionStart hook recorded. One the guard inferred on the session's
+// first tool call serves the measurement, never a grant: by then HEAD may hold an opt-in another
+// session committed (a session with no recorded start is granted nothing).
+function sessionHead(cwd, sid, { granting = false } = {}) {
   if (!sid) return null;
   const e = read(cwd, 'events').find((x) => x && x.kind === 'session_start' && x.session_id === sid && typeof x.head === 'string' && x.head);
-  return e ? e.head : null;
+  return e && !(granting && e.inferred === true) ? e.head : null;
 }
-function recordSessionStart(cwd, sid, head) {
+function recordSessionStart(cwd, sid, head, extra = {}) {
   if (!sid || !head || sessionHead(cwd, sid)) return false;
-  return append(cwd, 'events', { kind: 'session_start', head }, sid);
+  return append(cwd, 'events', { kind: 'session_start', head, ...extra }, sid);
 }
 
 module.exports = {
