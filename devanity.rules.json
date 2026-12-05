@@ -58,6 +58,14 @@
           "from": [
             "G-003"
           ]
+        },
+        {
+          "id": "P-003",
+          "rule": "write authority read from git comes from a commit that existed before the session began; nothing the session commits widens what it may write.",
+          "kind": "design",
+          "from": [
+            "G-011"
+          ]
         }
       ]
     },
