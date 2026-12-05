@@ -191,6 +191,7 @@ function main() {
         const cwd = payload.cwd || process.cwd();
         const head = require('child_process').spawnSync('git', ['rev-parse', '--verify', '-q', 'HEAD'], { cwd, encoding: 'utf8', timeout: 3000 });
         if (head.status === 0 && head.stdout.trim()) ledger.recordSessionStart(cwd, String(payload.session_id), head.stdout.trim());
+        else if (rt.gitToplevel(cwd)) ledger.recordSessionStart(cwd, String(payload.session_id), null);
       } catch (e) { /* no anchor: write: oracle grants nothing this session */ }
     }
     let context = '';

@@ -485,13 +485,18 @@ function sessionHead(cwd, sid, { granting = false } = {}) {
   const e = read(cwd, 'events').find((x) => x && x.kind === 'session_start' && x.session_id === sid && typeof x.head === 'string' && x.head);
   return e && !(granting && e.inferred === true) ? e.head : null;
 }
+// A session that began before the repository's first commit: recorded with `head: null`, it
+// grants nothing, and the oracle measures it from the empty tree.
+function startedUnborn(cwd, sid) {
+  return !!sid && read(cwd, 'events').some((x) => x && x.kind === 'session_start' && x.session_id === sid && x.head === null);
+}
 function recordSessionStart(cwd, sid, head, extra = {}) {
-  if (!sid || !head || sessionHead(cwd, sid)) return false;
+  if (!sid || (!head && head !== null) || sessionHead(cwd, sid) || startedUnborn(cwd, sid)) return false;
   return append(cwd, 'events', { kind: 'session_start', head, ...extra }, sid);
 }
 
 module.exports = {
-  sessionHead, recordSessionStart,
+  sessionHead, recordSessionStart, startedUnborn,
   CONTRACT_PHASES, KINDS,
   DECISION_TTL_MS, append, approval, contracts, decisions, expiredContracts, humanDecisionFor, inForce, isGrant, labelOf, ledgerDir,
   openContract, openContracts, owed, pendingDecisions, prune, read, stats,

@@ -222,10 +222,13 @@ As fatias 1 a 3 atacam a carga de paradas e não dependem do roteador; por isso 
 - A regra do validador que recusa um `rule:` que cria ato humano futuro é uma lista de frases (`deferred:` em `scripts/validate.mjs`): uma paráfrase fora dela passa, e um termo de produto como "approved by the payment provider" é recusado; o `review` e o verifier julgam o resto. A regra de `acceptance` (G-009: o `rule:` nomeia o risco aceito e quando a aceitação acaba) também é lida por palavra (`accepted`, `until`).
 - A situação calculada pelo hook depende de `git` responder dentro do orçamento do hook; fora dele o roteador recebe "estado indisponível" e coleta sozinho.
 - A proteção do arquivo de regras contra escrita por Bash é heurística (`git update-index`, `git checkout -- .`, `node -e` passam pelo guard); somada à âncora no início da sessão, uma cadeia de sessões desassistidas pode commitar um opt-in numa e usá-lo na seguinte. O teto é o job de CI; a resposta estrutural é G-012 (§12).
+- A âncora de uma sessão que começa num repositório sem commit é gravada só pelo `SessionStart` (`head: null`, medida desde a árvore vazia); o guard não a infere ali, porque não escreve nada num repositório sem commit. Uma sessão que o `SessionStart` perdeu nesse caso é medida desde o HEAD no `Stop`.
+- Um commit de início removido por `gc` depois de um amend deixa a prova não medida (registrada, não bloqueada), e o motivo dado é "nenhum check declarado" em vez de "sem linha de base".
+- O custo de um rename feito com `mv` e não adicionado ao índice conta o arquivo novo inteiro, e o antigo apagado; `git mv` ou o commit dão o diff. O git só detecta rename pelo índice.
 
 ## 12. Fila para o mantenedor (2026-12-05, depois da revisão completa)
 
-A revisão completa contra este documento (rodada 9) achou 19 itens; os que implementam o que já está decidido aqui, ou só apertam, entraram no PR #57 com o teste que falha antes. Dois alteram uma regra de permissão que só o mantenedor muda, e um é o próprio opt-in deste repositório. Ficam como estão hoje até a resposta; nada depende deles para o resto funcionar.
+A revisão completa contra este documento (rodada 9) achou 19 itens; os que implementam o que já está decidido aqui, ou só apertam, entraram no PR #57 com o teste que falha antes. Dois alteram uma regra de permissão que só o mantenedor muda, e o terceiro é o próprio opt-in deste repositório. Ficam como estão hoje até a resposta; nada depende deles para o resto funcionar.
 
 - **[DECIDE][blocking][G-012][design] O opt-in `write: oracle` vale de qualquer commit anterior à sessão, ou só do que já entrou no ramo principal?**
   - axis: plugin/hooks/** × oracle-opt-in-review
@@ -244,4 +247,13 @@ A revisão completa contra este documento (rodada 9) achou 19 itens; os que impl
   - options: teto de 24 h → uma mudança aberta por três dias pede `go` de novo a cada dia; also decides que um laço desassistido que declara fases não estende uma permissão · vida da mudança → fica como hoje; also decides que um `allow` digitado na segunda ainda escreve na sexta se a mudança seguiu aberta.
   - recommendation: teto de 24 h, p=0.6; o humano é quem deve controlar a validade do que concedeu.
   - if undecided: fica como hoje, e o teste do guard continua fixando a vida da mudança.
+
+- **[DECIDE][blocking][G-014][rule] Este repositório declara `"write": "oracle"` em `plugin/hooks/**`?**
+  - axis: plugin/hooks/** × oracle-opt-in-evidence
+  - rule: uma área `high-risk` só declara `write: oracle` quando uma sondagem de mutantes sobre o diff que a mudou não deixa sobrevivente sem teste que o mate; antes disso, cada escrita ali pede `go` ou `allow`.
+  - derivation: `audit` só propõe o opt-in com evidência de `mutants.mjs` (FASE-B S6); §11 diz que a qualidade do teste é julgada uma vez, no PR do opt-in.
+  - context: `node plugin/scripts/mutants.mjs --base origin/main --check "node --test tests/*.test.mjs" --max 30 -- plugin/hooks` em 7feb0a2: 30 mutantes, 23 mortos, 7 sobreviventes, todos na resolução de caminho do guard (`devanity-guard.js` 87–91: o limite de laço de symlink; 104: o inode de um hard link ao arquivo protegido; 172: o `-t` do `ln`). O de inode, o único que abre uma escrita, ganhou teste neste PR e morre; os outros seis seguem vivos. 478 mutantes não rodaram (`--max 30`).
+  - options: recusar por ora → `plugin/hooks/**` segue pedindo ato humano; also decides que o opt-in de qualquer área espera uma sondagem completa sem sobrevivente · declarar agora → o oráculo libera escrita na área do próprio guard com seis sobreviventes conhecidos; also decides que uma amostra de 30 basta como evidência.
+  - recommendation: recusar por ora, p=0.8; a área é o guard que concede escrita, e a amostra ainda tem sobreviventes nele.
+  - if undecided: nada muda; `devanity.rules.json` não tem `write` em área nenhuma.
 

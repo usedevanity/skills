@@ -339,9 +339,11 @@ function evaluate(payload, env) {
   const sid = payload.session_id || null;
   // The session's start commit (G-011), when SessionStart did not record it: the first tool call runs
   // before anything the session does, so HEAD here is still the commit the session began at.
-  if (sid && !ledger.sessionHead(root, String(sid))) {
+  if (sid && !ledger.sessionHead(root, String(sid)) && !ledger.startedUnborn(root, String(sid))) {
     const h = spawnSync('git', ['rev-parse', '--verify', '-q', 'HEAD'], { cwd: root, encoding: 'utf8', timeout: 3000 });
     // `inferred`: the trace that SessionStart did not record it, and the mark that it grants nothing.
+    // deferred: an unborn start is recorded by SessionStart only (the guard writes nothing in a repository
+    // with no commit); a session SessionStart missed there is measured from the HEAD at its Stop.
     if (h.status === 0 && h.stdout.trim()) ledger.recordSessionStart(root, String(sid), h.stdout.trim(), { inferred: true });
   }
 

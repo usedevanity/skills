@@ -4,7 +4,7 @@
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, appendFileSync, chmodSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, appendFileSync, chmodSync, rmSync, linkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -287,6 +287,19 @@ describe('the fail-first baseline is the session start, whatever the session com
     assert.equal(out && out.decision, 'block', JSON.stringify(out));
     assert.equal(ledger.read(d, 'proofs').at(-1).failed_before, false);
   });
+  test('a session started before the first commit is measured from the empty tree, whatever it committed', async () => {
+    const d = fresh(); git(d, 'init', '-q'); await startSession(d);
+    assert.equal(events(d, 'session_start').length, 1, 'the unborn start is recorded');
+    writeFileSync(join(d, 'devanity.rules.json'), JSON.stringify(MAP2));
+    mkdirSync(join(d, 'src')); writeFileSync(join(d, 'src', 'mod.js'), 'module.exports = (a, b) => a + b;\n');
+    writeFileSync(join(d, 'src', 'mod.test.js'), STEST);
+    commit(d);
+    assert.equal(await stop(d, VER2), null, 'all committed: the check fails on the empty tree and passes now');
+    const p = ledger.read(d, 'proofs').at(-1);
+    assert.equal(p.failed_before, true, JSON.stringify(p));
+    assert.equal(p.files, 3, JSON.stringify(p));
+    assert.equal(ledger.sessionHead(d, 's1', { granting: true }), null, 'an unborn start grants nothing');
+  });
   test('a file committed then restored costs nothing: the cost is the net diff from the start, as uncommitted', async () => {
     const body = 'module.exports = (a, b) => a + b;\n' + Array.from({ length: 50 }, (_, i) => `// line ${i}`).join('\n') + '\n';
     const d = await seeded(body);
@@ -321,5 +334,17 @@ describe('the session-start queue keeps what is owed within its budget (verifier
     const ctx = contextOf((await startSession(d, 's9')).stdout);
     const line = ctx.split('\n').find((l) => l.startsWith('Waiting for its launch')) || '';
     assert.ok(line.includes('/devanity go'), line);
+  });
+});
+
+describe('a second name for a protected file is judged by its inode (mutation probe on round 9)', () => {
+  test('a hard link to the rules file is blocked; a hard-linked ordinary file is not', async () => {
+    const d = await repo();
+    linkSync(join(d, 'devanity.rules.json'), join(d, 'notes.json'));
+    const r = await tryEdit(d, 'notes.json');
+    assert.equal(r.code, 2, r.stderr);
+    writeFileSync(join(d, 'readme.txt'), 'x\n'); linkSync(join(d, 'readme.txt'), join(d, 'readme2.txt'));
+    const ok = await tryEdit(d, 'readme2.txt');
+    assert.equal(ok.code, 0, ok.stderr);
   });
 });

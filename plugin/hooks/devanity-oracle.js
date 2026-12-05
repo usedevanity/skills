@@ -262,6 +262,9 @@ function changedPaths(root, head) {
     if (u.status === 0) for (const p of u.stdout.split('\0')) if (p) set.add(p);
     return [...set];
   }
+  // No start commit: every file is the change, committed by the session or not.
+  const all = git(root, ['ls-files', '--cached', '--others', '--exclude-standard', '-z']);
+  if (all.status === 0) { for (const p of all.stdout.split('\0')) if (p) set.add(p); return [...set]; }
   const s = git(root, ['status', '--porcelain=v1', '-z', '--untracked-files=all']);
   if (s.status === 0) {
     const parts = s.stdout.split('\0');
@@ -508,10 +511,13 @@ function decide(payload, env = process.env) {
   // swap the check it is measured with.
   // No start recorded means no tool call ran this session (the guard infers it on the first), so HEAD
   // has not moved and is the start.
-  const anchor = (info && ledger.sessionHead(root, sid)) || (info ? info.head : null);
+  // A session begun before the first commit is measured from the empty tree, as if nothing it
+  // committed existed; its rules are the working tree's, the pre-commit policy (greenfield floor).
+  const unborn = !!(info && info.head && ledger.startedUnborn(root, sid));
+  const anchor = unborn ? null : (info && ledger.sessionHead(root, sid)) || (info ? info.head : null);
   // The change measured is the session's, from its start commit: a session that commits before its
   // Stop is measured over what it committed too, never over an empty diff against a HEAD it moved.
-  const from = anchor || (info ? info.head : null);
+  const from = unborn ? null : anchor || (info ? info.head : null);
   const loaded = info ? declaredRules(root, anchor) : rulesMod.loadRules(root);
   const enforce = rt.guardsEnforcing(loaded, env);
   const pending = agent.pending !== undefined ? agent.pending : String(ledger.pendingDecisions(root).length);
@@ -557,7 +563,7 @@ function decide(payload, env = process.env) {
   }
 
   const baseline = from ? `${from === info.head ? 'HEAD' : 'session start'}@${from.slice(0, 12)} + tests overlay` : 'empty tree + tests overlay';
-  const frozen = info.head ? changedOldTests(root, loaded.rules, anchor || 'HEAD') : [];
+  const frozen = info.head && !unborn ? changedOldTests(root, loaded.rules, anchor || 'HEAD') : [];
   if (frozen.length) {
     const status = `NOT_VERIFIED: ${REASONS.oldTestChanged} (${frozen.join(', ')})`;
     ledger.append(root, 'proofs', { ...base, check, failed_before: null, passed_after: null, status, measured: true, reason: REASONS.oldTestChanged, paths: frozen }, sid);
