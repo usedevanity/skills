@@ -287,6 +287,18 @@ describe('the fail-first baseline is the session start, whatever the session com
     assert.equal(out && out.decision, 'block', JSON.stringify(out));
     assert.equal(ledger.read(d, 'proofs').at(-1).failed_before, false);
   });
+  test('a file committed then restored costs nothing: the cost is the net diff from the start, as uncommitted', async () => {
+    const body = 'module.exports = (a, b) => a + b;\n' + Array.from({ length: 50 }, (_, i) => `// line ${i}`).join('\n') + '\n';
+    const d = await seeded(body);
+    writeFileSync(join(d, 'src', 'mod.js'), 'module.exports = (a, b) => a - b;\n');
+    writeFileSync(join(d, 'src', 'mod.test.js'), STEST);
+    commit(d);
+    writeFileSync(join(d, 'src', 'mod.js'), body);
+    await stop(d, VER2);
+    const p = ledger.read(d, 'proofs').at(-1);
+    assert.equal(p.files, 1, JSON.stringify(p));
+    assert.equal(p.lines, 1, JSON.stringify(p));
+  });
 });
 
 describe('the session-start queue keeps what is owed within its budget (verifier on round 9)', () => {
@@ -301,5 +313,13 @@ describe('the session-start queue keeps what is owed within its budget (verifier
     assert.ok(ctx.includes('/devanity go'), 'the launch is still named, clipped');
     const cut = ledger.read(d, 'events').filter((e) => e.kind === 'inject_truncated');
     assert.ok(!cut.some((e) => e.dropped.includes('queue') || e.dropped.includes('rules')), JSON.stringify(cut));
+  });
+  test('a wide-scope launch line with a long id and long names still names /devanity go after the clip', async () => {
+    const long = 'x'.repeat(68);
+    const d = await repo({ version: 1, paths: { [`payments/${long}/refunds/**`]: { tier: 'high-risk', check: 'true' } } });
+    change(d, `payments/${long}/**`, 'refund-rounding-' + 'y'.repeat(24));
+    const ctx = contextOf((await startSession(d, 's9')).stdout);
+    const line = ctx.split('\n').find((l) => l.startsWith('Waiting for its launch')) || '';
+    assert.ok(line.includes('/devanity go'), line);
   });
 });

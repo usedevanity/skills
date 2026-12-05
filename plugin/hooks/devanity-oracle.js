@@ -247,13 +247,20 @@ function repoInfo(cwd) {
   return { root, head: head.status === 0 ? head.stdout.trim() : null };
 }
 
-// Repository-relative paths that differ from HEAD (tracked) plus untracked files; ignored files
+// Repository-relative paths that differ from `head` (tracked) plus untracked files; ignored files
 // never appear, so build output and node_modules are not overlaid.
 function changedPaths(root, head) {
   const set = new Set();
   if (head) {
     const d = git(root, ['diff', '--name-only', '-z', head]);
     if (d.status === 0) for (const p of d.stdout.split('\0')) if (p) set.add(p);
+  }
+  if (head) {
+    // Untracked files only: a tracked path differs from the start exactly when the diff above
+    // names it; git status reads against HEAD, which the session may have moved.
+    const u = git(root, ['ls-files', '--others', '--exclude-standard', '-z']);
+    if (u.status === 0) for (const p of u.stdout.split('\0')) if (p) set.add(p);
+    return [...set];
   }
   const s = git(root, ['status', '--porcelain=v1', '-z', '--untracked-files=all']);
   if (s.status === 0) {

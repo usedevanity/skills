@@ -230,7 +230,7 @@ function launch(cwd) {
 function launchLine(l) {
   if (!l || l.settled || !l.globs.length || l.loaded.errors.length) return '';
   const id = rt.clip(l.change.id, 40);
-  if (l.wide.length) return `Change ${id} declares a scope wider than a high-risk area (${rt.clip(l.wide[0].glob, 80)} over ${rt.clip(l.wide[0].area, 80)}): \`/devanity go\` refuses it until the scope names each area.`;
+  if (l.wide.length) return `\`/devanity go\` refuses change ${id} until its scope names each area: ${rt.clip(l.wide[0].glob, 80)} is wider than the high-risk area ${rt.clip(l.wide[0].area, 80)}.`;
   if (!l.areas.length) return '';
   // Every glob and area whole: `go` grants the scope as declared, so nothing it grants is hidden.
   return `\`/devanity go\` approves the scope of change ${id} in one act: ${few(l.globs, Infinity, Infinity)} (high-risk: ${few([...new Set(l.areas.map((a) => a.area))], Infinity, Infinity)}).`;
