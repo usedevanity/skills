@@ -308,6 +308,12 @@ describe('the fail-first baseline is the session start, whatever the session com
     await run(INJECT, { args: ['SessionStart'], input: JSON.stringify({ hook_event_name: 'SessionStart', session_id: 's7', cwd: d, source: 'startup' }), cwd: d, env: baseEnv({ PATH: `${bin}:${process.env.PATH}` }) });
     assert.equal(ledger.startedUnborn(d, 's7'), false, JSON.stringify(events(d, 'session_start')));
   });
+  test('a session started on an orphan branch is unborn: measured from the empty tree, whatever it committed', async () => {
+    const d = await seeded('module.exports = (a, b) => a + b;\n');
+    git(d, 'checkout', '-q', '--orphan', 'fresh');
+    await run(INJECT, { args: ['SessionStart'], input: JSON.stringify({ hook_event_name: 'SessionStart', session_id: 's8', cwd: d, source: 'startup' }), cwd: d });
+    assert.equal(ledger.startedUnborn(d, 's8'), true, JSON.stringify(events(d, 'session_start')));
+  });
   test('a file committed then restored costs nothing: the cost is the net diff from the start, as uncommitted', async () => {
     const body = 'module.exports = (a, b) => a + b;\n' + Array.from({ length: 50 }, (_, i) => `// line ${i}`).join('\n') + '\n';
     const d = await seeded(body);

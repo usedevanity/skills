@@ -192,10 +192,12 @@ function main() {
         const head = require('child_process').spawnSync('git', ['rev-parse', '--verify', '-q', 'HEAD'], { cwd, encoding: 'utf8', timeout: 3000 });
         if (head.status === 0 && head.stdout.trim()) ledger.recordSessionStart(cwd, String(payload.session_id), head.stdout.trim());
         else {
-          // Unborn only on positive evidence: git answers and no commit exists. A failure or a timeout
-          // records nothing, and the guard infers the start on the first tool call.
-          const any = require('child_process').spawnSync('git', ['rev-list', '-n', '1', '--all'], { cwd, encoding: 'utf8', timeout: 3000 });
-          if (any.status === 0 && !any.stdout.trim()) ledger.recordSessionStart(cwd, String(payload.session_id), null);
+          // Unborn only on positive evidence: HEAD names a branch that does not exist yet (a new
+          // repository or an orphan branch). A failure or a timeout records nothing, and the guard
+          // infers the start on the first tool call.
+          const sh = (a) => require('child_process').spawnSync('git', a, { cwd, encoding: 'utf8', timeout: 3000 });
+          const ref = sh(['symbolic-ref', '-q', 'HEAD']);
+          if (ref.status === 0 && ref.stdout.trim() && sh(['show-ref', '--verify', '--quiet', ref.stdout.trim()]).status === 1) ledger.recordSessionStart(cwd, String(payload.session_id), null);
         }
       } catch (e) { /* no anchor: write: oracle grants nothing this session */ }
     }
