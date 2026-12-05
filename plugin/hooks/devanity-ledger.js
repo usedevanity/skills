@@ -441,7 +441,21 @@ function cli(argv) {
   return { code: 1, out: USAGE };
 }
 
+// The commit a session started at (G-011): what the map grants by itself (`write: oracle`, the
+// declared check) is read there, never at a HEAD the session moved. Recorded once per session: a
+// resume, a compaction or a clear does not move it.
+function sessionHead(cwd, sid) {
+  if (!sid) return null;
+  const e = read(cwd, 'events').find((x) => x && x.kind === 'session_start' && x.session_id === sid && typeof x.head === 'string' && x.head);
+  return e ? e.head : null;
+}
+function recordSessionStart(cwd, sid, head) {
+  if (!sid || !head || sessionHead(cwd, sid)) return false;
+  return append(cwd, 'events', { kind: 'session_start', head }, sid);
+}
+
 module.exports = {
+  sessionHead, recordSessionStart,
   CONTRACT_PHASES, KINDS,
   DECISION_TTL_MS, append, approval, contracts, decisions, expiredContracts, humanDecisionFor, inForce, isGrant, labelOf, ledgerDir,
   openContract, openContracts, owed, pendingDecisions, prune, read, stats,

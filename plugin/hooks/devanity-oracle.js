@@ -343,13 +343,13 @@ function changeCost(root, head, rules, paths) {
 // Tests that existed at HEAD are frozen (A1.1): the overlay lets a NEW test fail on HEAD, but an
 // OLD test edited (or deleted) to match the change is a contract question, not a proof. The
 // changed test paths present in HEAD, minus those a human decision already covers.
-function changedOldTests(root, rules) {
+function changedOldTests(root, rules, head = 'HEAD') {
   // Without rename detection a `git mv` shows its source as deleted; `changedPaths` would list only
   // the destination, and the HEAD test that left the tree would never be seen.
-  const d = git(root, ['diff', '--name-only', '-z', '--no-renames', 'HEAD']);
+  const d = git(root, ['diff', '--name-only', '-z', '--no-renames', head]);
   if (d.status !== 0) return [];
   return [...new Set(d.stdout.split('\0').filter(Boolean))].filter((rel) => rulesMod.isTestPath(rules, rel)
-    && git(root, ['cat-file', '-e', `HEAD:${rel}`]).status === 0
+    && git(root, ['cat-file', '-e', `${head}:${rel}`]).status === 0
     && !ledger.humanDecisionFor(root, rel, rulesMod.globToRegExp));
 }
 
@@ -495,7 +495,10 @@ function decide(payload, env = process.env) {
   const agentStatus = String(agent.status || '').trim();
   // The whole judgment (enforcing or not, the test overlay, the check) comes from the rules a human
   // reviewed: HEAD's, or the working tree's before the first commit.
-  const loaded = info ? declaredRules(root, info.head) : rulesMod.loadRules(root);
+  // Read at the session's start commit when one is recorded (G-011): a commit the session made cannot
+  // swap the check it is measured with.
+  const anchor = (info && ledger.sessionHead(root, sid)) || (info ? info.head : null);
+  const loaded = info ? declaredRules(root, anchor) : rulesMod.loadRules(root);
   const enforce = rt.guardsEnforcing(loaded, env);
   const pending = agent.pending !== undefined ? agent.pending : String(ledger.pendingDecisions(root).length);
   // A proof without a `contract` field links to the contract declared in the same message.
@@ -540,7 +543,7 @@ function decide(payload, env = process.env) {
   }
 
   const baseline = info.head ? `HEAD@${info.head.slice(0, 12)} + tests overlay` : 'empty tree + tests overlay';
-  const frozen = info.head ? changedOldTests(root, loaded.rules) : [];
+  const frozen = info.head ? changedOldTests(root, loaded.rules, anchor || 'HEAD') : [];
   if (frozen.length) {
     const status = `NOT_VERIFIED: ${REASONS.oldTestChanged} (${frozen.join(', ')})`;
     ledger.append(root, 'proofs', { ...base, check, failed_before: null, passed_after: null, status, measured: true, reason: REASONS.oldTestChanged, paths: frozen }, sid);

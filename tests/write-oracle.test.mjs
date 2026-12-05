@@ -50,8 +50,13 @@ function repo(map = MAP, { committed = true } = {}) {
   writeFileSync(join(d, 'billing', 'mod.test.js'), TEST);
   writeFileSync(join(d, 'ops', 'x.py'), 'a\n');
   writeFileSync(join(d, 'src', 'x.py'), 'a\n');
-  if (committed) commit(d);
+  if (committed) { commit(d); started(d); }
   return d;
+}
+// The session starts after the commit: its start HEAD is the commit write: oracle is read at (G-011).
+const INJECT = join(hooksDir, 'devanity-inject.js');
+function started(d, sid = 's1', source = 'startup') {
+  spawnSync(process.execPath, [INJECT, 'SessionStart'], { cwd: d, input: JSON.stringify({ hook_event_name: 'SessionStart', session_id: sid, cwd: d, source }), encoding: 'utf8', env: { ...process.env, HOME: temp, CLAUDE_CONFIG_DIR: join(temp, 'cfg-start') } });
 }
 function baseEnv(extra = {}) {
   const env = { ...process.env };
@@ -209,7 +214,9 @@ describe('write: oracle — only what is at HEAD counts (S6)', () => {
     assert.equal(r.code, 2);
     assert.ok(r.stderr.includes('/devanity allow billing/**'), r.stderr);
     commit(d);
-    assert.equal((await tryEdit(d, 'billing/mod.js')).code, 0, 'committed (reviewed), it counts');
+    assert.equal((await tryEdit(d, 'billing/mod.js')).code, 2, 'committed by this session, it does not count (G-011)');
+    started(d, 's9');
+    assert.equal((await tryEdit(d, 'billing/mod.js', undefined, 's9')).code, 0, 'a session that starts after the commit reads it');
   });
 
   test('before the first commit there is no HEAD to read it from; revoked in the working tree, the stricter reading wins', async () => {
@@ -272,5 +279,31 @@ describe('write: oracle — what the branch review found (G-005, G-008)', () => 
     assert.equal(await stop(d, 'Refactored.', { stop_hook_active: true }), null);
     assert.equal(events(d, 'proof_owed').length, 0);
     assert.equal((await stop(d, 'Refactored.')).decision, 'block', 'the debt is still owed on the next stop');
+  });
+});
+
+describe('write: oracle is read at the session\'s start commit, never at a HEAD the session moved (G-011)', () => {
+  const PLAIN = { version: 1, paths: { 'billing/**': { tier: 'high-risk', check: CHECK } } };
+  const commitMap = (d, map) => { writeFileSync(join(d, 'devanity.rules.json'), JSON.stringify(map)); commit(d); };
+
+  test('a session that commits the opt-in itself is not granted by it', async () => {
+    const d = repo(PLAIN);
+    commitMap(d, MAP);
+    assert.equal((await tryEdit(d, 'billing/mod.js')).code, 2);
+    started(d, 's1', 'resume');
+    assert.equal((await tryEdit(d, 'billing/mod.js')).code, 2, 'a resume does not move the anchor');
+    assert.equal((await tryEdit(d, 'billing/mod.js', undefined, 's2')).code, 2, 'a session never started is granted nothing');
+    started(d, 's3');
+    assert.equal((await tryEdit(d, 'billing/mod.js', undefined, 's3')).code, 0, 'a session that starts after the reviewed commit is');
+  });
+
+  test('the Stop measures the check declared at the start, whatever the session committed since', async () => {
+    const d = repo();
+    await tryEdit(d, 'billing/mod.js');
+    write(d, 'billing/mod.js', BROKEN);
+    commitMap(d, { ...MAP, paths: { ...MAP.paths, 'billing/**': { ...MAP.paths['billing/**'], check: 'node -e 0' } } });
+    const out = await stop(d, proof({ check: 'node -e 0', failed_before: 'n/a', passed_after: 'yes', probes: '0/0', status: 'VERIFIED', pending: 0 }));
+    assert.equal(out && out.decision, 'block', JSON.stringify(out));
+    assert.ok(out.reason.includes(CHECK), out.reason);
   });
 });

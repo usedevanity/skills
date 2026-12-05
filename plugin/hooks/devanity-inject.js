@@ -182,6 +182,13 @@ function main() {
       // the event as argv[2] so this path is rarely reached.
       event = process.argv[2] === 'SessionStart' ? 'SessionStart' : 'SubagentStart';
     }
+    if (event === 'SessionStart' && payload.session_id) {
+      try {
+        const cwd = payload.cwd || process.cwd();
+        const head = require('child_process').spawnSync('git', ['rev-parse', '--verify', '-q', 'HEAD'], { cwd, encoding: 'utf8', timeout: 3000 });
+        if (head.status === 0 && head.stdout.trim()) ledger.recordSessionStart(cwd, String(payload.session_id), head.stdout.trim());
+      } catch (e) { /* no anchor: write: oracle grants nothing this session */ }
+    }
     let context = '';
     try { context = contextFor(payload); } catch (e) { context = rt.FALLBACK_KERNEL; }
     rt.emit(event, context);

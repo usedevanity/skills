@@ -273,13 +273,16 @@ function scopeMessage(tool, rel, ceiling, via, launch) {
 // human revoking it locally is heard at once), and it holds only while every test that existed at
 // HEAD is as it was (or its edit has a human decision). Null: no oracle here. {frozen}: an oracle,
 // standing down. {glob, check}: the write goes through and owes its proof to the Stop hook.
-function oracleGrant(root, rule, rel, memo) {
+function oracleGrant(root, rule, rel, memo, sid) {
   if (rule.builtin || rule.write !== 'oracle' || !rule.check) return null;
   if (!memo.read) {
-    memo.read = true;   // HEAD's map and the changed tests are read once per call, and only here
+    // Read once per call, and only here, at the commit the session started at (G-011): a session
+    // that commits the opt-in itself is not granted by it; one with no recorded start, by nothing.
+    memo.read = true;
     const info = oracle.repoInfo(root);
-    const reviewed = info && info.head ? oracle.declaredRules(info.root, info.head) : null;
-    if (reviewed && !reviewed.errors.length) { memo.rules = reviewed.rules; memo.frozen = oracle.changedOldTests(info.root, reviewed.rules); memo.info = info; }
+    const anchor = info ? ledger.sessionHead(info.root, sid) : null;
+    const reviewed = anchor ? oracle.declaredRules(info.root, anchor) : null;
+    if (reviewed && !reviewed.errors.length) { memo.rules = reviewed.rules; memo.frozen = oracle.changedOldTests(info.root, reviewed.rules, anchor); memo.info = { ...info, head: anchor }; }
   }
   if (!memo.rules) return null;
   const at = rules.ruleFor(memo.rules, rel);
@@ -401,7 +404,7 @@ function evaluate(payload, env) {
     }
     const rule = ruleWithProtected(loaded, rel);
     if (rule.tier !== 'high-risk') return;
-    const byOracle = oracleGrant(root, rule, rel, memo);
+    const byOracle = oracleGrant(root, rule, rel, memo, payload.session_id ? String(payload.session_id) : null);
     if (byOracle && byOracle.glob) { granted.push({ path: rel, ...byOracle }); return; }
     findings.push({
       message: pathMessage(tool, rel, rule, via, launchFor(rel), byOracle ? byOracle.frozen : null),
