@@ -65,7 +65,7 @@ Deep (high-risk domain) · check: `pnpm test --filter auth` → 12 passed, no si
 ### Decisions
 - **[DECIDE][blocking][G-003][acceptance] Accept the delete gate's residual risk once tested?**
   - axis: auth × gate-residual-risk
-  - rule: a permission gate is done when its allow and deny cases are tested; whether its callers reach it is left to review.
+  - rule: a permission gate whose allow and deny cases are tested ships with its caller-coverage risk accepted until a caller-sweep check exists, review being the compensating control.
   - derivation: none applies.
   - context: high-risk class, guarded today only by human review · anchors G-001
   - options: decline → BLOCK stays; also decides that the next gate in `src/auth` needs a caller-sweep test before it ships · accept → PASS_WITH_ACCEPTED_RISK once tested, with who, what, why, expiry and any compensating control recorded; also decides that `canArchive` ships on its allow/deny tests alone.

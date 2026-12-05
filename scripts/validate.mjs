@@ -119,14 +119,20 @@ export function checkRootDecisions(text) {
   const errors = [];
   const lines = text.replace(/\r\n?/g, '\n').split('\n');
   for (let i = 0; i < lines.length; i++) {
-    const m = /^- \*\*\[DECIDE\]\[(?:blocking|provisional)\]\[([^\]]+)\]\[[^\]]+\] (.*)\*\*\s*$/.exec(lines[i]);
+    const m = /^- \*\*\[DECIDE\]\[(?:blocking|provisional)\]\[([^\]]+)\]\[([^\]]+)\] (.*)\*\*\s*$/.exec(lines[i]);
     if (!m) continue;
     const nested = [];
     for (let j = i + 1; j < lines.length && /^\s+- /.test(lines[j]); j++) nested.push(lines[j].trim());
     const field = (f) => nested.find((l) => l.startsWith(`- ${f}:`))?.slice(f.length + 3).trim() ?? '';
-    if (HUMAN_ACT.test(field('rule'))) errors.push(`example decision "${m[2]}" (${m[1]}) has a rule that creates a future human act or restates the guard: a root rule removes questions (a permission is \`allow\`/\`go\`, never a decision)`);
+    const [, id, kind, title] = m;
+    if (HUMAN_ACT.test(field('rule'))) errors.push(`example decision "${title}" (${id}) has a rule that creates a future human act or restates the guard: a root rule removes questions (a permission is \`allow\`/\`go\`, never a decision)`);
+    // G-009: an acceptance is the human taking on a risk now, so its rule names the risk accepted and when the acceptance ends.
+    if (kind === 'acceptance') {
+      if (!/\baccept(?:s|ed)\b/i.test(field('rule'))) errors.push(`example acceptance "${title}" (${id}) names no accepted risk in its rule (\`<risk> is accepted …\`)`);
+      else if (!/\b(?:until|expires?|expiry|through)\b/i.test(field('rule'))) errors.push(`example acceptance "${title}" (${id}) has no expiry in its rule (\`… until <date or condition>\`)`);
+    }
     for (const opt of field('options').split(' · ').filter(Boolean)) {
-      if (!/\balso decides\b/.test(opt)) errors.push(`example decision "${m[2]}" (${m[1]}): option "${opt.split(/\s+→/)[0].trim()}" names no other case it decides (\`; also decides <case>\`)`);
+      if (!/\balso decides\b/.test(opt)) errors.push(`example decision "${title}" (${id}): option "${opt.split(/\s+→/)[0].trim()}" names no other case it decides (\`; also decides <case>\`)`);
     }
   }
   return errors;

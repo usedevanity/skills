@@ -15,8 +15,8 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const unit = join(root, 'plugin', 'skills', 'devanity');
 const failsWith = (errors, fragment) => assert.ok(errors.some((e) => e.includes(fragment)), `expected "${fragment}" in: ${errors.join('; ')}`);
 
-const decision = ({ rule = 'money is integer cents.', options = 'enforce → a lint gate; also decides the next float literal in `src/payments` · demote → guidance only; also decides that a float total ships' } = {}) =>
-  ['- **[DECIDE][blocking][G-004][rule] Is "money integers" a contract?**', '  - axis: payments × money-representation', `  - rule: ${rule}`, '  - derivation: none applies.',
+const decision = ({ rule = 'money is integer cents.', options = 'enforce → a lint gate; also decides the next float literal in `src/payments` · demote → guidance only; also decides that a float total ships', kind = 'rule' } = {}) =>
+  [`- **[DECIDE][blocking][G-004][${kind}] Is "money integers" a contract?**`, '  - axis: payments × money-representation', `  - rule: ${rule}`, '  - derivation: none applies.',
     '  - context: prose only · anchors G-002', `  - options: ${options}`, '  - recommendation: enforce, p=0.7', '  - if undecided: re-surfaces.', ''].join('\n');
 
 const finding = ({ skip = true, keyLast = true } = {}) => {
@@ -35,6 +35,16 @@ describe('root decisions: options as cases, a rule that removes questions', () =
   test('a rule that restates the guard or creates a future human act is no root rule', () => {
     for (const rule of ['a write under `src/payments/**` needs a recorded human decision.', 'a permission gate ships with a recorded acceptance of the residual risk.', 'billing changes need approval first.', 'run `/devanity allow` before editing billing.'])
       failsWith(checkRootDecisions(decision({ rule })), 'creates a future human act');
+  });
+
+  test('G-009: an acceptance rule states the risk it accepts and when that ends; it is still no toll', () => {
+    for (const rule of ['a tested permission gate\'s residual caller-coverage risk is accepted until 2027-06-30, with review as the compensating control.',
+      'running fetched PR code without isolation is accepted for read-only checks; the acceptance expires on 2027-01-31.'])
+      assert.deepEqual(checkRootDecisions(decision({ rule, kind: 'acceptance' })), [], rule);
+    failsWith(checkRootDecisions(decision({ rule: 'a permission gate is done when its allow and deny cases are tested.', kind: 'acceptance' })), 'names no accepted risk');
+    failsWith(checkRootDecisions(decision({ rule: 'the residual caller-coverage risk of a tested gate is accepted.', kind: 'acceptance' })), 'no expiry');
+    failsWith(checkRootDecisions(decision({ rule: 'every gate ships with a recorded acceptance of its residual risk until 2027-06-30.', kind: 'acceptance' })), 'creates a future human act');
+    assert.deepEqual(checkRootDecisions(decision()), [], 'other kinds owe no expiry');
   });
 
   test('a dormant one-liner has neither, and is not judged', () => {
