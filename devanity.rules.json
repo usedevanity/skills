@@ -42,7 +42,7 @@
       "invariants": [
         "failure paths allow and leave a trace",
         "only /devanity decide writes by: human",
-        "the oracle runs only checks declared at HEAD",
+        "the oracle runs only checks declared at the session's start commit",
         {
           "id": "P-001",
           "rule": "aprovar o contrato de uma mudança autoriza a escrita em todo o escopo que ele declara, inclusive alto risco sem oráculo, enquanto a mudança estiver aberta.",
@@ -57,6 +57,14 @@
           "kind": "rule",
           "from": [
             "G-003"
+          ]
+        },
+        {
+          "id": "P-003",
+          "rule": "write authority read from git comes from a commit that existed before the session began; nothing the session commits widens what it may write.",
+          "kind": "design",
+          "from": [
+            "G-011"
           ]
         }
       ]

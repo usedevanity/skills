@@ -2,13 +2,13 @@
 
 Load: `reference/vocabulary.md`, `reference/quality.md`, `reference/baseline.md`; `reference/claude-code.md` and `reference/adjudication.md` for an ambiguous reference and the self-review.
 
-Fix one approved unit at a time, on the ladder (`reference/quality.md`): a finding, or one instruction surface. The words after `improve` are the reference; with none, ask. When the human typed `improve <ref>`, that is the approval for that one unit; when you routed here yourself, state how you read the reference and ask before any write. Either way, four exceptions stop for a decision with the proposed patch: the high-risk class (kernel rung 4), a trade, a new dependency, or a hook or CI change.
+Fix one approved unit at a time, on the ladder (`reference/quality.md`): a finding, or one instruction surface. The reference is the finding or surface the request names (`/devanity fix G-001 and G-003`); with none, ask. When the human named the unit, that is the approval for that one unit; when you routed here yourself, state how you read the reference and ask before any write. Either way, four exceptions stop with the proposed patch: the high-risk class (kernel rung 4: a permission, `/devanity allow <glob>` or the change's `/devanity go`, never a decision), a trade, a new dependency, or a hook or CI change.
 
 Several references in one invocation (`improve G-001 G-004`, or "the required fixes" of this session's last review: its open P0/P1, never its P2/P3) are several units, run in severity order, each with its own oracle. A unit that hits an exception stops alone; the rest proceed.
 
 ## Resolve
 
-A path to an instruction surface, not a Key, makes that one file the unit: run the instruction syndromes on it (`reference/quality.md`) and apply its dominant fixes inside it. A fix that must write a second file is not this unit: audit it and improve the resulting Key. A path absent from disk is a unit only as the missing home a finding's `fix:` names (`modes/audit.md`, Instruction surfaces): `improve <path>` creates that file with exactly the rules the finding lists, which is propagation, never an empty axis (`reference/quality.md`, Basis-form). No such finding this session → ask.
+A path to an instruction surface, not a Key, makes that one file the unit: run the instruction syndromes on it (`reference/quality.md`) and apply its dominant fixes inside it. A fix that must write a second file is not this unit: audit it and improve the resulting Key. A path absent from disk is a unit only as the missing home a finding's `fix:` names (`modes/audit.md`, Instruction surfaces): a request naming that path creates that file with exactly the rules the finding lists, which is propagation, never an empty axis (`reference/quality.md`, Basis-form). No such finding this session → ask.
 
 1. **Find the Key.** A `G-###` in this session's findings → its Key. A full Key resolves on its own, because it carries its path. An unambiguous suffix of a Key → resolve it against this session's findings. Several matches → list them and ask. No match (always the case in a fresh session) → ask for the full Key. A stale or cross-session alias → ask, or re-run the diagnostic. Parse the Key right to left: the last segment is the rule, then the dimension, and the rest splits at its first colon into path and symbol. Fewer than four segments, or a dimension not in `reference/quality.md` → the Key is malformed: ask.
 2. **Locate.** Read the path and find the symbol. If either is gone, stop and ask: a vanished file is not a fixed finding. The exception is a Key whose path is the missing home its finding's `fix:` names: that path is the target, with no symbol to find.
@@ -54,20 +54,14 @@ Every applied unit ends with the kernel's `devanity-proof` block, which also ope
 
 ## Example
 
-Fixing G-001 from the audit example. It alters what a billing path returns, so the invocation first proposes:
+`/devanity fix G-001` from the audit example. It writes under `src/payments/**`, a high-risk path: that needs a permission, not a decision, so the invocation proposes the patch and stops with the line to type:
 
 ```md
-- **[DECIDE][blocking][G-005][acceptance] Authorize the cents fix to `sumLineItems`?**
-  - axis: payments × write-authority
-  - rule: a write under `src/payments/**` needs a recorded human decision.
-  - derivation: tried the ledger: no human decision covers `src/payments/**` in this change.
-  - context: G-001's fix alters billing arithmetic (high-risk class) · anchors G-001
-  - options: authorize → the oracle-first sequence runs and the fix applies · decline → the patch stays a proposal · test only → land the oracle, leave the arithmetic.
-  - recommendation: authorize, p=0.9; the failing case is known.
-  - if undecided: nothing is written; G-001 re-fires on the next audit.
+G-001 writes `src/payments/totals.ts` and its new test (high-risk: payments). The patch is above; nothing is written.
+Permit it with `/devanity allow src/payments/**`, or approve the open change's whole scope with `/devanity go`.
 ```
 
-Once authorized:
+Once permitted:
 
 ````md
 ### Finding fixed [G-001] (Key: src/payments/totals.ts:sumLineItems:verification-loop:float-money)

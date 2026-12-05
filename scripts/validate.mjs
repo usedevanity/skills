@@ -34,7 +34,7 @@ const parseFrontmatter = (text) => {
 // Every unit's SKILL.md is an always-on kernel: it is injected into every session, compaction and
 // subagent, so its cost is paid on every turn, not once per invocation. It is held at ~1.8k tokens
 // (well under the 5,000 tokens compaction re-attaches); depth belongs in modes/ and reference/.
-export const KERNEL_TOKEN_CAP = 1800;
+export const KERNEL_TOKEN_CAP = 1750; // 1800 until FASE-B slice 4 moved four mode rows behind the one entry (kernel ~1715)
 // An approximation: ~4 chars/token holds for prose, but a typographic character (—, →, ≥, ·) is
 // usually a whole token on its own, so those count 1:1 instead of 1/4.
 const estimateTokens = (s) => {
@@ -49,7 +49,7 @@ const estimateTokens = (s) => {
 // counts stayed green throughout. The honest mechanism is a ratchet, not a cap: the budget sits at
 // the last deliberate size, and the PR that grows the skill raises it in the same diff — growth
 // stays possible and stops being free. Lowering it after a trim is the same deliberate act.
-export const SKILL_TOTAL_BUDGETS = { devanity: 138800 }; // bytes, every file under skills/<name>/: 105176 after the C1 rewrite (205345 with the moved subtrees before it); 114485 after phase V3/V4 (docs merged into audit and improve, the §0.6 fixes, the outer loop in init, audit, debt and improve: +9% over 104907); 124139 after the V acceptance-review fixes (init report template and CI toolchain, the instruction-scope audit example, missing-home improve, debt's unmeasured lane: +7% over 116139); 128574 after A0.4 (the measured subagent facts in reference/claude-code.md: +0.5% over 127898); 132650 after A2/A3 (principles and the entropy ratchet in rules.schema.json, the derivation line in the vocabulary and the five examples, debt's principle lane: +3.2% over 128574), +3% headroom; 137943 after the decision loop as rules (provisional decisions, axis and rule in the block, the axes table in plan, the principle lane in debt: +1% over 136547), +0.2% headroom; 138490 after the instructions audit (the core route in plan and architect, the README's skill-only scope, the mode verbs and the proof gate stated as the code has them, quality.md loaded by debt and init, the verdict order as severity order: +0.3% over 138155), +0.2% headroom
+export const SKILL_TOTAL_BUDGETS = { devanity: 145600 }; // bytes, every file under skills/<name>/: 105176 after the C1 rewrite (205345 with the moved subtrees before it); 114485 after phase V3/V4 (docs merged into audit and improve, the §0.6 fixes, the outer loop in init, audit, debt and improve: +9% over 104907); 124139 after the V acceptance-review fixes (init report template and CI toolchain, the instruction-scope audit example, missing-home improve, debt's unmeasured lane: +7% over 116139); 128574 after A0.4 (the measured subagent facts in reference/claude-code.md: +0.5% over 127898); 132650 after A2/A3 (principles and the entropy ratchet in rules.schema.json, the derivation line in the vocabulary and the five examples, debt's principle lane: +3.2% over 128574), +3% headroom; 137943 after the decision loop as rules (provisional decisions, axis and rule in the block, the axes table in plan, the principle lane in debt: +1% over 136547), +0.2% headroom; 138490 after the instructions audit (the core route in plan and architect, the README's skill-only scope, the mode verbs and the proof gate stated as the code has them, quality.md loaded by debt and init, the verdict order as severity order: +0.3% over 138155), +0.2% headroom; 141216 after the one entry (FASE-B slice 4: modes/lead.md, the route; go in the README and the schema's write field: +2% over 138490), +0.3% headroom; 142525 after slice 5 (options as cases, `if skipped:` in every full finding, the permission examples that were decisions: +0.9%), +0.3% headroom; 143256 after slice 6 (review's defect pass and its Coverage field: +0.5%), +0.3% headroom; 144194 after slice 7 (the order of drivers: mined in audit and init, `kind: order` in the schema and the vocabulary: +0.7%), +0.3% headroom; 145186 after the round-9 review (audit proposes `write: oracle` on mutant evidence, debt's repeated-permission lane, G-009's acceptance form: +0.4%), +0.3% headroom
 export function checkSkillTotal(skillsDir, budgets) {
   const errors = [];
   const sizeOf = (d) => readdirSync(d).reduce((n, f) => {
@@ -94,6 +94,81 @@ export function checkDecisionExamples(text) {
     if (m[1] === 'blocking' && !has('if undecided')) missing.push('if undecided');
     if (m[1] === 'provisional' && !has('acted')) missing.push('acted');
     if (missing.length) errors.push(`example decision "${m[3]}" (${m[2]}) lacks ${missing.join(', ')}`);
+  }
+  return errors;
+}
+
+// Root decisions (FASE-B §3.5, B-6): in an example the model copies, a blocking or provisional
+// decision states each option as cases (`A → consequence; also decides <another concrete case>`), and
+// its rule removes future questions: one that restates the guard or creates a future human act (an
+// approval, a recorded decision or acceptance, a typed act) is a permission or a toll, not a rule.
+// deferred: a phrase list, not understanding: a paraphrase outside it passes, and review and the
+// verifier judge the rest; revisit when a live run shows one through.
+const HUMAN_ACT = new RegExp([
+  String.raw`\bhuman (?:decision|approval|sign|review|permission|act)`,
+  String.raw`\bapprov(?:e|es|ed|al)\b`,
+  String.raw`\bsign(?:s|ed)?[- ]off\b`,
+  String.raw`\b(?:recorded|logged|written) (?:\w+ )?(?:decision|acceptance)\b`,
+  String.raw`\b(?:decision|acceptance) is (?:recorded|logged)\b`,
+  String.raw`\bask(?:s|ed)? (?:the|a|an) [\w-]+ (?:before|first)\b`,
+  String.raw`\buntil (?:someone|somebody|a human|a maintainer|the [\w-]+|an? [\w-]+) (?:allows|approves|decides|grants|signs)`,
+  String.raw`\bauthori[sz]ed by\b`,
+  String.raw`(?:^|[\s\x60(])\/[\w:-]+ (?:allow|decide|go|accept)\b`,
+].join('|'), 'i');
+const DECIDE_KINDS = ['rule', 'trade', 'acceptance', 'scope', 'design'];
+// "accepted" not negated within the three words before it in its clause (the reading
+// evals/harness/run.py claims_verified gives a claim): "isn't accepted", "not yet accepted" and
+// "no risk is accepted" name no accepted risk.
+const NEGATIONS = new Set(['not', 'no', 'never', 'nor', 'cannot']);
+function acceptsRisk(rule) {
+  for (const m of rule.matchAll(/\baccepted\b/gi)) {
+    const clause = rule.slice(0, m.index).split(/[.;:]/).pop();
+    const before = (clause.toLowerCase().replace(/\u2019/g, "'").match(/[\w']+/g) || []).slice(-3);
+    if (!before.some((w) => NEGATIONS.has(w) || w.endsWith("n't"))) return true;
+  }
+  return false;
+}
+export function checkRootDecisions(text) {
+  const errors = [];
+  const lines = text.replace(/\r\n?/g, '\n').split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const m = /^- \*\*\[DECIDE\]\[(?:blocking|provisional)\]\[([^\]]+)\]\[([^\]]+)\] (.*)\*\*\s*$/.exec(lines[i]);
+    if (!m) continue;
+    const nested = [];
+    for (let j = i + 1; j < lines.length && /^\s+- /.test(lines[j]); j++) nested.push(lines[j].trim());
+    const field = (f) => nested.find((l) => l.startsWith(`- ${f}:`))?.slice(f.length + 3).trim() ?? '';
+    const [, id, rawKind, title] = m;
+    const kind = rawKind.trim().toLowerCase();
+    if (!DECIDE_KINDS.includes(kind)) errors.push(`example decision "${title}" (${id}) has unknown kind "${rawKind}" (${DECIDE_KINDS.join(' | ')})`);
+    if (HUMAN_ACT.test(field('rule'))) errors.push(`example decision "${title}" (${id}) has a rule that creates a future human act or restates the guard: a root rule removes questions (a permission is \`allow\`/\`go\`, never a decision)`);
+    // G-009: an acceptance is the human taking on a risk now, so its rule names the risk accepted and when the acceptance ends.
+    // deferred: words, not meaning: "accepted until the lock frees", a negation outside the list ("none of", "nobody") or more than three words back passes; review and the verifier judge the sense; revisit when a live run shows one through.
+    if (kind === 'acceptance') {
+      if (!acceptsRisk(field('rule'))) errors.push(`example acceptance "${title}" (${id}) names no accepted risk in its rule (\`<risk> is accepted …\`)`);
+      else if (!/\b(?:until|expires?|expiry)\b/i.test(field('rule'))) errors.push(`example acceptance "${title}" (${id}) has no expiry in its rule (\`… until <date or condition>\`)`);
+    }
+    for (const opt of field('options').split(' · ').filter(Boolean)) {
+      if (!/\balso decides\b/.test(opt)) errors.push(`example decision "${title}" (${id}): option "${opt.split(/\s+→/)[0].trim()}" names no other case it decides (\`; also decides <case>\`)`);
+    }
+  }
+  return errors;
+}
+
+// Findings read as sentences first, the machine line last (FASE-B §3.6, B-7): a full finding says
+// what it is (title), the problem (why), the fix, and what happens if it is skipped; its Key closes it.
+export function checkFindingExamples(text) {
+  const errors = [];
+  const lines = text.replace(/\r\n?/g, '\n').split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const m = /^(\s*)- \*\*\[P[0-3]\]\[[^\]]+\]\[([^\]]+)\][^*]*\] (.*)\*\*\s*$/.exec(lines[i]);
+    if (!m) continue;
+    const fields = [];
+    for (let j = i + 1; j < lines.length && lines[j].search(/\S/) > m[1].length && /^\s+- /.test(lines[j]); j++) {
+      const f = /^\s+- (fix|why|if skipped|basis|Key):/.exec(lines[j]);
+      if (f) fields.push(f[1]);
+    }
+    if (!fields.includes('if skipped')) errors.push(`example finding "${m[3]}" (${m[2]}) lacks if skipped (what happens if it is not fixed)`);
+    if (fields.length && fields[fields.length - 1] !== 'Key') errors.push(`example finding "${m[3]}" (${m[2]}): Key is not its last field (sentences first, the machine line last)`);
   }
   return errors;
 }
@@ -204,17 +279,25 @@ export function validate(skillsDir) {
       });
     }
 
-    // 3. Contract agreement: the exposed mode set (modes/*.md ∪ routing-table verbs, see modeSet)
-    //    === modes declared in argument-hint. A verb the hint promises must have a file or a route;
-    //    a file or route the hint hides is dead.
+    // 3. Contract agreement, as reachability (FASE-B B-1): a verb the argument-hint promises (its
+    //    first `a|b|…` group, else its first word that is no `[placeholder]`) must have a file or a route; a mode must be
+    //    reachable — typed in the hint, named by SKILL.md, or named by a mode SKILL.md names. One
+    //    entry routes, so the hint types only what cannot be inferred; a mode nobody reaches is dead.
     const modesDir = join(root, 'modes');
     const modes = modeSet(root, raw, err, skill);
     if (existsSync(modesDir)) {
-      const fileModes = [...modes].sort();
-      const hint = fm?.['argument-hint']?.match(/([a-z|]+)/)?.[1] ?? '';
-      const hintModes = hint.split('|').filter(Boolean).sort();
-      if (hintModes.length && fileModes.join(',') !== hintModes.join(',')) {
-        err(skill, `modes (${fileModes.join(',')}) != argument-hint (${hintModes.join(',')})`);
+      const h = (fm?.['argument-hint'] ?? '').replace(/\[[a-z ]+\]/g, ' '); // placeholders ([goal], [args]) are no verbs
+      const hintModes = (h.match(/[a-z]+(?:\|[a-z]+)+/)?.[0] ?? h.match(/[a-z]+/)?.[0] ?? '').split('|').filter(Boolean);
+      for (const v of hintModes) if (!modes.has(v)) err(skill, `argument-hint promises "${v}" but no modes/${v}.md or route exists (modes != argument-hint)`);
+      const named = (text) => new Set([...stripFences(text).matchAll(/`modes\/([a-z][a-z-]*)\.md`/g)].map((m) => m[1]));
+      const reach = new Set([...hintModes, ...named(raw)]);
+      for (const m of [...reach]) if (existsSync(join(modesDir, `${m}.md`))) for (const n of named(readFileSync(join(modesDir, `${m}.md`), 'utf8'))) reach.add(n);
+      for (const m of [...modes].sort()) if (hintModes.length && !reach.has(m)) err(skill, `mode "${m}" is unreachable: not typed in argument-hint, not named by SKILL.md or by a mode it names`);
+      // A mode the hint does not type is reached through the route: an example that types it teaches a verb that is gone.
+      for (const file of hintModes.length ? [...scanFiles, join(root, 'README.md')].filter(existsSync) : []) {
+        for (const t of readFileSync(file, 'utf8').matchAll(new RegExp(`(?:^|[\\s\x60>*(])/${skill}(?::${skill})?\\s+([a-z][a-z-]*)`, 'gm'))) {
+          if (modes.has(t[1]) && !hintModes.includes(t[1])) err(skill, `${file.slice(root.length + 1)}: \`/${skill} ${t[1]}\` types a mode the argument-hint does not; write the request as a goal (\`/${skill} fix G-001\`)`);
+        }
       }
     }
 
@@ -248,7 +331,8 @@ export function validate(skillsDir) {
     // 4b. Worked examples match the Decision template (checkDecisionExamples).
     if (existsSync(modesDir)) {
       for (const file of readdirSync(modesDir).filter((f) => f.endsWith('.md'))) {
-        for (const e of checkDecisionExamples(readFileSync(join(modesDir, file), 'utf8'))) err(skill, `modes/${file} ${e}`);
+        const text = readFileSync(join(modesDir, file), 'utf8');
+        for (const e of [...checkDecisionExamples(text), ...checkRootDecisions(text), ...checkFindingExamples(text)]) err(skill, `modes/${file} ${e}`);
       }
     }
 
@@ -310,7 +394,7 @@ export function checkRepository(root) {
     fail(`plugin/skills/ must be the deliberate capability set (${expectedSkills.join(', ')}); found: ${skillDirs.join(', ')}`);
   }
   // One flat file per verb, the set the kernel's routing table and argument-hint promise.
-  const expectedModes = ['architect.md', 'audit.md', 'debt.md', 'improve.md', 'init.md', 'plan.md', 'review.md'];
+  const expectedModes = ['architect.md', 'audit.md', 'debt.md', 'improve.md', 'init.md', 'lead.md', 'plan.md', 'review.md'];
   const modeEntries = existsSync(join(root, 'plugin/skills/devanity/modes')) ? readdirSync(join(root, 'plugin/skills/devanity/modes')).sort() : [];
   if (modeEntries.join(',') !== expectedModes.join(',')) {
     fail(`plugin/skills/devanity/modes must be the deliberate mode set (${expectedModes.join(', ')}); found: ${modeEntries.join(', ')}`);

@@ -38,7 +38,7 @@ Install it once; the kernel applies to every coding turn without being invoked. 
 
 Below rung 3 it writes the minimum that works (what exists here → stdlib → platform → installed dependency → one line). Decisions a reviewer can flip in one line are taken with a stated default; human-owned ones reversible before merge are taken on the recommendation and marked `[DECIDE][provisional]` for the review; high-risk or irreversible ones become a `[DECIDE][blocking]` and stop the dependent slice, not the session. "Verified" exists only inside a `devanity-proof` block filled with what was actually run.
 
-The verbs are for the moments that need a procedure:
+One entry: `/devanity` alone, or `/devanity <goal>`, reads the situation and stops at the first rung that holds: what is owed (with the line to type), the open change at its phase, unreviewed work to review, the goal at the depth it needs, else it asks the goal. The verbs below override the depth it would pick:
 
 | What you need | Use |
 | --- | --- |
@@ -46,11 +46,11 @@ The verbs are for the moments that need a procedure:
 | Make or revise a material architecture decision | `/devanity architect <drivers>` |
 | Review the current diff before it lands | `/devanity review [path]` |
 | Audit a scope, or the instruction surfaces; propose map entries and ratchets ranked by hotspots (the files that change most) | `/devanity audit <scope>` · `/devanity audit instructions [path]` |
-| Apply one approved finding, or fix one instruction surface | `/devanity improve <finding\|surface>` |
+| Apply approved findings, or fix one instruction surface | ask for it: `/devanity fix G-001 and G-003` |
 | Turn deferred shortcuts, pending decisions and the ledger's signals into proposed promotions | `/devanity debt` |
 | Make a repository operable: map draft, pinned CI job, first ratchets | `/devanity init` |
 
-With the plugin installed, a few whole-message commands talk to the hooks rather than to the model: `/devanity on|off`, `/devanity status` (state, open change, questions pending and permissions asked), `/devanity pending` (the two lists), `/devanity decide <id> <option> [--path <glob>]` (records a human decision and writes its rule into the map; editing the ledger by hand is the other human path), `/devanity accept [--except <id> <option>, …]` (answers every provisional decision with its recommendation), `/devanity allow <glob> [--standing]` (authorizes edits under a path, for the open change or for good), `/devanity reset` (abandons the open change), and `/devanity debt --stats` for the repository's numbers. What they enforce and record: [`docs/hooks.md`](docs/hooks.md).
+With the plugin installed, a few whole-message commands talk to the hooks rather than to the model: `/devanity on|off`, `/devanity status` (state, open change, questions pending and permissions asked), `/devanity pending` (the two lists), `/devanity decide <id> <option> [--path <glob>]` (records a human decision and writes its rule into the map; editing the ledger by hand is the other human path), `/devanity accept [--except <id> <option>, …]` (answers every provisional decision with its recommendation), `/devanity allow <glob> [--standing]` (authorizes edits under a path, for the open change or for good), `/devanity go` (approves the open change's declared scope in one act: its high-risk areas may be written and the scope becomes the write ceiling, until the change closes), `/devanity reset` (abandons the open change), and `/devanity debt --stats` for the repository's numbers. What they enforce and record: [`docs/hooks.md`](docs/hooks.md).
 
 You normally **do not invoke Worker or Verifier yourself**: Worker collects evidence and does not decide; Verifier tries to falsify a completed change and does not edit. The modes use them when needed; missing roles degrade explicitly rather than becoming fabricated evidence.
 
@@ -75,7 +75,7 @@ You normally **do not invoke Worker or Verifier yourself**: Worker collects evid
 
 With it, the guard blocks edits to high-risk paths until a human decides, and the oracle measures `VERIFIED` against the `check` you declared, never one the agent wrote. The fields (`delta`, `invariants`, `core`, `tests`, `commands`, `autonomy`) are in [`rules.schema.json`](plugin/skills/devanity/reference/rules.schema.json).
 
-**When the guard blocks.** The message ends with the next step. For a high-risk path, the human types `/devanity allow <glob>` as a whole message; for a command above the session's authority (`git push --force`, `gh pr merge`, `terraform apply`), the human raises `DEVANITY_AUTHORITY` or `defaults.authority` in the rules; an unattended session is capped at `commit` (`autonomy.authority`), so merge and deploy are never its to run. The guard blocks the agent's own edits to the rules and the ledger.
+**When the guard blocks.** The message ends with the next step. For a high-risk path, the human types `/devanity allow <glob>` as a whole message, or `/devanity go` once for everything the open change declares in its scope; for a command above the session's authority (`git push --force`, `gh pr merge`, `terraform apply`), the human raises `DEVANITY_AUTHORITY` or `defaults.authority` in the rules; an unattended session is capped at `commit` (`autonomy.authority`), so merge and deploy are never its to run. The guard blocks the agent's own edits to the rules and the ledger.
 
 **Turning it down or off.** `DEVANITY_GUARDS=off` makes the guard and the oracle record without blocking. `/devanity off` stops the kernel injection and the oracle, and `/devanity on` brings them back; the guard follows `DEVANITY_GUARDS` only.
 

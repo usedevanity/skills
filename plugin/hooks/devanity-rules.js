@@ -12,6 +12,9 @@ const path = require('path');
 
 const FILE = 'devanity.rules.json';
 const TIERS = ['trivial', 'normal', 'high-risk'];
+// Who answers "may a tool write here?" on a high-risk path: a human's typed permission (`grant`, the
+// default), or the path's declared check over the tests committed at the session's start (`oracle`).
+const WRITES = ['grant', 'oracle'];
 const AUTHORITIES = ['observe', 'recommend', 'prepare', 'execute', 'commit', 'merge', 'deploy'];
 const AUTONOMY_AUTHORITIES = AUTHORITIES.slice(0, 5);       // merge/deploy are never grantable unattended
 const PURPOSE_MAX = 160;
@@ -66,6 +69,10 @@ function globToRegExp(glob) {
   return new RegExp('^' + re + '$');
 }
 
+// Paths no rules file can demote: rewriting them is how an agent would grant itself authority. Only
+// a permission typed for the path itself reaches them, never a change's approved scope.
+const PROTECTED = [FILE, '.git/devanity/**'].map((glob) => ({ glob, re: globToRegExp(glob) }));
+
 // Specificity: literal characters win over wildcards; ties go to the later declaration.
 function specificity(glob) { return glob.replace(/\*+|\?/g, '').length; }
 
@@ -97,7 +104,10 @@ function validate(raw) {
       // No hook ever applied a per-path authority; name where command authority is set instead.
       const { authority, ...fields } = rule;
       if (authority !== undefined) bad(`paths["${glob}"]: a path carries no authority; command authority is set per session (defaults.authority, autonomy.authority) and per command (commands)`);
-      known(fields, ['tier', 'check', 'delta', 'purpose', 'invariants', 'core'], `paths["${glob}"]`);
+      known(fields, ['tier', 'check', 'delta', 'purpose', 'invariants', 'core', 'write'], `paths["${glob}"]`);
+      if (rule.write !== undefined && !WRITES.includes(rule.write)) bad(`paths["${glob}"].write must be one of ${WRITES.join('|')}`);
+      // An oracle is a check: without one there is nothing to stand in for the permission.
+      else if (rule.write === 'oracle' && !(typeof rule.check === 'string' && rule.check.trim())) bad(`paths["${glob}"]: write oracle needs a check on the same entry`);
       checkTier(rule.tier, `paths["${glob}"]`);
       if (rule.tier === 'trivial') {
         const re = globToRegExp(glob);
@@ -120,6 +130,8 @@ function validate(raw) {
           if (!(typeof v.id === 'string' && /^\S+$/.test(v.id))) bad(`${where}.id must be a non-empty token`);
           if (!(typeof v.rule === 'string' && v.rule.trim())) bad(`${where}.rule must be a non-empty string`);
           if (v.kind !== undefined && !(typeof v.kind === 'string' && v.kind.trim())) bad(`${where}.kind must be a non-empty string`);
+          if (v.kind === 'order' && rule.invariants.slice(0, i).some((w) => w && w.kind === 'order')) bad(`${where}: an area holds one order; extend the first`);
+          if (v.kind === 'order' && typeof v.rule === 'string' && !orderDrivers(v.rule)) bad(`${where}: an order ranks two drivers or more, each once ("correctness > simplicity > speed")`);
           if (v.check !== undefined && !(typeof v.check === 'string' && v.check.trim())) bad(`${where}.check must be a non-empty string`);
           if (v.declared !== undefined && typeof v.declared !== 'boolean') bad(`${where}.declared must be true or false`);
           const derived = Array.isArray(v.from) && v.from.length > 0 && v.from.every((f) => typeof f === 'string' && f.trim());
@@ -215,6 +227,105 @@ function ruleFor(rules, rel) {
 // reading the guard, the ledger and the oracle share.
 function globCovers(glob, rel) {
   return globToRegExp(glob).test(rel) || rel === glob || rel.startsWith(glob.replace(/\/?$/, '/'));
+}
+
+// ---- a declared scope against the map ------------------------------------------------------------
+// A change's `scope:` as the globs it names.
+function scopeGlobs(scope) {
+  return String(scope || '').split(/[,\s]+/).filter(Boolean);
+}
+
+// Two globs compared segment by segment. `**` alone in a segment is zero or more segments before a
+// `/`, one or more at the end; anything else is one segment. A glob this reading cannot follow (a
+// `**` glued to text, too many segments or `**`) is never taken for narrow: `globWithin` says no,
+// `globsMeet` says yes.
+const SCOPE_SEGMENTS_MAX = 32;
+const SCOPE_DEEP_MAX = 4;
+const wild = (s) => /[*?]/.test(s);
+function segments(glob) {
+  const segs = String(glob).split('/');
+  const ok = segs.length <= SCOPE_SEGMENTS_MAX && segs.filter((s) => s === '**').length <= SCOPE_DEEP_MAX && !segs.some((s) => s !== '**' && s.includes('**'));
+  return ok ? segs : null;
+}
+function within(a, b) {
+  if (!b.length) return !a.length;
+  if (b[0] === '**') return b.length === 1 ? a.length > 0 : within(a, b.slice(1)) || (a.length > 0 && within(a.slice(1), b));
+  if (!a.length || a[0] === '**') return false;
+  const seg = b[0] === '*' || (wild(a[0]) ? a[0] === b[0] : globToRegExp(b[0]).test(a[0]));   // two patterns: the same text, or no
+  return seg && within(a.slice(1), b.slice(1));
+}
+function meets(a, b) {
+  if (!a.length || !b.length) return !a.length && !b.length;
+  if (a[0] !== '**' && b[0] === '**') return meets(b, a);
+  if (a[0] === '**') return a.length === 1 || meets(a.slice(1), b) || meets(a, b.slice(1));
+  const seg = wild(a[0]) ? (wild(b[0]) || globToRegExp(a[0]).test(b[0])) : globToRegExp(b[0]).test(a[0]);   // two patterns: maybe
+  return seg && meets(a.slice(1), b.slice(1));
+}
+// Every path `inner` matches is matched by `outer`. Sound, not complete: false when it cannot tell.
+function globWithin(inner, outer) {
+  const a = segments(inner); const b = segments(outer);
+  return Boolean(a && b) && within(a, b);
+}
+// Some path may match both. Complete, not sound: true when it cannot tell.
+function globsMeet(g, h) {
+  const a = segments(g); const b = segments(h);
+  return !(a && b) || meets(a, b);
+}
+
+// What a declared scope reaches in the map's high-risk tier, glob by glob: `areas` are the globs
+// inside one high-risk entry (what approving the scope grants there), `wide` the ones that may
+// reach an entry without staying inside any (what `/devanity go` refuses). A name with no wildcard
+// covers itself and what is under it (globCovers), so both readings are judged.
+// An entry with no tier has the default's. Under a high-risk default every unmapped path is high-risk
+// too, so a glob is narrow only inside an explicit high-risk entry.
+// The guard also reads any declared path as a prefix (globCovers), wildcard or not: both readings are judged.
+function footprint(rules, globs) {
+  const risky = rules.paths.filter((p) => (p.rule.tier || rules.defaults.tier) === 'high-risk').map((p) => p.glob);
+  if (rules.defaults.tier === 'high-risk') risky.push('**');
+  const areas = []; const wide = [];
+  for (const glob of globs) {
+    const forms = [glob.replace(/\/+$/, '') || glob, glob.replace(/\/*$/, '/**')];
+    // Granted, a glob reaches every high-risk entry it meets; it is narrow only when each reading
+    // that meets one sits inside one. All the entries it reaches are listed.
+    const reached = new Set(); let over = null;
+    for (const f of forms) {
+      const met = risky.filter((e) => globsMeet(f, e));
+      if (!met.length) continue;
+      if (!risky.some((e) => e !== '**' && globWithin(f, e))) { over = over || met[0]; continue; }
+      met.filter((e) => e !== '**').forEach((e) => reached.add(e));
+    }
+    if (over) wide.push({ glob, area: over });
+    else for (const area of reached) areas.push({ glob, area });
+  }
+  return { areas, wide };
+}
+
+// An order of drivers (FASE-B §3.5, `kind: order`): "a > b > c", two or more, each once; null otherwise.
+function orderDrivers(rule) {
+  const d = String(rule).split('>').map((x) => x.trim());
+  // a driver is a name of a few words, so prose with a `>` in it ("latency > 2s") is no order
+  return d.length >= 2 && d.every((x) => /^[A-Za-z][A-Za-z' -]*$/.test(x) && x.split(/\s+/).length <= 4) && new Set(d.map((x) => x.toLowerCase())).size === d.length ? d : null;
+}
+
+// Two orders made one: the union of their rankings, sorted. A cycle contradicts; two drivers neither
+// ranks against the other leave it unplaced (a total order or nothing: a guess would decide a trade).
+function mergeOrder(existing, added) {
+  const key = (x) => x.toLowerCase();
+  const name = new Map(); const after = new Map(); const indeg = new Map();
+  for (const chain of [existing, added]) for (const x of chain) if (!name.has(key(x))) { name.set(key(x), x); after.set(key(x), new Set()); indeg.set(key(x), 0); }
+  for (const chain of [existing, added]) for (let i = 1; i < chain.length; i++) {
+    const a = key(chain[i - 1]); const b = key(chain[i]);
+    if (!after.get(a).has(b)) { after.get(a).add(b); indeg.set(b, indeg.get(b) + 1); }
+  }
+  const order = [];
+  while (order.length < name.size) {
+    const free = [...indeg].filter(([k, v]) => v === 0 && !order.includes(k)).map(([k]) => k);
+    if (!free.length) return { cycle: true };
+    if (free.length > 1) return { unranked: free.slice(0, 2).map((k) => name.get(k)) };
+    order.push(free[0]);
+    for (const b of after.get(free[0])) indeg.set(b, indeg.get(b) - 1);
+  }
+  return { order: order.map((k) => name.get(k)) };
 }
 
 // An invariant as the model and the human read it: a string as written, a principle as `id: rule`.
@@ -618,6 +729,8 @@ function commandAuthority(rules, command) {
 }
 
 module.exports = {
-  AUTHORITIES, AUTONOMY_AUTHORITIES, FILE, TIERS,
-  authorityRank, commandAuthority, copyTargets, globCovers, globToRegExp, invariantText, isTestPath, loadRules, parseRules, relPath, ruleFor, shellCommands, validate,
+  orderDrivers,
+  mergeOrder,
+  AUTHORITIES, AUTONOMY_AUTHORITIES, FILE, PROTECTED, TIERS, WRITES,
+  authorityRank, commandAuthority, copyTargets, footprint, globCovers, globToRegExp, globWithin, invariantText, isTestPath, loadRules, parseRules, relPath, ruleFor, scopeGlobs, shellCommands, validate,
 };

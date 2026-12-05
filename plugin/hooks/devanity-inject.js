@@ -27,6 +27,7 @@ const RULES_CONTEXT_MAX_CHARS = 1600;   // the map, ~400 tokens
 // The open change (ledger contract not DONE/ABANDONED, declared within 24 h), ~120 tokens.
 const CHANGE_CONTEXT_MAX_CHARS = 480;
 const CHANGE_FIELD_MAX_CHARS = 60;
+const LAUNCH_MAX_CHARS = 240;    // the launch line in the queue: its command survives, a long scope is cut
 // The host caps plain SessionStart stdout at 10,000 chars; below this budget every section fits.
 const OUTPUT_BUDGET_CHARS = 9500;
 
@@ -44,7 +45,7 @@ function rulesContext(cwd) {
   // come first; entries are added whole while they fit, and the rest is named, never cut mid-line.
   const entry = (p) => {
     const parts = [p.rule.purpose, p.rule.invariants && p.rule.invariants.length ? `invariants: ${p.rule.invariants.map(rulesMod.invariantText).join('; ')}` : '', p.rule.check ? `check: ${p.rule.check}` : ''].filter(Boolean);
-    return `- \`${p.glob}\` ${p.rule.tier || r.defaults.tier}${p.rule.core ? ' core' : ''}${parts.length ? `: ${parts.join('; ')}` : ''}`;
+    return `- \`${p.glob}\` ${p.rule.tier || r.defaults.tier}${p.rule.core ? ' core' : ''}${p.rule.write === 'oracle' ? ' (write: oracle)' : ''}${parts.length ? `: ${parts.join('; ')}` : ''}`;
   };
   const rank = (p) => (p.rule.tier === 'high-risk' ? 2 : 0) + (p.rule.core ? 1 : 0);   // high-risk, then core: the entries never to miss
   const mapped = r.paths.filter((p) => rank(p) || p.rule.purpose || (p.rule.invariants && p.rule.invariants.length))
@@ -55,6 +56,9 @@ function rulesContext(cwd) {
     `Guards: ${rt.guardsEnforcing(loaded) ? 'enforcing' : 'recording'}`,
     mapped.length ? 'Map (high-risk: rung 4, propose and stop; core: rung 5, its invariants survive pivots):' : 'Map: no path declares a purpose, invariants, core or the high-risk tier',
   ];
+  // The one high-risk a session does not stop at: the maintainer's opt-in, read by the guard at the
+  // commit the session started at (G-011), so committing it in the session grants nothing.
+  if (mapped.some((p) => p.rule.write === 'oracle')) lines.splice(3, 0, 'write: oracle: the map as committed when this session started authorizes the write (an opt-in the session commits grants nothing): write, run the entry\'s check and end the turn with a measured devanity-proof; tests that existed at the session\'s start stay as they are.');
   let used = lines.join('\n').length;
   for (let k = 0; k < mapped.length; k++) {
     const line = entry(mapped[k]);
@@ -131,6 +135,8 @@ function queueContext(cwd) {
   if (areas.length) {
     lines.push(`Permissions asked (${areas.length}): ${areas.slice(0, 5).map((a) => clip(a.area, 60)).join(', ')}${areas.length > 5 ? ', …' : ''}. A human grants one with /devanity allow <glob>.`);
   }
+  // A change an unattended session declared and could not start: its launch line (FASE-B S7).
+  try { const waiting = require('./devanity-mode').launchLine(require('./devanity-mode').launch(cwd)); if (waiting) lines.push(`Waiting for its launch: ${clip(waiting, LAUNCH_MAX_CHARS)}`); } catch (e) { /* the queue is best effort */ }
   return lines.join('\n');
 }
 
@@ -179,6 +185,21 @@ function main() {
       // default when the caller told us nothing. The hooks.json entry passes
       // the event as argv[2] so this path is rarely reached.
       event = process.argv[2] === 'SessionStart' ? 'SessionStart' : 'SubagentStart';
+    }
+    if (event === 'SessionStart' && payload.session_id) {
+      try {
+        const cwd = payload.cwd || process.cwd();
+        const head = require('child_process').spawnSync('git', ['rev-parse', '--verify', '-q', 'HEAD'], { cwd, encoding: 'utf8', timeout: 3000 });
+        if (head.status === 0 && head.stdout.trim()) ledger.recordSessionStart(cwd, String(payload.session_id), head.stdout.trim());
+        else {
+          // Unborn only on positive evidence: HEAD names a branch that does not exist yet (a new
+          // repository or an orphan branch). A failure or a timeout records nothing, and the guard
+          // infers the start on the first tool call.
+          const sh = (a) => require('child_process').spawnSync('git', a, { cwd, encoding: 'utf8', timeout: 3000 });
+          const ref = sh(['symbolic-ref', '-q', 'HEAD']);
+          if (ref.status === 0 && ref.stdout.trim() && sh(['show-ref', '--verify', '--quiet', ref.stdout.trim()]).status === 1) ledger.recordSessionStart(cwd, String(payload.session_id), null);
+        }
+      } catch (e) { /* no anchor: write: oracle grants nothing this session */ }
     }
     let context = '';
     try { context = contextFor(payload); } catch (e) { context = rt.FALLBACK_KERNEL; }
