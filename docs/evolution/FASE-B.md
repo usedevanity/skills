@@ -1,6 +1,6 @@
 # Devanity — Fase B: uma entrada, três atos, autonomia pelo oráculo
 
-Status: proposto · Data: 2026-12-04 · Classe de arquitetura: `A2` (altera a fronteira kernel/roteador, o que concede escrita em caminho `high-risk` e a gramática de decisão) · `architecture.status`: `resolved` (a decisão bloqueante de §8 foi respondida em 2026-12-04).
+Status: implementado no PR #57 (2026-12-05), à espera do merge; B-4, B-5, B-9 e B-10 aceitas, as demais provisórias até o merge · Data: 2026-12-04 · Classe de arquitetura: `A2` (altera a fronteira kernel/roteador, o que concede escrita em caminho `high-risk` e a gramática de decisão) · `architecture.status`: `resolved` (a decisão bloqueante de §8 foi respondida em 2026-12-04).
 
 Companheiro de [SPEC.md](SPEC.md) e [PLAN.md](PLAN.md). É o pacote de decisão do `architect` para a fase B; onde conflita com a SPEC, vale o que o mantenedor aceitar aqui, registrado em §7. Vira issue quando aceito, como as fases O e A.
 
@@ -163,19 +163,20 @@ Descartado: o prompt de permissão nativo do host (`permissionDecision: "ask"`).
 
 | id | Decisão | Alternativa real | Sacrifica | Rever quando | Autoridade | Status |
 |---|---|---|---|---|---|---|
-| B-1 | Uma entrada: `/devanity [objetivo]` roteia; verbos só para visões e atos de autoridade | manter os sete verbos como entrada | o usuário que queria escolher o procedimento à mão (fica o override) | a rota erra em mais de uma célula em quatro nos evals `route-*` | mantenedor | proposto |
-| B-2 | O roteador é `modes/lead.md`; o kernel continua sendo `SKILL.md` | separar o kernel do corpo da skill (remove a releitura do kernel a cada `/devanity`) | ~1,5k tokens relidos por invocação | esse custo aparecer numa medição, ou a v1 já estar medida | mantenedor | proposto · provisório: reversível antes do merge |
-| B-3 | Permissão e escolha são atos e registros distintos; o guard nunca pede `decide` para permissão | manter um registro só | a redação do invariante "only /devanity decide writes by: human" (passa a nomear o handler dos atos digitados) | — | mantenedor | proposto |
+| B-1 | Uma entrada: `/devanity [objetivo]` roteia; verbos só para visões e atos de autoridade | manter os sete verbos como entrada | o usuário que queria escolher o procedimento à mão (fica o override) | a rota erra em mais de uma célula em quatro nos evals `route-*` | mantenedor | implementado · provisório até o merge |
+| B-2 | O roteador é `modes/lead.md`; o kernel continua sendo `SKILL.md` | separar o kernel do corpo da skill (remove a releitura do kernel a cada `/devanity`) | ~1,5k tokens relidos por invocação | esse custo aparecer numa medição, ou a v1 já estar medida | mantenedor | implementado · provisório até o merge |
+| B-3 | Permissão e escolha são atos e registros distintos; o guard nunca pede `decide` para permissão | manter um registro só | nada no invariante "only /devanity decide writes by: human": `allow`, `go` e `accept` gravam pelo handler do `decide`, que segue o único escritor | — | mantenedor | implementado · provisório até o merge |
 | B-4 | Largada e chegada: `go` aprova o contrato e o escopo declarado vira o teto | um ato por área `high-risk` | granularidade da permissão | escopo declarado e não tocado crescer no `stats` | mantenedor, `/devanity decide G-001` em 2026-12-04 | aceito (§8) |
 | B-5 | Um oráculo revisado no `HEAD` (`write: oracle`) substitui a permissão digitada; o humano entra quando um teste congelado muda ou quando não há oráculo | permissão digitada sempre | o portão humano onde o oráculo é declarado forte | um defeito escapar num caminho `write: oracle`: o caminho volta a `grant` | mantenedor, na conversa de 2026-12-04 | aceito |
-| B-6 | Decisões-raiz: ordem de drivers como princípio `kind: order`; opções mostram casos; exemplos corrigidos | perguntar caso a caso | — | a ordem não decidir nenhum `trade` em três mudanças | mantenedor | proposto |
-| B-7 | Render humano primeiro, bloco de máquina no fim; `improve` deixa de ser passo digitado | manter a gramática como leitura | densidade para quem lê o ledger a olho | — | mantenedor | proposto |
-| B-8 | `review` ganha o passe de defeito | deixar a correção só com o verifier | tempo do `review` | o passe não achar nada que o verifier não ache | mantenedor | proposto |
+| B-6 | Decisões-raiz: ordem de drivers como princípio `kind: order`; opções mostram casos; exemplos corrigidos | perguntar caso a caso | — | a ordem não decidir nenhum `trade` em três mudanças | mantenedor | implementado · provisório até o merge |
+| B-7 | Render humano primeiro, bloco de máquina no fim; `improve` deixa de ser passo digitado | manter a gramática como leitura | densidade para quem lê o ledger a olho | — | mantenedor | implementado · provisório até o merge |
+| B-8 | `review` ganha o passe de defeito | deixar a correção só com o verifier | tempo do `review` | o passe não achar nada que o verifier não ache | mantenedor | implementado · provisório até o merge |
 | B-9 | A fase B segue sem a linha de base A0.3 | tirar A0.3 antes | o "antes" de atenção: nenhuma afirmação de melhora | — | mantenedor, na conversa de 2026-12-04 | aceito |
+| B-10 | A autoridade de escrita lida do git vem do commit em que a sessão começou (`write: oracle`, testes congelados, check declarado); nada que a sessão commita alarga o que ela escreve | ler no `HEAD` | um opt-in commitado na própria sessão só vale na próxima | o `SessionStart` não registrar o início em alguma instalação: a sessão fica sem concessão por oráculo | mantenedor, `/devanity decide G-011 session-start` em 2026-12-05 | aceito (`P-003` no mapa) |
 
 ## 8. Decisão bloqueante (respondida)
 
-**G-001 = escopo**, pelo mantenedor em 2026-12-04 (`/devanity decide G-001 recommendation`: a opção recomendada). O hook gravou a regra no mapa como `P-001`, sob `plugin/hooks/**`. Ela descreve o comportamento da fatia 2 de §9: até essa fatia entrar, o guard continua pedindo uma concessão por caminho. O bloco fica como registro do que foi perguntado.
+**G-001 = escopo**, pelo mantenedor em 2026-12-04 (`/devanity decide G-001 recommendation`: a opção recomendada). O hook gravou a regra no mapa como `P-001`, sob `plugin/hooks/**`. Ela descreve o comportamento da fatia 2 de §9, entregue no PR #57. O bloco fica como registro do que foi perguntado.
 
 - **[DECIDE][blocking][G-001][rule] `go` autoriza todo o escopo declarado, ou um ato por área?**
   - axis: plugin/hooks/** × launch-grant-breadth
@@ -218,5 +219,5 @@ As fatias 1 a 3 atacam a carga de paradas e não dependem do roteador; por isso 
 - Nada aqui está medido: sem A0.3, a fase não poderá afirmar que a atenção caiu, só contar os atos depois.
 - `write: oracle` troca um portão humano por um teste; a qualidade desse teste é julgada uma vez, no PR do opt-in.
 - Detecção de escrita por Bash continua heurística; o teto é o job de CI.
-- A regra do validador que recusa um `rule:` que cria ato humano futuro é uma lista de frases (`deferred:` em `scripts/validate.mjs`): uma paráfrase fora dela passa, e um termo de produto como "approved by the payment provider" é recusado; o `review` e o verifier julgam o resto.
+- A regra do validador que recusa um `rule:` que cria ato humano futuro é uma lista de frases (`deferred:` em `scripts/validate.mjs`): uma paráfrase fora dela passa, e um termo de produto como "approved by the payment provider" é recusado; o `review` e o verifier julgam o resto. A regra de `acceptance` (G-009: o `rule:` nomeia o risco aceito e quando a aceitação acaba) também é lida por palavra (`accepted`, `until`).
 - A situação calculada pelo hook depende de `git` responder dentro do orçamento do hook; fora dele o roteador recebe "estado indisponível" e coleta sozinho.
