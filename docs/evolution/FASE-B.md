@@ -221,3 +221,27 @@ As fatias 1 a 3 atacam a carga de paradas e não dependem do roteador; por isso 
 - Detecção de escrita por Bash continua heurística; o teto é o job de CI.
 - A regra do validador que recusa um `rule:` que cria ato humano futuro é uma lista de frases (`deferred:` em `scripts/validate.mjs`): uma paráfrase fora dela passa, e um termo de produto como "approved by the payment provider" é recusado; o `review` e o verifier julgam o resto. A regra de `acceptance` (G-009: o `rule:` nomeia o risco aceito e quando a aceitação acaba) também é lida por palavra (`accepted`, `until`).
 - A situação calculada pelo hook depende de `git` responder dentro do orçamento do hook; fora dele o roteador recebe "estado indisponível" e coleta sozinho.
+- A proteção do arquivo de regras contra escrita por Bash é heurística (`git update-index`, `git checkout -- .`, `node -e` passam pelo guard); somada à âncora no início da sessão, uma cadeia de sessões desassistidas pode commitar um opt-in numa e usá-lo na seguinte. O teto é o job de CI; a resposta estrutural é G-012 (§12).
+
+## 12. Fila para o mantenedor (2026-12-05, depois da revisão completa)
+
+A revisão completa contra este documento (rodada 9) achou 19 itens; os que implementam o que já está decidido aqui, ou só apertam, entraram no PR #57 com o teste que falha antes. Dois alteram uma regra de permissão que só o mantenedor muda, e um é o próprio opt-in deste repositório. Ficam como estão hoje até a resposta; nada depende deles para o resto funcionar.
+
+- **[DECIDE][blocking][G-012][design] O opt-in `write: oracle` vale de qualquer commit anterior à sessão, ou só do que já entrou no ramo principal?**
+  - axis: plugin/hooks/** × oracle-opt-in-review
+  - rule: a autoridade de escrita lida do git vem só de um commit alcançável a partir do ramo principal do upstream no início da sessão; um commit de agente num ramo de trabalho não concede nada até o merge.
+  - derivation: `P-003` (G-011) exige um commit anterior à sessão, e não decide se esse commit foi revisado; o driver 1 de §2 diz "revisado por PR".
+  - context: a revisão mostrou que a sessão N commita o opt-in e a sessão N+1 escreve `high-risk` sem ato humano (item 11, P0).
+  - options: merge-base → o opt-in conta a partir do `merge-base(início, upstream)`; also decides que testar um opt-in novo num ramo pede `allow` até o merge, e que uma cadeia desassistida nunca se concede de uma sessão para a outra · início da sessão → fica como hoje; also decides que a sessão seguinte herda um opt-in que nenhum humano revisou.
+  - recommendation: merge-base, p=0.75; é o único que torna verdadeiro o "revisado por PR" do driver 1.
+  - if undecided: a leitura segue no início da sessão, e o risco fica listado em §11.
+
+- **[DECIDE][blocking][G-013][rule] Uma permissão dada para uma mudança dura enquanto ela estiver aberta, ou no máximo 24 h?**
+  - axis: plugin/hooks/** × grant-lifetime
+  - rule: uma permissão dada para uma mudança vale enquanto ela estiver aberta e nunca mais de 24 h depois de digitada, salvo `--standing`.
+  - derivation: §6 diz "a concessão morre com a mudança (24 h se não fechar)", que se lê dos dois jeitos; um teste do guard fixa hoje "enquanto a mudança estiver aberta".
+  - context: o agente mantém a mudança aberta declarando fases, então hoje é ele quem controla quanto dura a permissão (item 13, P1).
+  - options: teto de 24 h → uma mudança aberta por três dias pede `go` de novo a cada dia; also decides que um laço desassistido que declara fases não estende uma permissão · vida da mudança → fica como hoje; also decides que um `allow` digitado na segunda ainda escreve na sexta se a mudança seguiu aberta.
+  - recommendation: teto de 24 h, p=0.6; o humano é quem deve controlar a validade do que concedeu.
+  - if undecided: fica como hoje, e o teste do guard continua fixando a vida da mudança.
+

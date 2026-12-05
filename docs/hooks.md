@@ -296,7 +296,7 @@ node "${CLAUDE_PLUGIN_ROOT}/hooks/devanity-ledger.js" stats [--cwd <path>] [--js
 node "${CLAUDE_PLUGIN_ROOT}/hooks/devanity-ledger.js" prune [--cwd <path>] [--json]
 ```
 
-`stats` is read-only and counts, over the retention window: decisions (pending, decided by human, decided by agent-default), proofs (`VERIFIED`, `NOT_VERIFIED`, `false_ready` events), contracts (open, done, abandoned, expired), guard events (`blocked`, `would_block`), the human acts by kind (`decide`: an answer, `accept` included; `allow`: a permission typed for a path; `go`: a change's scope approved; a revoked one is not counted), the acts per closed change (`acts_per_change`, from the typed turns, which carry the `act` and, for `allow`, its glob) and the areas granted two times or more (`grants_repeated`, the signal `debt` promotes to `--standing` or `write: oracle`; a permission is never a principle candidate), the attention ledger, the recommendation score (and, where a recommendation carried `p=<0–1>`, its log-loss: −ln of the probability given to the answer the human chose, the rest of the mass spread evenly over the other options; the mean overall and per decide kind, A5), principle candidates and the cost of change. The `debt` mode renders it verbatim for `debt --stats` (`plugin/skills/devanity/modes/debt.md`, "Stats"). `--json` returns the raw object, `null` outside git.
+`stats` is read-only and counts, over the retention window: decisions (pending, decided by human, decided by agent-default), proofs (`VERIFIED`, `NOT_VERIFIED`, `false_ready` events), contracts (open, done, abandoned, expired), guard events (`blocked`, `would_block`), the human acts by kind (`decide`: an answer, `accept` included; `allow`: a permission typed for a path; `go`: a change's scope approved; a revoked one is not counted), the acts per closed change (`acts_per_change`, from the typed turns, which carry the `act` and, for `allow`, its glob) and the areas granted two times or more (`grants_repeated`, the signal `debt` promotes to `--standing` or `write: oracle`; a permission is never a principle candidate), the scope declared and never touched (`scope_untouched`: globs declared and those no changed path met, over the latest proof per change; a proof carries `declared` and `untouched`, the B-4 review trigger), the attention ledger, the recommendation score (and, where a recommendation carried `p=<0–1>`, its log-loss: −ln of the probability given to the answer the human chose, the rest of the mass spread evenly over the other options; the mean overall and per decide kind, A5), principle candidates and the cost of change. The `debt` mode renders it verbatim for `debt --stats` (`plugin/skills/devanity/modes/debt.md`, "Stats"). `--json` returns the raw object, `null` outside git.
 
 ```
 devanity stats (/repo/.git/devanity, last 90 days)
@@ -307,6 +307,7 @@ guards: 1 blocked · 2 would_block
 acts: 1 decide · 0 allow · 0 go
 acts per closed change: 2 closed · 0 decide · 0 accept · 0 allow · 0 go
 grants repeated: none
+scope untouched: 0 of 0 declared globs, over 0 change(s)
 ```
 
 `prune` drops the records older than 90 days from every kind and keeps the files. Nothing runs it automatically; the `debt` mode runs it only when asked. Unknown arguments exit 1 with the usage line.

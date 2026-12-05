@@ -308,6 +308,7 @@ function stats(cwd, now = Date.now()) {
     // closed change, and the areas granted again and again (debt proposes `--standing` or an oracle).
     acts_per_change: actsPerChange(events, all),
     grants_repeated: grantsRepeated(cwd, events),
+    scope_untouched: scopeUntouched(proofs),
     attention: attention(events, open),
     recommendation: recommendation(dec),
     principles: principles(cwd, dec),
@@ -360,6 +361,13 @@ function actsPerChange(events, all) {
   const out = { closed_changes: closed.size, decide: 0, accept: 0, allow: 0, go: 0 };
   for (const e of events) if (e.kind === 'human_turn' && closed.has(e.contract) && Object.prototype.hasOwnProperty.call(out, e.act) && e.act !== 'closed_changes') out[e.act]++;
   return out;
+}
+// Over the latest proof per change that declared a scope: globs declared, and those no changed path met.
+function scopeUntouched(proofs) {
+  const last = new Map();
+  for (const p of proofs) if (p && typeof p.declared === 'number') last.set(p.contract || 'adhoc', p);
+  const rows = [...last.values()];
+  return { changes: rows.length, declared: rows.reduce((n, r) => n + r.declared, 0), untouched: rows.reduce((n, r) => n + (r.untouched || 0), 0) };
 }
 function grantsRepeated(cwd, events) {
   const loaded = rulesMod.loadRules(rt.gitToplevel(cwd) || cwd);
@@ -427,6 +435,7 @@ function renderStats(s) {
     `acts: ${s.acts.decide} decide · ${s.acts.allow} allow · ${s.acts.go} go`,
     `acts per closed change: ${s.acts_per_change.closed_changes} closed · ${s.acts_per_change.decide} decide · ${s.acts_per_change.accept} accept · ${s.acts_per_change.allow} allow · ${s.acts_per_change.go} go`,
     `grants repeated: ${s.grants_repeated.length ? s.grants_repeated.map((g) => `${g.area} ×${g.count}`).join(' · ') : 'none'}`,
+    `scope untouched: ${s.scope_untouched.untouched} of ${s.scope_untouched.declared} declared globs, over ${s.scope_untouched.changes} change(s)`,
     `attention: ${s.attention.human_turns} human turns · ${s.attention.decide} decide · ${s.attention.command} command · ${s.attention.message} message · ${s.attention.in_open_change} in the open change`,
     `recommendation: ${s.recommendation.scored} of ${s.recommendation.decided} decided answers scored · ${s.recommendation.matched} matched the recommendation${renderKinds(s.recommendation.by_kind)}${s.recommendation.log_loss.scored ? ` · log-loss ${s.recommendation.log_loss.mean} over ${s.recommendation.log_loss.scored}` : ''}`,
     s.principles.candidates.length

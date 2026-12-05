@@ -162,6 +162,15 @@ describe('what the ledger measures (review 2, 3; §9 signals)', () => {
     assert.deepEqual(ledger.stats(d).acts_per_change, { closed_changes: 1, decide: 0, accept: 0, allow: 1, go: 1 });
   });
 
+  test('scope declared and never touched is counted (the B-4 review trigger, FASE-B §6)', async () => {
+    const d = await repo();
+    change(d, 'billing/**, ops/**, src/**');
+    writeFileSync(join(d, 'billing', 'mod.js'), 'module.exports = (a, b) => b + a;\n');
+    await stop(d, proof({ check: CHECK, failed_before: 'n/a', passed_after: 'yes', status: 'NOT_VERIFIED: refactor', contract: 'C-1' }));
+    assert.equal(ledger.read(d, 'proofs').at(-1).untouched, 2, 'ops/** and src/** were declared and not touched');
+    assert.deepEqual(ledger.stats(d).scope_untouched, { changes: 1, declared: 3, untouched: 2 });
+  });
+
   test('debt promotes a repeated permission to a standing one or an oracle, never to a principle', () => {
     const debt = readFileSync(join(root, 'plugin', 'skills', 'devanity', 'modes', 'debt.md'), 'utf8');
     assert.ok(debt.includes('grants_repeated') && debt.includes('allow <glob> --standing') && debt.includes('"write": "oracle"'), 'the debt lane names the signal and both promotions');

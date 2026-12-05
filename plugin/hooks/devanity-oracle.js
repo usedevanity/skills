@@ -190,7 +190,9 @@ function scopeCoverage(scope, paths) {
   const globs = String(scope || '').split(/[,\s]+/).filter(Boolean);
   if (!globs.length) return {};
   const inScope = paths.filter((rel) => globs.some((g) => rulesMod.globCovers(g, rel))).length;
-  return { in_scope: inScope, out_of_scope: paths.length - inScope };
+  // Declared and not touched: a scope wider than the work, the B-4 review trigger (FASE-B §6).
+  const untouched = globs.filter((g) => !paths.some((rel) => rulesMod.globCovers(g, rel))).length;
+  return { in_scope: inScope, out_of_scope: paths.length - inScope, declared: globs.length, untouched };
 }
 
 // The last assistant message of a Claude Code transcript (JSONL), used only when the payload

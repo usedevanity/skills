@@ -493,6 +493,7 @@ describe('ledger CLI (F3.7)', () => {
       acts: { decide: 1, allow: 0, go: 0 },
       acts_per_change: { closed_changes: 2, decide: 0, accept: 0, allow: 0, go: 0 },
       grants_repeated: [],
+      scope_untouched: { changes: 0, declared: 0, untouched: 0 },
       attention: { human_turns: 0, decide: 0, command: 0, message: 0, in_open_change: 0 },
       recommendation: { decided: 1, scored: 0, matched: 0, by_kind: {}, log_loss: { scored: 0, mean: null } },
       principles: { candidates: [] },
