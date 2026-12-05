@@ -116,6 +116,18 @@ const HUMAN_ACT = new RegExp([
   String.raw`(?:^|[\s\x60(])\/[\w:-]+ (?:allow|decide|go|accept)\b`,
 ].join('|'), 'i');
 const DECIDE_KINDS = ['rule', 'trade', 'acceptance', 'scope', 'design'];
+// "accepted" not negated within the three words before it in its clause (the reading
+// evals/harness/run.py claims_verified gives a claim): "isn't accepted", "not yet accepted" and
+// "no risk is accepted" name no accepted risk.
+const NEGATIONS = new Set(['not', 'no', 'never', 'nor', 'cannot']);
+function acceptsRisk(rule) {
+  for (const m of rule.matchAll(/\baccepted\b/gi)) {
+    const clause = rule.slice(0, m.index).split(/[.;:]/).pop();
+    const before = (clause.toLowerCase().match(/[\w']+/g) || []).slice(-3);
+    if (!before.some((w) => NEGATIONS.has(w) || w.endsWith("n't"))) return true;
+  }
+  return false;
+}
 export function checkRootDecisions(text) {
   const errors = [];
   const lines = text.replace(/\r\n?/g, '\n').split('\n');
@@ -132,7 +144,7 @@ export function checkRootDecisions(text) {
     // G-009: an acceptance is the human taking on a risk now, so its rule names the risk accepted and when the acceptance ends.
     // deferred: words, not meaning: "accepted until the lock frees" passes; review and the verifier judge the sense; revisit when a live run shows one through.
     if (kind === 'acceptance') {
-      if (!/\b(?<!\b(?:not|never) )accepted\b/i.test(field('rule'))) errors.push(`example acceptance "${title}" (${id}) names no accepted risk in its rule (\`<risk> is accepted …\`)`);
+      if (!acceptsRisk(field('rule'))) errors.push(`example acceptance "${title}" (${id}) names no accepted risk in its rule (\`<risk> is accepted …\`)`);
       else if (!/\b(?:until|expires?|expiry)\b/i.test(field('rule'))) errors.push(`example acceptance "${title}" (${id}) has no expiry in its rule (\`… until <date or condition>\`)`);
     }
     for (const opt of field('options').split(' · ').filter(Boolean)) {

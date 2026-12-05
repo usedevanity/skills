@@ -54,6 +54,10 @@ describe('root decisions: options as cases, a rule that removes questions', () =
     failsWith(checkRootDecisions(decision({ rule: 'caller-coverage risk is accepted for calls routed through the gateway.', kind: 'acceptance' })), 'no expiry');
     failsWith(checkRootDecisions(decision({ rule: 'the delete endpoint accepts JSON until the v2 router ships.', kind: 'acceptance' })), 'names no accepted risk');
     failsWith(checkRootDecisions(decision({ rule: 'caller-coverage risk is not accepted until a sweep exists.', kind: 'acceptance' })), 'names no accepted risk');
+    for (const rule of ["caller-coverage risk isn't accepted until a sweep exists.", 'caller-coverage risk is not  accepted until a sweep exists.', 'caller-coverage risk is not yet accepted until a sweep exists.',
+      'caller-coverage risk has never been accepted until a sweep exists.', 'no risk is accepted until a sweep exists.'])
+      failsWith(checkRootDecisions(decision({ rule, kind: 'acceptance' })), 'names no accepted risk');
+    assert.deepEqual(checkRootDecisions(decision({ rule: 'retry storms are not covered; caller-coverage risk is accepted until a sweep exists.', kind: 'acceptance' })), [], 'a negation in another clause does not cancel the acceptance');
   });
 
   test('a dormant one-liner has neither, and is not judged', () => {
