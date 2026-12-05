@@ -13,7 +13,7 @@ const path = require('path');
 const FILE = 'devanity.rules.json';
 const TIERS = ['trivial', 'normal', 'high-risk'];
 // Who answers "may a tool write here?" on a high-risk path: a human's typed permission (`grant`, the
-// default), or the path's declared check over the tests committed at HEAD (`oracle`).
+// default), or the path's declared check over the tests committed at the session's start (`oracle`).
 const WRITES = ['grant', 'oracle'];
 const AUTHORITIES = ['observe', 'recommend', 'prepare', 'execute', 'commit', 'merge', 'deploy'];
 const AUTONOMY_AUTHORITIES = AUTHORITIES.slice(0, 5);       // merge/deploy are never grantable unattended

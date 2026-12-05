@@ -124,7 +124,7 @@
               "grant",
               "oracle"
             ],
-            "description": "High-risk write: `grant` (default) asks a human; `oracle` lets the entry's `check` at HEAD stand in."
+            "description": "High-risk write: `grant` (default) asks a human; `oracle` lets the entry's `check`, as committed when the session started, stand in."
           },
           "core": {
             "type": "boolean",

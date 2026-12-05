@@ -363,7 +363,7 @@ function testDiff(root, rel, base = 'HEAD') {
 
 // ---------------------------------------------------------------- write: oracle
 
-// The writes the guard let through on an oracle (`"write": "oracle"` in the map at HEAD) that this
+// The writes the guard let through on an oracle (`"write": "oracle"` in the map at the session's start) that this
 // session has not yet paid for: its `oracle_write` events since the last measured proof, or since
 // the debt was last called (`proof_owed`), so a turn is stopped for it once.
 function owedWrites(cwd, sid) {
