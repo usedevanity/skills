@@ -27,6 +27,7 @@ const RULES_CONTEXT_MAX_CHARS = 1600;   // the map, ~400 tokens
 // The open change (ledger contract not DONE/ABANDONED, declared within 24 h), ~120 tokens.
 const CHANGE_CONTEXT_MAX_CHARS = 480;
 const CHANGE_FIELD_MAX_CHARS = 60;
+const LAUNCH_MAX_CHARS = 240;    // the launch line in the queue: its command survives, a long scope is cut
 // The host caps plain SessionStart stdout at 10,000 chars; below this budget every section fits.
 const OUTPUT_BUDGET_CHARS = 9500;
 
@@ -135,7 +136,7 @@ function queueContext(cwd) {
     lines.push(`Permissions asked (${areas.length}): ${areas.slice(0, 5).map((a) => clip(a.area, 60)).join(', ')}${areas.length > 5 ? ', …' : ''}. A human grants one with /devanity allow <glob>.`);
   }
   // A change an unattended session declared and could not start: its launch line (FASE-B S7).
-  try { const waiting = require('./devanity-mode').launchLine(require('./devanity-mode').launch(cwd)); if (waiting) lines.push(`Waiting for its launch: ${waiting}`); } catch (e) { /* the queue is best effort */ }
+  try { const waiting = require('./devanity-mode').launchLine(require('./devanity-mode').launch(cwd)); if (waiting) lines.push(`Waiting for its launch: ${clip(waiting, LAUNCH_MAX_CHARS)}`); } catch (e) { /* the queue is best effort */ }
   return lines.join('\n');
 }
 

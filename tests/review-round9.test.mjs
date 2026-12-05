@@ -147,10 +147,11 @@ describe('a risk acceptance expires: it is never a principle, never signed in a 
 describe('what the ledger measures (review 2, 3; §9 signals)', () => {
   test('permissions are never principle candidates; repeated permissions on one area are counted', async () => {
     const d = await repo();
+    for (const g of ['ops/a/**', 'ops/b/**', 'ops/c/**']) await say(d, `/devanity allow ${g}`);
+    assert.deepEqual(ledger.stats(d).principles.candidates, [], 'three permissions under one area are no principle candidate');
     for (let i = 0; i < 3; i++) await say(d, '/devanity allow ops/**');
     const s = ledger.stats(d);
-    assert.deepEqual(s.principles.candidates, [], 'a permission never writes a principle');
-    assert.deepEqual(s.grants_repeated, [{ area: 'ops/**', count: 3 }]);
+    assert.deepEqual(s.grants_repeated, [{ area: 'ops/**', count: 6 }]);
   });
 
   test('human acts per closed change, by act', async () => {
@@ -252,5 +253,53 @@ describe('the next session sees a change waiting for its `go`; the situation say
     const ctx = contextOf((await startSession(d, 's3')).stdout);
     assert.ok(ctx.includes('write: oracle'), ctx);
     assert.ok(!ctx.includes('once committed at HEAD'), ctx);
+  });
+});
+
+describe('the fail-first baseline is the session start, whatever the session committed (verifier on round 9)', () => {
+  const MAP2 = { version: 1, paths: { 'src/**': { tier: 'high-risk', check: 'node --test src/mod.test.js' } } };
+  const STEST = "const t=require('node:test');const a=require('node:assert');t('add',()=>a.equal(require('./mod.js')(1,2),3));\n";
+  const VER2 = proof({ check: 'node --test src/mod.test.js', failed_before: 'yes', passed_after: 'yes', status: 'VERIFIED' });
+  async function seeded(mod) {
+    const d = fresh(); git(d, 'init', '-q');
+    writeFileSync(join(d, 'devanity.rules.json'), JSON.stringify(MAP2));
+    mkdirSync(join(d, 'src')); writeFileSync(join(d, 'src', 'mod.js'), mod);
+    commit(d); await startSession(d); return d;
+  }
+  test('a fix committed before the Stop is measured against the start: VERIFIED, as the same edit uncommitted', async () => {
+    const d = await seeded('module.exports = (a, b) => a - b;\n');
+    writeFileSync(join(d, 'src', 'mod.js'), 'module.exports = (a, b) => a + b;\n');
+    writeFileSync(join(d, 'src', 'mod.test.js'), STEST);
+    commit(d);
+    assert.equal(await stop(d, VER2), null, 'a true claim is not corrected');
+    const p = ledger.read(d, 'proofs').at(-1);
+    assert.equal(p.failed_before, true, JSON.stringify(p));
+    assert.equal(p.status, 'VERIFIED');
+    assert.equal(p.lines, 3, 'the cost is the diff from the start, committed or not: mod.js 1+1, the new test 1');
+  });
+  test('broken work committed then restored uncommitted is no fail-first: the check passes at the start', async () => {
+    const d = await seeded('module.exports = (a, b) => a + b;\n');
+    writeFileSync(join(d, 'src', 'mod.js'), 'module.exports = (a, b) => a - b;\n');
+    writeFileSync(join(d, 'src', 'mod.test.js'), STEST);
+    commit(d);
+    writeFileSync(join(d, 'src', 'mod.js'), 'module.exports = (a, b) => a + b;\n');
+    const out = await stop(d, VER2);
+    assert.equal(out && out.decision, 'block', JSON.stringify(out));
+    assert.equal(ledger.read(d, 'proofs').at(-1).failed_before, false);
+  });
+});
+
+describe('the session-start queue keeps what is owed within its budget (verifier on round 9)', () => {
+  test('a launch line over a long scope never pushes a pending decision out', async () => {
+    const paths = {};
+    for (let i = 0; i < 40; i++) paths[`area${i}/**`] = { tier: 'high-risk', check: 'true' };
+    const d = await repo({ version: 1, paths });
+    ledger.append(d, 'decisions', { id: 'G-1', status: 'pending', by: 'agent', kind: 'human', decide_kind: 'rule', question: 'Money in cents?', options: 'yes → a · no → b', recommendation: 'yes' }, 's1');
+    change(d, Array.from({ length: 400 }, (_, i) => `area${i % 40}/deep/path/to/file-number-${i}.py`).join(', '));
+    const ctx = contextOf((await startSession(d, 's9')).stdout);
+    assert.ok(ctx.includes('G-1'), ctx.slice(0, 2000));
+    assert.ok(ctx.includes('/devanity go'), 'the launch is still named, clipped');
+    const cut = ledger.read(d, 'events').filter((e) => e.kind === 'inject_truncated');
+    assert.ok(!cut.some((e) => e.dropped.includes('queue') || e.dropped.includes('rules')), JSON.stringify(cut));
   });
 });

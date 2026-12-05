@@ -326,7 +326,7 @@ function runCheck(command, cwd, deadline) {
 function changeCost(root, head, rules, paths) {
   const lines = new Map();
   if (head) {
-    const r = git(root, ['diff', '--numstat', '-z', '--no-renames', 'HEAD']);
+    const r = git(root, ['diff', '--numstat', '-z', '--no-renames', head]);
     if (r.status === 0) for (const rec of r.stdout.split('\0')) {
       const m = /^([^\t]*)\t([^\t]*)\t([\s\S]+)$/.exec(rec);
       if (m) lines.set(m[3], (m[1] === '-' ? 0 : parseInt(m[1], 10) || 0) + (m[2] === '-' ? 0 : parseInt(m[2], 10) || 0));
@@ -412,7 +412,7 @@ function makeBaseline(root, head, rules, paths, deadline) {
     try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (e) { /* best effort */ }
   };
   if (head) {
-    const r = git(root, ['worktree', 'add', '--detach', dir, 'HEAD'], { timeout: Math.max(1000, deadline - Date.now()) });
+    const r = git(root, ['worktree', 'add', '--detach', dir, head], { timeout: Math.max(1000, deadline - Date.now()) });
     if (r.status !== 0) { cleanup(); return { error: r.error && r.error.code === 'ETIMEDOUT' ? REASONS.timeout : REASONS.noBaseline }; }
     worktree = true;
   } else {
