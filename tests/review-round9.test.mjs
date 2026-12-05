@@ -300,6 +300,14 @@ describe('the fail-first baseline is the session start, whatever the session com
     assert.equal(p.files, 3, JSON.stringify(p));
     assert.equal(ledger.sessionHead(d, 's1', { granting: true }), null, 'an unborn start grants nothing');
   });
+  test('a git that fails at SessionStart in a repository with commits never records the session as unborn', async () => {
+    const d = await seeded('module.exports = (a, b) => a + b;\n');
+    const bin = fresh('bin');
+    writeFileSync(join(bin, 'git'), '#!/bin/sh\ncase "$1 $2" in "rev-parse --verify") exit 128;; esac\nexec /usr/bin/git "$@"\n');
+    chmodSync(join(bin, 'git'), 0o755);
+    await run(INJECT, { args: ['SessionStart'], input: JSON.stringify({ hook_event_name: 'SessionStart', session_id: 's7', cwd: d, source: 'startup' }), cwd: d, env: baseEnv({ PATH: `${bin}:${process.env.PATH}` }) });
+    assert.equal(ledger.startedUnborn(d, 's7'), false, JSON.stringify(events(d, 'session_start')));
+  });
   test('a file committed then restored costs nothing: the cost is the net diff from the start, as uncommitted', async () => {
     const body = 'module.exports = (a, b) => a + b;\n' + Array.from({ length: 50 }, (_, i) => `// line ${i}`).join('\n') + '\n';
     const d = await seeded(body);

@@ -191,7 +191,12 @@ function main() {
         const cwd = payload.cwd || process.cwd();
         const head = require('child_process').spawnSync('git', ['rev-parse', '--verify', '-q', 'HEAD'], { cwd, encoding: 'utf8', timeout: 3000 });
         if (head.status === 0 && head.stdout.trim()) ledger.recordSessionStart(cwd, String(payload.session_id), head.stdout.trim());
-        else if (rt.gitToplevel(cwd)) ledger.recordSessionStart(cwd, String(payload.session_id), null);
+        else {
+          // Unborn only on positive evidence: git answers and no commit exists. A failure or a timeout
+          // records nothing, and the guard infers the start on the first tool call.
+          const any = require('child_process').spawnSync('git', ['rev-list', '-n', '1', '--all'], { cwd, encoding: 'utf8', timeout: 3000 });
+          if (any.status === 0 && !any.stdout.trim()) ledger.recordSessionStart(cwd, String(payload.session_id), null);
+        }
       } catch (e) { /* no anchor: write: oracle grants nothing this session */ }
     }
     let context = '';
