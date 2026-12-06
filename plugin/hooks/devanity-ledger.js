@@ -107,7 +107,9 @@ function pendingDecisions(cwd) {
 const DECISION_TTL_MS = 24 * 3600 * 1000;
 function inScope(d, open, now = Date.now()) {
   if (d.standing === true) return true;             // `/devanity allow <glob> --standing`: a human said for good
-  if (d.contract) return open.has(d.contract);   // given for a change: lives exactly as long as it is open
+  // Given for a change: while it is open and never past 24 h after it was typed (G-013, P-005); a
+  // session that keeps the change open by declaring phases never extends what a human granted.
+  if (d.contract && !open.has(d.contract)) return false;
   const t = Date.parse(d.ts || '');
   return Number.isFinite(t) && now - t <= DECISION_TTL_MS;
 }

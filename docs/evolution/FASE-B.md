@@ -239,7 +239,7 @@ A revisão completa contra este documento (rodada 9) achou 19 itens; os que impl
   - recommendation: merge-base, p=0.75; é o único que torna verdadeiro o "revisado por PR" do driver 1.
   - if undecided: a leitura segue no início da sessão, e o risco fica listado em §11.
 
-- **[DECIDE][blocking][G-013][rule] Uma permissão dada para uma mudança dura enquanto ela estiver aberta, ou no máximo 24 h?**
+- **[DECIDE][blocking][G-013][rule] Uma permissão dada para uma mudança dura enquanto ela estiver aberta, ou no máximo 24 h?** Respondida em 2026-12-06: `cap` (`P-005` no mapa); a permissão dada para uma mudança vale enquanto ela estiver aberta e nunca mais de 24 h depois de digitada, salvo `--standing`.
   - axis: plugin/hooks/** × grant-lifetime
   - rule: uma permissão dada para uma mudança vale enquanto ela estiver aberta e nunca mais de 24 h depois de digitada, salvo `--standing`.
   - derivation: §6 diz "a concessão morre com a mudança (24 h se não fechar)", que se lê dos dois jeitos; um teste do guard fixa hoje "enquanto a mudança estiver aberta".
