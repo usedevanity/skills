@@ -361,4 +361,17 @@ describe('write: oracle is read where the main branch and the session start meet
     git(d, 'branch', 'main');
     assert.equal((await tryEdit(d, 'billing/mod.js', undefined, 's6')).code, 2, 'a main created after the start');
   });
+  test('a remote-tracking ref forged locally never grants a later session: the remote itself is asked', async () => {
+    const d = branched();
+    const origin = fresh('origin'); git(origin, 'init', '-q', '--bare');
+    git(d, 'push', '-q', origin, 'main:refs/heads/main');
+    git(d, 'remote', 'add', 'origin', origin); git(d, 'fetch', '-q', 'origin'); git(d, 'remote', 'set-head', 'origin', 'main');
+    git(d, 'update-ref', 'refs/remotes/origin/main', 'work');
+    started(d, 's7');
+    assert.equal((await tryEdit(d, 'billing/mod.js', undefined, 's7')).code, 2, 'origin itself has no opt-in on main');
+    git(d, 'push', '-q', origin, 'work:refs/heads/main');
+    started(d, 's8');
+    assert.equal((await tryEdit(d, 'billing/mod.js', undefined, 's8')).code, 0, 'once origin main has it');
+  });
 });
+

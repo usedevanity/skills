@@ -241,16 +241,28 @@ function git(cwd, args, opts = {}) {
 
 // Where the session start meets the main branch (G-012, P-004): only what main had then grants.
 // Computed once, at SessionStart, and recorded with the start; the guard reads only the record.
-// Main is the remote's default branch, else origin/main|master, else a local main|master; none →
-// null, and nothing is granted.
+// Main is asked of the remote itself (`origin`, else the only remote): its HEAD, else main|master.
+// A local ref is a cache any session can rewrite, so it is never trusted while a remote exists;
+// with no remote, a local main|master. Unreachable, absent or unfetched → null: nothing is granted.
+// Asked only when the map at the start declares some `write: oracle`: no one else pays the call.
+// deferred: a session can still point the remote's URL elsewhere (`git remote set-url`) or rewrite
+// the ledger from an interpreter; the ceiling is CI and branch protection, FASE-B §11.
 function reviewedBase(root, start) {
-  const g = (a) => git(root, a);
-  const head = g(['symbolic-ref', '-q', 'refs/remotes/origin/HEAD']);
-  const refs = [...(head.status === 0 && head.stdout.trim() ? [head.stdout.trim()] : []),
-    'refs/remotes/origin/main', 'refs/remotes/origin/master', 'refs/heads/main', 'refs/heads/master'];
-  const main = refs.find((r) => g(['show-ref', '--verify', '--quiet', r]).status === 0);
+  const declared = declaredRules(root, start);
+  if (!declared.rules.paths.some((p) => p.rule && p.rule.write === 'oracle')) return null;
+  const remotes = git(root, ['remote']).stdout.split('\n').filter(Boolean);
+  const remote = remotes.includes('origin') ? 'origin' : remotes.length === 1 ? remotes[0] : null;
+  let main = null;
+  if (remote) {
+    const r = git(root, ['ls-remote', remote, 'HEAD', 'refs/heads/main', 'refs/heads/master']);
+    if (r.status !== 0) return null;
+    const at = new Map(r.stdout.split('\n').map((l) => l.split('\t')).filter((x) => x.length === 2).map(([sha, ref]) => [ref, sha]));
+    main = at.get('HEAD') || at.get('refs/heads/main') || at.get('refs/heads/master') || null;
+  } else if (remotes.length === 0) {
+    main = ['refs/heads/main', 'refs/heads/master'].find((ref) => git(root, ['show-ref', '--verify', '--quiet', ref]).status === 0) || null;
+  }
   if (!main) return null;
-  const base = g(['merge-base', start, main]);
+  const base = git(root, ['merge-base', start, main]);
   return base.status === 0 && base.stdout.trim() ? base.stdout.trim() : null;
 }
 function repoInfo(cwd) {
