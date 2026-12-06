@@ -373,5 +373,23 @@ describe('write: oracle is read where the main branch and the session start meet
     started(d, 's8');
     assert.equal((await tryEdit(d, 'billing/mod.js', undefined, 's8')).code, 0, 'once origin main has it');
   });
+  test('a replace object over the base commit never changes what the base declares', async () => {
+    const d = branched();
+    started(d, 's9');
+    const main = git(d, 'rev-parse', 'main').stdout.trim();
+    const fake = git(d, 'commit-tree', 'work^{tree}', '-m', 'z').stdout.trim();
+    git(d, 'replace', main, fake);
+    assert.equal((await tryEdit(d, 'billing/mod.js', undefined, 's9')).code, 2, 'same session');
+    started(d, 's10');
+    assert.equal((await tryEdit(d, 'billing/mod.js', undefined, 's10')).code, 2, 'next session');
+  });
+  test('a remote that never answers keeps SessionStart inside its budget and grants nothing', async () => {
+    const d = branched();
+    git(d, 'remote', 'add', 'origin', 'ssh://example.invalid/x.git');
+    git(d, 'config', 'core.sshCommand', 'sleep 30;');
+    const t = Date.now(); started(d, 's11');
+    assert.ok(Date.now() - t < 4500, `took ${Date.now() - t} ms`);
+    assert.equal((await tryEdit(d, 'billing/mod.js', undefined, 's11')).code, 2);
+  });
 });
 

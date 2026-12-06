@@ -290,7 +290,7 @@ function oracleGrant(root, rule, rel, memo, sid) {
   const at = rules.ruleFor(memo.rules, rel);
   if (at.tier !== 'high-risk' || at.write !== 'oracle' || !at.check) return null;
   // A test that exists at HEAD is the oracle itself: editing it is seen before the write, not at Stop.
-  if (rules.isTestPath(memo.rules, rel) && spawnSync('git', ['cat-file', '-e', `${memo.info.head}:${rel}`], { cwd: memo.info.root, timeout: 3000 }).status === 0) return { frozen: [rel] };
+  if (rules.isTestPath(memo.rules, rel) && spawnSync('git', ['--no-replace-objects', 'cat-file', '-e', `${memo.info.head}:${rel}`], { cwd: memo.info.root, timeout: 3000 }).status === 0) return { frozen: [rel] };
   return memo.frozen.length ? { frozen: memo.frozen } : { glob: at.glob, check: at.check };
 }
 // Told once per entry per session, with the first write it lets through.

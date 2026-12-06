@@ -235,7 +235,8 @@ function renderProofBlock(f) {
 
 function git(cwd, args, opts = {}) {
   try {
-    return spawnSync('git', args, { cwd, encoding: 'utf8', timeout: opts.timeout || 10000, maxBuffer: 16 * 1024 * 1024, ...opts });
+    // `--no-replace-objects`: a replace ref the session writes never swaps what a commit holds.
+    return spawnSync('git', ['--no-replace-objects', ...args], { cwd, encoding: 'utf8', timeout: opts.timeout || 10000, maxBuffer: 16 * 1024 * 1024, ...opts });
   } catch (e) { return { status: -1, stdout: '', stderr: String(e && e.message || e), error: e }; }
 }
 
@@ -245,7 +246,8 @@ function git(cwd, args, opts = {}) {
 // A local ref is a cache any session can rewrite, so it is never trusted while a remote exists;
 // with no remote, a local main|master. Unreachable, absent or unfetched → null: nothing is granted.
 // Asked only when the map at the start declares some `write: oracle`: no one else pays the call.
-// deferred: a session can still point the remote's URL elsewhere (`git remote set-url`) or rewrite
+// deferred: a session can still point the remote elsewhere through config (`git remote set-url`,
+// `remote add origin`, `url.<x>.insteadOf`) or rewrite
 // the ledger from an interpreter; the ceiling is CI and branch protection, FASE-B §11.
 function reviewedBase(root, start) {
   const declared = declaredRules(root, start);
@@ -254,7 +256,8 @@ function reviewedBase(root, start) {
   const remote = remotes.includes('origin') ? 'origin' : remotes.length === 1 ? remotes[0] : null;
   let main = null;
   if (remote) {
-    const r = git(root, ['ls-remote', remote, 'HEAD', 'refs/heads/main', 'refs/heads/master']);
+    // Inside SessionStart's 5 s: a remote that does not answer in 2 s grants nothing; never a prompt.
+    const r = git(root, ['ls-remote', remote, 'HEAD', 'refs/heads/main', 'refs/heads/master'], { timeout: 2000, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
     if (r.status !== 0) return null;
     const at = new Map(r.stdout.split('\n').map((l) => l.split('\t')).filter((x) => x.length === 2).map(([sha, ref]) => [ref, sha]));
     main = at.get('HEAD') || at.get('refs/heads/main') || at.get('refs/heads/master') || null;
