@@ -233,7 +233,7 @@ function renderProofBlock(f) {
 
 // ---------------------------------------------------------------- git
 
-const NO_GRAFTS = path.join(os.tmpdir(), 'devanity-no-grafts-' + process.pid + '-absent');   // a path that never exists
+const NO_GRAFTS = os.devNull;   // always empty, and what a session writes to it is discarded
 function git(cwd, args, opts = {}) {
   try {
     // `--no-replace-objects` and no grafts file: a replace ref or `.git/info/grafts` the session writes

@@ -404,5 +404,12 @@ describe('write: oracle is read where the main branch and the session start meet
     started(d, 's12');
     assert.equal((await tryEdit(d, 'billing/mod.js', undefined, 's12')).code, 2);
   });
+  test('the grafts file git is pointed at cannot be filled by a session: whatever is written to it reads back empty', () => {
+    const oracle = require(join(hooksDir, 'devanity-oracle.js'));
+    try { writeFileSync(oracle.NO_GRAFTS, 'deadbeef cafebabe\n'); } catch (e) { /* unwritable is as good */ }
+    let text = '';
+    try { text = readFileSync(oracle.NO_GRAFTS, 'utf8'); } catch (e) { text = ''; }
+    assert.equal(text, '', oracle.NO_GRAFTS);
+  });
 });
 
