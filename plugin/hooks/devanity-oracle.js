@@ -236,9 +236,11 @@ function renderProofBlock(f) {
 const NO_GRAFTS = os.devNull;   // always empty, and what a session writes to it is discarded
 function git(cwd, args, opts = {}) {
   try {
-    // `--no-replace-objects` and no grafts file: a replace ref or `.git/info/grafts` the session writes
-    // never swaps what a commit holds or whom it descends from.
-    return spawnSync('git', ['--no-replace-objects', ...args], { cwd, encoding: 'utf8', timeout: opts.timeout || 10000, maxBuffer: 16 * 1024 * 1024, ...opts, env: { ...(opts.env || process.env), GIT_GRAFT_FILE: NO_GRAFTS } });
+    // History from the objects alone: no replace refs, no grafts file, no commit-graph, the three
+    // files a session can write that make git report other parents than a commit's own.
+    // deferred: git does not re-hash an object it reads, so a forged pack entry still lies; the
+    // ceiling is CI and branch protection (FASE-B §11).
+    return spawnSync('git', ['--no-replace-objects', '-c', 'core.commitGraph=false', ...args], { cwd, encoding: 'utf8', timeout: opts.timeout || 10000, maxBuffer: 16 * 1024 * 1024, ...opts, env: { ...(opts.env || process.env), GIT_GRAFT_FILE: NO_GRAFTS } });
   } catch (e) { return { status: -1, stdout: '', stderr: String(e && e.message || e), error: e }; }
 }
 

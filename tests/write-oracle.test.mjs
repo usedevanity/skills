@@ -6,7 +6,7 @@
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -410,6 +410,14 @@ describe('write: oracle is read where the main branch and the session start meet
     let text = '';
     try { text = readFileSync(oracle.NO_GRAFTS, 'utf8'); } catch (e) { text = ''; }
     assert.equal(text, '', oracle.NO_GRAFTS);
+  });
+  test('the base is computed from the objects alone: no commit-graph, grafts or replace refs a session could write', () => {
+    const d = branched();
+    const bin = fresh('bin'); const log = join(bin, 'calls');
+    writeFileSync(join(bin, 'git'), `#!/bin/sh\necho "$GIT_GRAFT_FILE $*" >> '${log}'\nexec /usr/bin/git "$@"\n`); chmodSync(join(bin, 'git'), 0o755);
+    spawnSync(process.execPath, [INJECT, 'SessionStart'], { cwd: d, input: JSON.stringify({ hook_event_name: 'SessionStart', session_id: 's13', cwd: d, source: 'startup' }), encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, HOME: temp, CLAUDE_CONFIG_DIR: join(temp, 'cfg-start') } });
+    const mb = readFileSync(log, 'utf8').split('\n').find((l) => l.includes(' merge-base ')) || '';
+    assert.ok(mb.includes('core.commitGraph=false') && mb.includes('--no-replace-objects') && mb.startsWith('/dev/null '), mb);
   });
 });
 
