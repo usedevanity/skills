@@ -74,6 +74,14 @@
           "from": [
             "G-012"
           ]
+        },
+        {
+          "id": "P-005",
+          "rule": "a permission granted for a change holds while the change is open and never more than 24 h after it was typed, unless it was given with `--standing`.",
+          "kind": "rule",
+          "from": [
+            "G-013"
+          ]
         }
       ]
     },
