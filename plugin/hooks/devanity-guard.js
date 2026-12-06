@@ -274,6 +274,19 @@ function scopeMessage(tool, rel, ceiling, via, launch) {
 // human revoking it locally is heard at once), and it holds only while every test that existed at
 // HEAD is as it was (or its edit has a human decision). Null: no oracle here. {frozen}: an oracle,
 // standing down. {glob, check}: the write goes through and owes its proof to the Stop hook.
+// Where the session start meets the main branch (G-012, P-004): only what main had then grants.
+// Main is the remote's default branch, else origin/main|master, else a local main|master; none →
+// null, and nothing is granted.
+function reviewedBase(root, start) {
+  const g = (a) => spawnSync('git', a, { cwd: root, encoding: 'utf8', timeout: 3000 });
+  const head = g(['symbolic-ref', '-q', 'refs/remotes/origin/HEAD']);
+  const refs = [...(head.status === 0 && head.stdout.trim() ? [head.stdout.trim()] : []),
+    'refs/remotes/origin/main', 'refs/remotes/origin/master', 'refs/heads/main', 'refs/heads/master'];
+  const main = refs.find((r) => g(['show-ref', '--verify', '--quiet', r]).status === 0);
+  if (!main) return null;
+  const base = g(['merge-base', start, main]);
+  return base.status === 0 && base.stdout.trim() ? base.stdout.trim() : null;
+}
 function oracleGrant(root, rule, rel, memo, sid) {
   if (rule.builtin || rule.write !== 'oracle' || !rule.check) return null;
   if (!memo.read) {
@@ -281,7 +294,8 @@ function oracleGrant(root, rule, rel, memo, sid) {
     // that commits the opt-in itself is not granted by it; one with no recorded start, by nothing.
     memo.read = true;
     const info = oracle.repoInfo(root);
-    const anchor = info ? ledger.sessionHead(info.root, sid, { granting: true }) : null;
+    const start = info ? ledger.sessionHead(info.root, sid, { granting: true }) : null;
+    const anchor = start ? reviewedBase(info.root, start) : null;
     const reviewed = anchor ? oracle.declaredRules(info.root, anchor) : null;
     if (reviewed && !reviewed.errors.length) { memo.rules = reviewed.rules; memo.frozen = oracle.changedOldTests(info.root, reviewed.rules, anchor); memo.info = { ...info, head: anchor }; }
   }

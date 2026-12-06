@@ -66,6 +66,14 @@
           "from": [
             "G-011"
           ]
+        },
+        {
+          "id": "P-004",
+          "rule": "write authority read from git comes only from a commit reachable from the upstream main branch at the session's start. An agent's commit on a work branch grants nothing until it is merged.",
+          "kind": "design",
+          "from": [
+            "G-012"
+          ]
         }
       ]
     },

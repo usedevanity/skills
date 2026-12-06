@@ -307,3 +307,44 @@ describe('write: oracle is read at the session\'s start commit, never at a HEAD 
     assert.ok(out.reason.includes(CHECK), out.reason);
   });
 });
+
+describe('write: oracle is read where the main branch and the session start meet (G-012, P-004)', () => {
+  const NO_OPT_IN = { version: 1, paths: { ...MAP.paths, 'billing/**': { tier: 'high-risk', check: CHECK } } };
+  function branched() {
+    const d = repo(NO_OPT_IN, { committed: false });
+    commit(d);
+    git(d, 'branch', '-M', 'main');
+    git(d, 'checkout', '-q', '-b', 'work');
+    writeFileSync(join(d, 'devanity.rules.json'), JSON.stringify(MAP));
+    commit(d);
+    return d;
+  }
+  test('an opt-in committed on a work branch before the session grants nothing until main has it', async () => {
+    const d = branched();
+    started(d);
+    assert.equal((await tryEdit(d, 'billing/mod.js')).code, 2);
+    assert.equal(events(d, 'oracle_write').length, 0);
+  });
+  test('once the opt-in is merged into main, a session on the work branch is granted by it', async () => {
+    const d = branched();
+    git(d, 'checkout', '-q', 'main'); git(d, 'merge', '-q', '--ff-only', 'work'); git(d, 'checkout', '-q', 'work');
+    started(d, 's2');
+    assert.equal((await tryEdit(d, 'billing/mod.js', undefined, 's2')).code, 0);
+  });
+  test('the remote main wins over a local main the session can move', async () => {
+    const d = branched();
+    const origin = fresh('origin'); git(origin, 'init', '-q', '--bare');
+    git(d, 'push', '-q', origin, 'main~0:refs/heads/main');
+    git(d, 'remote', 'add', 'origin', origin); git(d, 'fetch', '-q', 'origin');
+    git(d, 'remote', 'set-head', 'origin', 'main');
+    git(d, 'checkout', '-q', 'main'); git(d, 'merge', '-q', '--ff-only', 'work'); git(d, 'checkout', '-q', 'work');
+    started(d, 's3');
+    assert.equal((await tryEdit(d, 'billing/mod.js', undefined, 's3')).code, 2, 'origin/main has no opt-in; the local main a session merged into is not reviewed');
+  });
+  test('a repository with no main branch to meet grants nothing', async () => {
+    const d = repo(MAP, { committed: false });
+    commit(d); git(d, 'branch', '-M', 'trunk');
+    started(d, 's4');
+    assert.equal((await tryEdit(d, 'billing/mod.js', undefined, 's4')).code, 2);
+  });
+});
