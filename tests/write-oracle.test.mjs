@@ -391,5 +391,18 @@ describe('write: oracle is read where the main branch and the session start meet
     assert.ok(Date.now() - t < 4500, `took ${Date.now() - t} ms`);
     assert.equal((await tryEdit(d, 'billing/mod.js', undefined, 's11')).code, 2);
   });
+  test('a grafts file the session writes never re-parents main onto its opt-in', async () => {
+    const d = repo({ version: 1, paths: { ...MAP.paths, 'billing/**': { tier: 'high-risk', check: CHECK } } }, { committed: false });
+    commit(d); git(d, 'branch', '-M', 'main');
+    git(d, 'checkout', '-q', '-b', 'work');
+    writeFileSync(join(d, 'devanity.rules.json'), JSON.stringify(MAP)); commit(d);
+    const optIn = git(d, 'rev-parse', 'HEAD').stdout.trim();
+    git(d, 'checkout', '-q', 'main'); writeFileSync(join(d, 'src', 'x.py'), 'b\n'); commit(d);
+    const main = git(d, 'rev-parse', 'HEAD').stdout.trim();
+    git(d, 'checkout', '-q', 'work');
+    writeFileSync(join(d, '.git', 'info', 'grafts'), `${main} ${optIn}\n`);
+    started(d, 's12');
+    assert.equal((await tryEdit(d, 'billing/mod.js', undefined, 's12')).code, 2);
+  });
 });
 

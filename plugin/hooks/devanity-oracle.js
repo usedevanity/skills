@@ -233,10 +233,12 @@ function renderProofBlock(f) {
 
 // ---------------------------------------------------------------- git
 
+const NO_GRAFTS = path.join(os.tmpdir(), 'devanity-no-grafts-' + process.pid + '-absent');   // a path that never exists
 function git(cwd, args, opts = {}) {
   try {
-    // `--no-replace-objects`: a replace ref the session writes never swaps what a commit holds.
-    return spawnSync('git', ['--no-replace-objects', ...args], { cwd, encoding: 'utf8', timeout: opts.timeout || 10000, maxBuffer: 16 * 1024 * 1024, ...opts });
+    // `--no-replace-objects` and no grafts file: a replace ref or `.git/info/grafts` the session writes
+    // never swaps what a commit holds or whom it descends from.
+    return spawnSync('git', ['--no-replace-objects', ...args], { cwd, encoding: 'utf8', timeout: opts.timeout || 10000, maxBuffer: 16 * 1024 * 1024, ...opts, env: { ...(opts.env || process.env), GIT_GRAFT_FILE: NO_GRAFTS } });
   } catch (e) { return { status: -1, stdout: '', stderr: String(e && e.message || e), error: e }; }
 }
 
@@ -642,7 +644,7 @@ function main() {
   });
 }
 
-module.exports = { REASONS, changedOldTests, reviewedBase, decide, declaredRules, findContractBlock, findDecideBlocks, findProofBlock, lastAssistantFromTranscript, renderProofBlock, repoInfo };
+module.exports = { NO_GRAFTS, REASONS, changedOldTests, reviewedBase, decide, declaredRules, findContractBlock, findDecideBlocks, findProofBlock, lastAssistantFromTranscript, renderProofBlock, repoInfo };
 
 if (require.main === module) {
   try { main(); } catch (e) { rt.exitSoon(0); }

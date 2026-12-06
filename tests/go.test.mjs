@@ -517,3 +517,15 @@ test('ln: a link made into a directory (-t, --target-directory=) or relative to 
   const ok = await run(GUARD, { input: JSON.stringify({ hook_event_name: 'PreToolUse', session_id: 's1', cwd: d, tool_name: 'Bash', tool_input: { command: 'ln -s ../src/a.py src/b.py && ln -sr src/a.py src/c.py' } }), cwd: d });
   assert.equal(ok.code, 0, ok.stderr);
 });
+
+describe('the approved scope stays the ceiling while the change is open, after its grant expires (G-013, verifier)', () => {
+  test('a go grant past 24 h no longer authorizes, and the scope it approved still bounds every write', async () => {
+    const d = repo();
+    change(d, 'ops/hooks/**');
+    const old = new Date(Date.now() - 25 * 3600 * 1000).toISOString();
+    const dir = ledger.ledgerDir(d); mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'decisions.jsonl'), JSON.stringify({ ts: old, session_id: 's0', id: 'GRANT-C-1', act: 'grant', status: 'decided', by: 'human', chosen: 'go', paths: ['ops/hooks/**'], contract: 'C-1' }) + '\n');
+    await blocked(d, 'ops/hooks/x.py');
+    assert.ok((await blocked(d, 'src/x.py')).includes('outside the scope approved for change C-1'), 'the ceiling outlives the permission');
+  });
+});

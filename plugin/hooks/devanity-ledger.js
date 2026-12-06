@@ -102,21 +102,24 @@ function pendingDecisions(cwd) {
 }
 
 // A human decision that authorizes edits under `rel` in this repository: status decided, by
-// human, its path (a glob or a prefix) covers rel, and it is still in scope: the change it was
-// given for is open, or it is younger than DECISION_TTL_MS. The guard never widens this.
+// human, its path (a glob or a prefix) covers rel, and it is still in scope: younger than
+// DECISION_TTL_MS and, when given for a change, that change still open (or `--standing`). The guard
+// never widens this.
 const DECISION_TTL_MS = 24 * 3600 * 1000;
-function inScope(d, open, now = Date.now()) {
+function inScope(d, open, now = Date.now(), capped = true) {
   if (d.standing === true) return true;             // `/devanity allow <glob> --standing`: a human said for good
   // Given for a change: while it is open and never past 24 h after it was typed (G-013, P-005); a
   // session that keeps the change open by declaring phases never extends what a human granted.
   if (d.contract && !open.has(d.contract)) return false;
+  if (d.contract && !capped) return true;   // the ceiling a change was approved with: while it is open
   const t = Date.parse(d.ts || '');
   return Number.isFinite(t) && now - t <= DECISION_TTL_MS;
 }
 // The human decisions that authorize right now: decided, by a human, in scope. One given for a
 // change dies with it: an id closed and declared again is a new opening, and nothing a human said
-// before the close comes back with it.
-function inForce(cwd) {
+// before the close comes back with it. `capped: false` keeps a grant past its 24 h while its change is
+// open: the scope it approved stays the write ceiling though it no longer authorizes (G-013).
+function inForce(cwd, { capped = true } = {}) {
   const open = new Set(openContracts(cwd).map((c) => c.id));
   // When each change last ended: a closing phase, or 24 h with no new phase (it expired, and an id
   // declared again after that is a new opening).
@@ -128,7 +131,7 @@ function inForce(cwd) {
     if (isClosed(r)) closed.set(r.id, r.ts);
     last.set(r.id, r.ts);
   }
-  return decisions(cwd).filter((d) => d.status === 'decided' && d.by === 'human' && inScope(d, open)
+  return decisions(cwd).filter((d) => d.status === 'decided' && d.by === 'human' && inScope(d, open, Date.now(), capped)
     && !(d.contract && d.standing !== true && closed.has(d.contract) && closed.get(d.contract) >= String(d.ts || '')));   // ISO timestamps: text order is time order
 }
 function humanDecisionFor(cwd, rel, globToRegExp) {

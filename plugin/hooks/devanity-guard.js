@@ -251,7 +251,9 @@ function roleMessage(tool, rel, role, via) {
 function approvedScope(root, c) {
   if (!c) return null;
   const str = (g) => typeof g === 'string' && g !== '';
-  const granted = ledger.inForce(root).filter((d) => d.contract === c.id && (str(d.path) || Array.isArray(d.paths)));
+  // Past a grant's 24 h the scope it approved still bounds the open change (G-013): the cap ends the
+  // permission, never the restriction.
+  const granted = ledger.inForce(root, { capped: false }).filter((d) => d.contract === c.id && (str(d.path) || Array.isArray(d.paths)));
   if (!granted.length) return null;
   const go = granted.some((d) => Array.isArray(d.paths));
   const paths = granted.flatMap((d) => [d.path, ...(Array.isArray(d.paths) ? d.paths : [])]).filter(str);
@@ -290,7 +292,7 @@ function oracleGrant(root, rule, rel, memo, sid) {
   const at = rules.ruleFor(memo.rules, rel);
   if (at.tier !== 'high-risk' || at.write !== 'oracle' || !at.check) return null;
   // A test that exists at HEAD is the oracle itself: editing it is seen before the write, not at Stop.
-  if (rules.isTestPath(memo.rules, rel) && spawnSync('git', ['--no-replace-objects', 'cat-file', '-e', `${memo.info.head}:${rel}`], { cwd: memo.info.root, timeout: 3000 }).status === 0) return { frozen: [rel] };
+  if (rules.isTestPath(memo.rules, rel) && spawnSync('git', ['--no-replace-objects', 'cat-file', '-e', `${memo.info.head}:${rel}`], { cwd: memo.info.root, timeout: 3000, env: { ...process.env, GIT_GRAFT_FILE: oracle.NO_GRAFTS } }).status === 0) return { frozen: [rel] };
   return memo.frozen.length ? { frozen: memo.frozen } : { glob: at.glob, check: at.check };
 }
 // Told once per entry per session, with the first write it lets through.
