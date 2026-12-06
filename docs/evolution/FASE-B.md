@@ -248,7 +248,7 @@ A revisão completa contra este documento (rodada 9) achou 19 itens; os que impl
   - recommendation: teto de 24 h, p=0.6; o humano é quem deve controlar a validade do que concedeu.
   - if undecided: fica como hoje, e o teste do guard continua fixando a vida da mudança.
 
-- **[DECIDE][blocking][G-014][rule] Este repositório declara `"write": "oracle"` em `plugin/hooks/**`?**
+- **[DECIDE][blocking][G-014][rule] Este repositório declara `"write": "oracle"` em `plugin/hooks/**`?** Respondida em 2026-12-06: `decline` (recusada pelo mantenedor); nenhuma área declara `write`.
   - axis: plugin/hooks/** × oracle-opt-in-evidence
   - rule: uma área `high-risk` só declara `write: oracle` quando uma sondagem de mutantes sobre o diff que a mudou não deixa sobrevivente sem teste que o mate; antes disso, cada escrita ali pede `go` ou `allow`.
   - derivation: `audit` só propõe o opt-in com evidência de `mutants.mjs` (FASE-B S6); §11 diz que a qualidade do teste é julgada uma vez, no PR do opt-in.
