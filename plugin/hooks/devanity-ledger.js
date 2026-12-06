@@ -490,13 +490,20 @@ function sessionHead(cwd, sid, { granting = false } = {}) {
 function startedUnborn(cwd, sid) {
   return !!sid && read(cwd, 'events').some((x) => x && x.kind === 'session_start' && x.session_id === sid && x.head === null);
 }
+// The commit write: oracle is read at for this session: recorded once with a start SessionStart
+// saw (never an inferred one); a start recorded without it grants nothing.
+function sessionBase(cwd, sid) {
+  if (!sid) return null;
+  const e = read(cwd, 'events').find((x) => x && x.kind === 'session_start' && x.session_id === sid && typeof x.head === 'string' && x.head);
+  return e && e.inferred !== true && typeof e.base === 'string' && e.base ? e.base : null;
+}
 function recordSessionStart(cwd, sid, head, extra = {}) {
   if (!sid || (!head && head !== null) || sessionHead(cwd, sid) || startedUnborn(cwd, sid)) return false;
   return append(cwd, 'events', { kind: 'session_start', head, ...extra }, sid);
 }
 
 module.exports = {
-  sessionHead, recordSessionStart, startedUnborn,
+  sessionHead, sessionBase, recordSessionStart, startedUnborn,
   CONTRACT_PHASES, KINDS,
   DECISION_TTL_MS, append, approval, contracts, decisions, expiredContracts, humanDecisionFor, inForce, isGrant, labelOf, ledgerDir,
   openContract, openContracts, owed, pendingDecisions, prune, read, stats,

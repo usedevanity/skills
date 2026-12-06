@@ -239,6 +239,20 @@ function git(cwd, args, opts = {}) {
   } catch (e) { return { status: -1, stdout: '', stderr: String(e && e.message || e), error: e }; }
 }
 
+// Where the session start meets the main branch (G-012, P-004): only what main had then grants.
+// Computed once, at SessionStart, and recorded with the start; the guard reads only the record.
+// Main is the remote's default branch, else origin/main|master, else a local main|master; none →
+// null, and nothing is granted.
+function reviewedBase(root, start) {
+  const g = (a) => git(root, a);
+  const head = g(['symbolic-ref', '-q', 'refs/remotes/origin/HEAD']);
+  const refs = [...(head.status === 0 && head.stdout.trim() ? [head.stdout.trim()] : []),
+    'refs/remotes/origin/main', 'refs/remotes/origin/master', 'refs/heads/main', 'refs/heads/master'];
+  const main = refs.find((r) => g(['show-ref', '--verify', '--quiet', r]).status === 0);
+  if (!main) return null;
+  const base = g(['merge-base', start, main]);
+  return base.status === 0 && base.stdout.trim() ? base.stdout.trim() : null;
+}
 function repoInfo(cwd) {
   const top = git(cwd, ['rev-parse', '--show-toplevel']);
   if (top.status !== 0 || !top.stdout.trim()) return null;
@@ -613,7 +627,7 @@ function main() {
   });
 }
 
-module.exports = { REASONS, changedOldTests, decide, declaredRules, findContractBlock, findDecideBlocks, findProofBlock, lastAssistantFromTranscript, renderProofBlock, repoInfo };
+module.exports = { REASONS, changedOldTests, reviewedBase, decide, declaredRules, findContractBlock, findDecideBlocks, findProofBlock, lastAssistantFromTranscript, renderProofBlock, repoInfo };
 
 if (require.main === module) {
   try { main(); } catch (e) { rt.exitSoon(0); }

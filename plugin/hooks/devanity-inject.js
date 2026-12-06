@@ -190,7 +190,11 @@ function main() {
       try {
         const cwd = payload.cwd || process.cwd();
         const head = require('child_process').spawnSync('git', ['rev-parse', '--verify', '-q', 'HEAD'], { cwd, encoding: 'utf8', timeout: 3000 });
-        if (head.status === 0 && head.stdout.trim()) ledger.recordSessionStart(cwd, String(payload.session_id), head.stdout.trim());
+        if (head.status === 0 && head.stdout.trim()) {
+          let base = null;
+          try { base = require('./devanity-oracle').reviewedBase(cwd, head.stdout.trim()); } catch (e) { /* no base: write: oracle grants nothing */ }
+          ledger.recordSessionStart(cwd, String(payload.session_id), head.stdout.trim(), base ? { base } : {});
+        }
         else {
           // Unborn only on positive evidence: HEAD names a branch that does not exist yet (a new
           // repository or an orphan branch). A failure or a timeout records nothing, and the guard

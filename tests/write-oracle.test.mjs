@@ -347,4 +347,18 @@ describe('write: oracle is read where the main branch and the session start meet
     started(d, 's4');
     assert.equal((await tryEdit(d, 'billing/mod.js', undefined, 's4')).code, 2);
   });
+  test('refs the session moves after it started never widen the grant: the base is fixed at SessionStart', async () => {
+    for (const move of [['branch', '-f', 'main', 'work'], ['update-ref', 'refs/heads/main', 'HEAD']]) {
+      const d = branched();
+      started(d, 's5');
+      assert.equal((await tryEdit(d, 'billing/mod.js', undefined, 's5')).code, 2);
+      git(d, ...move);
+      assert.equal((await tryEdit(d, 'billing/mod.js', undefined, 's5')).code, 2, move.join(' '));
+    }
+    const d = repo(MAP, { committed: false });
+    commit(d); git(d, 'branch', '-M', 'trunk');
+    started(d, 's6');
+    git(d, 'branch', 'main');
+    assert.equal((await tryEdit(d, 'billing/mod.js', undefined, 's6')).code, 2, 'a main created after the start');
+  });
 });
