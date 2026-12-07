@@ -159,10 +159,13 @@ describe('/devanity accept answers the provisional batch', () => {
       decideBlock('provisional', 'G-004', 'Retries?', { axis: 'billing/** × retries', rule: 'retries are bounded at 3', recommendation: '<option> p=0.6', acted: 'bounded (src/billing/retry.ts:1)' }),
       decideBlock('provisional', 'G-005', 'Backoff?', { axis: 'billing/** × backoff', rule: 'backoff doubles', recommendation: '<recommended label>, p=0.6', acted: 'doubles (src/billing/retry.ts:2)' }),
       decideBlock('provisional', 'G-006', 'Jitter?', { axis: 'billing/** × jitter', rule: 'jitter is full', recommendation: '<the pick and its basis: labeled; p=<0–1>>', acted: 'full (src/billing/retry.ts:3)' }),
+      decideBlock('provisional', 'G-009', 'Keep?', { axis: 'src/api/** × keep', rule: 'nothing changes', options: '<none> → keep it · usd → b', recommendation: '<none>, p=0.6', acted: 'kept (src/billing/retry.ts:6)' }),
+      decideBlock('provisional', 'G-008', 'Unbounded?', { axis: 'billing/** × unbounded', rule: 'retries never stop', options: '<option> unbounded → retry forever · bounded → cap at 3', recommendation: '<option>', acted: 'forever (src/billing/retry.ts:5)' }),
       decideBlock('provisional', 'G-007', 'Cap?', { axis: 'billing/** × cap', rule: 'the cap is 10', recommendation: '`<recommended label>`, p=0.6', acted: 'ten (src/billing/retry.ts:4)' }),
     ].join('\n')), cwd: d });
     const r = await run(MODE, { input: prompt(d, '/devanity accept'), cwd: d });
-    for (const id of ['G-004', 'G-005', 'G-006', 'G-007']) assert.ok(!ledger.decisions(d).some((x) => x.id === id && x.by === 'human'), `${id}:\n${r.stdout}`);
+    assert.ok(ledger.decisions(d).some((x) => x.id === 'G-009' && x.by === 'human' && x.option === '<none>'), `a <…> option named whole is an answer:\n${r.stdout}`);
+    for (const id of ['G-004', 'G-005', 'G-006', 'G-007', 'G-008']) assert.ok(!ledger.decisions(d).some((x) => x.id === id && x.by === 'human'), `${id}:\n${r.stdout}`);
     assert.equal(readMap(d).paths['billing/**'].invariants, undefined, 'no rule written from a placeholder');
   });
 });

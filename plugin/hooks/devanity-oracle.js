@@ -590,12 +590,22 @@ function decide(payload, env = process.env) {
   // recording there is no authority to block; with no declared check there is nothing the agent
   // could fix, so the claim is recorded as unmeasured and `debt` proposes declaring one.
   // An oracle-granted write is judged by the check of the entry that granted it, whatever more
-  // specific path the diff also touches: the one the guard recorded from the reviewed base (G-015,
-  // P-004), never the start commit's, which an unmerged work-branch commit can weaken.
+  // specific path the diff also touches: the one declared at the reviewed base the grant was read
+  // from (G-015, P-004), never the start commit's, which an unmerged work-branch commit can weaken.
   // Every oracle-granted write still in the diff counts, paid or not, whichever session it was
-  // granted to: a later Stop, or another session, measures the same changed path.
+  // granted to: a later Stop, or another session, measures the same changed path. The ledger names
+  // the base commit only; the check is re-read from git there, never run as the string a line
+  // carries (P-008). A base that is no commit name, or that git cannot show, yields no check.
   const changed = new Set(paths);
-  const granted = [...new Set(ledger.read(root, 'events').filter((e) => e.kind === 'oracle_write' && changed.has(e.path)).map((e) => e.check).filter((c) => typeof c === 'string' && c.trim()))];
+  const bases = new Map();
+  const grantedChecks = new Set();
+  for (const e of ledger.read(root, 'events')) {
+    if (e.kind !== 'oracle_write' || !changed.has(e.path) || typeof e.base !== 'string' || !/^[0-9a-f]{40,64}$/.test(e.base)) continue;
+    if (!bases.has(e.base)) { const r = declaredRules(root, e.base); bases.set(e.base, r.present !== false && !r.errors.length ? r.rules : null); }
+    const at = bases.get(e.base) && rulesMod.ruleFor(bases.get(e.base), e.path);
+    if (at && at.write === 'oracle' && typeof at.check === 'string' && at.check.trim()) grantedChecks.add(at.check);
+  }
+  const granted = [...grantedChecks];
   const check = (info ? [...new Set([...granted, ruleCheckFor(loaded.rules, paths)].filter(Boolean))].join(' && ') : '') || null;
   const oracleNote = owed.length ? `This session wrote to ${owed.slice(0, 5).map((e) => e.path).join(', ')} under \`write: oracle\`: the declared check is measured whatever the block claims.` : '';
   if (!enforce || !info || !check) {

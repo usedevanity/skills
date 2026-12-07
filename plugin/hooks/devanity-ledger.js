@@ -260,6 +260,7 @@ function labelOf(options, text) {
   const exact = labels.find((l) => l === t);
   if (exact) return exact;
   const w = firstWord(t);
+  if (/^<[^>]*>$/.test(w)) return labels.find((l) => l === w) || null;   // a `<…>` word is a label only whole, never the start of one (a template slot)
   const byWord = labels.filter((l) => firstWord(l) === w);
   return byWord.length === 1 ? byWord[0] : null;
 }

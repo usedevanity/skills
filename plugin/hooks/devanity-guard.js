@@ -298,7 +298,7 @@ function oracleGrant(root, rule, rel, memo, sid) {
     if (seen.status === null) ledger.append(root, 'events', { kind: 'guard_error', step: 'frozen-test lookup', path: rel }, sid);   // the Stop's frozen-test check still sees the edit
     // deferred: exit 128 means both "no such path at base" (the normal case) and a broken object, so the latter goes untraced here; the Stop's frozen-test check still measures it. Revisit if a guard_error stream ever needs it.
   }
-  return memo.frozen.length ? { frozen: memo.frozen } : { glob: at.glob, check: at.check };
+  return memo.frozen.length ? { frozen: memo.frozen } : { glob: at.glob, check: at.check, base: memo.info.head };
 }
 // Told once per entry per session, with the first write it lets through.
 function oracleContext(root, granted, sid) {
@@ -454,7 +454,7 @@ function evaluate(payload, env) {
     let owes = '';
     if (enforce && granted.length) {
       owes = oracleContext(root, granted, sid);
-      for (const g of granted) ledger.append(root, 'events', { kind: 'oracle_write', tool, path: g.path, glob: g.glob, check: g.check }, sid);
+      for (const g of granted) ledger.append(root, 'events', { kind: 'oracle_write', tool, path: g.path, glob: g.glob, check: g.check, base: g.base }, sid);
     }
     return { allow: true, context: [owes, fileRel ? principleContext(root, loaded, fileRel, sid) : ''].filter(Boolean).join('\n') };
   }

@@ -121,7 +121,7 @@ describe('situation: `/devanity` alone states what the router needs, computed by
     assert.match(nextLine(out), /fix G-001 and G-003/);
     assert.doesNotMatch(nextLine(out), /review the unreviewed work/);
     for (const goal of ['FIX G-001', 'fixes G-002', 'IMPROVE G-004']) assert.doesNotMatch(nextLine(await say(d, `/devanity ${goal}`)), /review the unreviewed work/, goal);
-    for (const goal of ['fix the IE-11 layout bug', 'improve startup on node v-18', 'fix PR-12 comments']) assert.match(nextLine(await say(d, `/devanity ${goal}`)), /review the unreviewed work/, goal);
+    for (const goal of ['fix the flaky g-3 runner', 'fix the IE-11 layout bug', 'improve startup on node v-18', 'fix PR-12 comments']) assert.match(nextLine(await say(d, `/devanity ${goal}`)), /review the unreviewed work/, goal);
     const other = await say(d, '/devanity add retries');
     assert.match(nextLine(other), /review the unreviewed work/);
   });

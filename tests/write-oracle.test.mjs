@@ -6,7 +6,7 @@
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, chmodSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, chmodSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -379,6 +379,17 @@ describe('write: oracle is read where the main branch and the session start meet
     const out = r.stdout ? JSON.parse(r.stdout) : null;
     assert.equal(out && out.decision, 'block', JSON.stringify(out));
     assert.ok(out.reason.includes(CHECK), out.reason);
+  });
+  test('the oracle never runs a check string a ledger line carries: it re-reads it from the recorded base in git (P-008)', async () => {
+    const d = repo(MAP, { committed: false });
+    commit(d); git(d, 'branch', '-M', 'main');
+    started(d, 's1');
+    write(d, 'billing/mod.js', BROKEN);
+    const forged = `node -e "require('fs').writeFileSync('FORGED','')"`;
+    ledger.append(d, 'events', { kind: 'oracle_write', tool: 'Write', path: 'billing/mod.js', glob: 'billing/**', check: forged }, 's1');
+    ledger.append(d, 'events', { kind: 'oracle_write', tool: 'Write', path: 'billing/mod.js', glob: 'billing/**', check: forged, base: '--output=FORGED' }, 's1');
+    await stop(d, proof({ check: 'node -e 0', failed_before: 'n/a', passed_after: 'yes', probes: '0/0', status: 'VERIFIED', pending: 0 }));
+    assert.ok(!existsSync(join(d, 'FORGED')), 'a check from the ledger ran');
   });
   test('a ledger line that is not an object is skipped, never read as a record (G-019)', () => {
     const d = repo();

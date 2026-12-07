@@ -44,7 +44,7 @@ function normalize(prompt) {
 // the skill reads (modes/<word>.md) is a goal for the router.
 const GOAL = /^\/(?:devanity:)?devanity\s+(\S[\s\S]*)$/i;
 const ACTS = new Set(['decide', 'accept', 'allow']);
-const FIX_GOAL = /^(?:fix(?:es)?|improve)\b.*\bG-\d+\b/i;   // a review's findings are G-###; `IE-11` or `PR-12` is not one
+const FIX_GOAL = /^(?:[Ff][Ii][Xx](?:[Ee][Ss])?|[Ii][Mm][Pp][Rr][Oo][Vv][Ee])\b.*\bG-\d+\b/;   // a review's findings are G-###; `IE-11` or `PR-12` is not one
 // The words the skill takes typed (its argument-hint): a mode only the route reaches (improve, lead)
 // is a goal here, so the router gets the situation.
 function modeWords() {
