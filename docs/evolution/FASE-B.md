@@ -263,10 +263,13 @@ A revisão completa contra este documento (rodada 9) achou 19 itens; os que impl
 
 O `review` pós-merge (hooks, superfícies da skill, scripts, evals e docs, com passe de contexto limpo) achou um P0 e uma série de desvios; todos entraram, cada mudança de comportamento com o check que falha antes:
 
-- **G-015 (P0):** a escrita concedida por `write: oracle` era medida com o check do mapa do commit de início, que um commit de ramo não mergeado pode enfraquecer; agora é medida com o check que o guard registrou da base revisada (`P-004`).
+- **G-015 (P0):** a escrita concedida por `write: oracle` era medida com o check do mapa do commit de início, que um commit de ramo não mergeado pode enfraquecer; agora é medida com o check declarado na base revisada de onde a permissão foi lida (`P-004`). Pela decisão G-004 (`record-base`, `P-008`), o ledger guarda só o commit dessa base e o oráculo relê o check no git; nunca roda um texto do ledger, e uma base que o início da sessão não descende (um commit feito na sessão) não conta. Resíduo declarado: um início que não descende da base da permissão (checkout de um commit mais antigo, ou início sem commit num branch órfão) é medido só com o check do próprio início.
+- **Respostas:** `decide` (e por ele `accept` e `--except`) recusa um placeholder `<…>` que não é opção da pergunta; `accept` só responde com uma recomendação que nomeia uma das opções; toda linha de comando que os hooks imprimem leva o id inteiro.
 - **Atenção humana:** duas ou mais respostas devidas saem numa linha só (`/devanity decide G-1 a, G-2 b`), na situação, no `status` e no `pending`; um `fix G-…` segue com a árvore suja, porque aquele diff é o que o `review` julgou; um verbo do hook digitado é só repassado pelo roteador. Opções escritas como sub-itens passam a ser lidas, então a linha a digitar sai mesmo quando o agente não usa a forma de uma linha.
 - **Mensagens e docs:** a duração de uma permissão diz o teto de 24 h (`P-005`); "início da sessão" virou "base revisada" onde o código lê a base; o README, o `hooks.md` e o vocabulário da skill dizem o que o hook faz.
 - **Rastros:** falhas do `SessionStart` e do git no guard deixam evento; `ledger.read` ignora linha que não é objeto.
 - **Versão `1.0.0`**, sem a rodada comparativa nem A0.3 (medição viva suspensa desde 2026-10-02): o README diz que não afirma ganho medido.
 
 Fica de fora, por depender de uso real e não de código: A0.3, a rodada viva e F4 (PLAN.md).
+
+Para o mantenedor: o invariante antigo de `plugin/hooks/**` em `devanity.rules.json` ("the oracle runs only checks declared at the session's start commit") ficou mais estreito que `P-008`, que o refina; só um humano edita o mapa.
