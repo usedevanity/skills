@@ -510,7 +510,7 @@ function recordSessionStart(cwd, sid, head, extra = {}) {
 module.exports = {
   sessionHead, sessionBase, recordSessionStart, startedUnborn,
   CONTRACT_PHASES, KINDS,
-  DECISION_TTL_MS, append, approval, contracts, decisions, expiredContracts, humanDecisionFor, inForce, isGrant, labelOf, ledgerDir,
+  DECISION_TTL_MS, append, approval, contracts, decisions, expiredContracts, humanDecisionFor, inForce, isGrant, labelOf, optionLabels, ledgerDir,
   openContract, openContracts, owed, pendingDecisions, prune, read, stats,
 };
 

@@ -86,6 +86,11 @@ describe('situation: `/devanity` alone states what the router needs, computed by
     ledger.append(d, 'decisions', { id: 'G-7', kind: 'human', status: 'pending', by: 'agent', question: 'Retry policy?', options: '<option> unbounded → retry forever · bounded → cap at 3' }, 's1');
     await say(d, '/devanity decide G-7 <option>');
     assert.ok(!ledger.decisions(d).some((x) => x.id === 'G-7' && x.by === 'human'), 'a placeholder that only starts a label is no answer');
+    for (const [id, options] of [['G-8', '<None> → keep it · usd → b'], ['G-9', '<none>→keep it·usd→b']]) {
+      ledger.append(d, 'decisions', { id, kind: 'human', status: 'pending', by: 'agent', question: 'Labels?', options, recommendation: '<None>, p=0.6' }, 's1');
+      await say(d, `/devanity decide ${id} <none>`);
+      assert.ok(ledger.decisions(d).some((x) => x.id === id && x.by === 'human'), `the label the line offers is an answer: ${options}`);
+    }
     const t = `T-${'x'.repeat(240)}`;
     ledger.append(d, 'decisions', { id: t, kind: 'human', status: 'pending', by: 'agent', question: 'Frozen test changed?', options: 'yes → a · no → b', recommendation: 'yes, p=0.7' }, 's1');
     assert.ok((await say(d, '/devanity')).includes(`${t} yes`), 'a long id is whole in the line');
