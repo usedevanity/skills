@@ -152,6 +152,14 @@ describe('/devanity accept answers the provisional batch', () => {
     assert.equal(none.stdout.trim(), 'DEVANITY ACCEPT: no provisional decision pending.');
     assert.equal((await run(MODE, { input: prompt(d, 'please run /devanity accept for me'), cwd: d })).stdout, '', 'whole message only');
   });
+
+  test('a recommendation that is the placeholder answers nothing and writes no rule', async () => {
+    const d = repo();
+    await run(ORACLE, { input: stopPayload(d, decideBlock('provisional', 'G-004', 'Retries?', { axis: 'billing/** × retries', rule: 'retries are bounded at 3', recommendation: '<option> p=0.6', acted: 'bounded (src/billing/retry.ts:1)' })), cwd: d });
+    const r = await run(MODE, { input: prompt(d, '/devanity accept'), cwd: d });
+    assert.ok(!ledger.decisions(d).some((x) => x.id === 'G-004' && x.by === 'human'), r.stdout);
+    assert.equal(readMap(d).paths['billing/**'].invariants, undefined, 'no rule written from a placeholder');
+  });
 });
 
 describe('/devanity allow is authority, apart from any choice', () => {

@@ -176,23 +176,21 @@ function decideAll(args, cwd, sessionId, opts = {}) {
     if (parts.length && (!a.length || !ID_TOKEN.test(a[0]))) { parts[parts.length - 1].push(',', ...a); continue; }   // not a new answer: the comma was part of the text
     parts.push(a);
   }
-  // `<option>` is a placeholder a line prints when it has no label to offer: typed as it stands, it
-  // answers nothing (as `allow <glob>` grants nothing).
-  // One reading of answer and label alike, the ledger's, with the spacing around a comma left out
-  // (tokenizing moves it). A lone `<…>` with only punctuation, quotes or spaces around it is the
-  // placeholder unless it, or the whole answer, is one of the question's options exactly.
-  const canon = (s) => (ledger.optionLabels(s)[0] || '').replace(/\s*,\s*/g, ',');
-  const placeholder = (id, answer) => {
-    const a = canon(answer);
-    const m = /^[^\w<>]*(<[^<>]*>)[^\w<>]*$/.exec(a);
-    if (!m) return false;
-    const k = ledger.decisions(cwd).filter((x) => x.id === id).pop();
-    const labels = k ? ledger.optionLabels(k.options).map(canon) : [];
-    return !labels.includes(a) && !labels.includes(canon(m[1]));
-  };
-  return parts.map((part) => (part.length > 1 && placeholder(part[0], part.slice(1).join(' '))
-    ? `DEVANITY DECIDE: ${rt.clip(part[0], 200)} = ${rt.clip(part.slice(1).join(' '), 40)} is the placeholder, not an option; nothing recorded. Type one of its options (\`/devanity pending\` lists them).`
-    : decide(part, pathGlob, cwd, sessionId, opts))).join('\n');
+  return parts.map((part) => decide(part, pathGlob, cwd, sessionId, opts)).join('\n');
+}
+
+// `<option>` is a placeholder a line prints when it has no label to offer: given as an answer, typed
+// or carried by an `accept`ed recommendation, it answers nothing (as `allow <glob>` grants nothing).
+// One reading of answer and label alike, the ledger's, with the spacing around a comma left out
+// (tokenizing moves it). A lone `<…>` with only punctuation, quotes or spaces around it is the
+// placeholder unless it, or the whole answer, is one of the question's options exactly.
+const canon = (s) => (ledger.optionLabels(s)[0] || '').replace(/\s*,\s*/g, ',');
+function isPlaceholder(known, answer) {
+  const a = canon(answer);
+  const m = /^[^\w<>]*(<[^<>]*>)[^\w<>]*$/.exec(a);
+  if (!m) return false;
+  const labels = known ? ledger.optionLabels(known.options).map(canon) : [];
+  return !labels.includes(a) && !labels.includes(canon(m[1]));
 }
 
 // `/devanity allow <glob> [--standing]`: authority, not a choice. A human names what may be edited,
@@ -364,6 +362,7 @@ function decide(toks, pathGlob, cwd, sessionId, opts = {}) {
   if (!id || !chosen) return 'DEVANITY DECIDE: usage is `/devanity decide <id> <option> [--path <glob>]`, or several: `<id> <option>, <id> <option> [--path <glob>]`.';
   if (!ledger.ledgerDir(cwd)) return 'DEVANITY DECIDE: no ledger here (not a git repository); nothing recorded.';
   const known = ledger.decisions(cwd).find((d) => d.id === id);
+  if (isPlaceholder(ledger.decisions(cwd).filter((d) => d.id === id).pop(), chosen)) return `DEVANITY DECIDE: ${rt.clip(id, 200)} = ${rt.clip(chosen, 40)} is the placeholder, not an option; nothing recorded. Type one of its options (\`/devanity pending\` lists them).`;
   if (!known && !pathGlob && !opts.paths) {
     const ids = ledger.pendingDecisions(cwd).map((d) => `${rt.clip(d.id, 40)} (${typeof d.path === 'string' && d.path ? rt.clip(d.path, 120) : 'no path'})`);
     return `DEVANITY DECIDE: "${rt.clip(id, 40)}" is not a known decision; a human decision must name what it authorizes. Re-run with \`--path <glob>\`, or pick a pending id: ${ids.length ? ids.join(', ') : 'none pending'}.`;
