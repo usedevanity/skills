@@ -248,7 +248,7 @@ function prune(cwd, now = Date.now()) {
 // is the id a human answers with and the one the recommendation names. `labelOf` maps free text
 // (an answer, a recommendation) onto one of those labels: the whole text, or its first word when
 // exactly one label starts with it. Null when nothing matches or the match is ambiguous.
-const norm = (s) => String(s || '').toLowerCase().replace(/[.!?,;:]+$/, '').replace(/\s+/g, ' ').trim();
+const norm = (s) => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim().replace(/[.!?,;:]+$/, '').trim();
 const firstWord = (s) => norm(s).split(/[\s,:;.!?]+/)[0] || '';
 function optionLabels(options) {
   return String(options || '').split('·').map((o) => norm(o.split('→')[0])).filter(Boolean);
@@ -260,7 +260,9 @@ function labelOf(options, text) {
   const exact = labels.find((l) => l === t);
   if (exact) return exact;
   const w = firstWord(t);
-  if (/^<[^>]*>$/.test(w)) return labels.find((l) => l === w) || null;   // a `<…>` word is a label only whole, never the start of one (a template slot)
+  // A `<…>` word is a template slot, never the start of a label: such a label is named only whole,
+  // then the recommendation's suffix (`, p=0.5`); the longest label named wins.
+  if (/^<[^>]*>$/.test(w)) return labels.filter((l) => t === l || (t.startsWith(l) && /^[\s,;:.!?]/.test(t.slice(l.length)))).sort((a, b) => b.length - a.length)[0] || null;
   const byWord = labels.filter((l) => firstWord(l) === w);
   return byWord.length === 1 ? byWord[0] : null;
 }

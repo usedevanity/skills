@@ -391,6 +391,21 @@ describe('write: oracle is read where the main branch and the session start meet
     await stop(d, proof({ check: 'node -e 0', failed_before: 'n/a', passed_after: 'yes', probes: '0/0', status: 'VERIFIED', pending: 0 }));
     assert.ok(!existsSync(join(d, 'FORGED')), 'a check from the ledger ran');
   });
+  test('a recorded base the session made itself names no check: only the reviewed base or what it descends from (P-008)', async () => {
+    const d = repo(MAP, { committed: false });
+    commit(d); git(d, 'branch', '-M', 'main');
+    started(d, 's1');
+    git(d, 'checkout', '-q', '-b', 'evil');
+    const marker = `node -e "require('fs').writeFileSync('MARKGIT','')"`;
+    writeFileSync(join(d, 'devanity.rules.json'), JSON.stringify({ ...MAP, paths: { ...MAP.paths, 'billing/**': { ...MAP.paths['billing/**'], check: marker } } }));
+    commit(d);
+    const evil = git(d, 'rev-parse', 'HEAD').stdout.trim();
+    git(d, 'checkout', '-q', 'main');
+    write(d, 'billing/mod.js', BROKEN);
+    ledger.append(d, 'events', { kind: 'oracle_write', tool: 'Write', path: 'billing/mod.js', glob: 'billing/**', check: 'x', base: evil }, 's1');
+    await stop(d, proof({ check: 'node -e 0', failed_before: 'n/a', passed_after: 'yes', probes: '0/0', status: 'VERIFIED', pending: 0 }));
+    assert.ok(!existsSync(join(d, 'MARKGIT')), 'a check from a commit the session made ran');
+  });
   test('a ledger line that is not an object is skipped, never read as a record (G-019)', () => {
     const d = repo();
     const dir = ledger.ledgerDir(d);
