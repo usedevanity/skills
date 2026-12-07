@@ -173,13 +173,21 @@ function decideAll(args, cwd, sessionId, opts = {}) {
   }
   const parts = [];
   for (const a of answers) {
-    if (parts.length && (!a.length || !ID_TOKEN.test(a[0]))) { const prev = parts[parts.length - 1]; if (prev.length) prev[prev.length - 1] += ','; else prev.push(','); prev.push(...a); continue; }   // not a new answer: the comma was part of the text, back on its word as typed
+    if (parts.length && (!a.length || !ID_TOKEN.test(a[0]))) { parts[parts.length - 1].push(',', ...a); continue; }   // not a new answer: the comma was part of the text
     parts.push(a);
   }
   // `<option>` is a placeholder a line prints when it has no label to offer: typed as it stands, it
   // answers nothing (as `allow <glob>` grants nothing).
-  const isOption = (id, answer) => { const k = ledger.decisions(cwd).filter((x) => x.id === id).pop(); return !!(k && ledger.optionLabels(k.options).includes(ledger.optionLabels(answer)[0])); };   // one reading of a label, the line's; exact: a placeholder that only starts a label is no answer
-  return parts.map((part) => (part.length > 1 && /^<[^>]*>$/.test(part.slice(1).join(' ').trim()) && !isOption(part[0], part.slice(1).join(' ').trim())
+  // One reading of answer and label alike, the ledger's, with the spacing around a comma left out
+  // (tokenizing moves it); exact: a placeholder that only starts a label is no answer.
+  const canon = (s) => (ledger.optionLabels(s)[0] || '').replace(/\s*,\s*/g, ',');
+  const placeholder = (id, answer) => {
+    const a = canon(answer);
+    if (!/^<[^>]*>$/.test(a)) return false;
+    const k = ledger.decisions(cwd).filter((x) => x.id === id).pop();
+    return !(k && ledger.optionLabels(k.options).some((l) => canon(l) === a));
+  };
+  return parts.map((part) => (part.length > 1 && placeholder(part[0], part.slice(1).join(' '))
     ? `DEVANITY DECIDE: ${rt.clip(part[0], 200)} = ${rt.clip(part.slice(1).join(' '), 40)} is the placeholder, not an option; nothing recorded. Type one of its options (\`/devanity pending\` lists them).`
     : decide(part, pathGlob, cwd, sessionId, opts))).join('\n');
 }
