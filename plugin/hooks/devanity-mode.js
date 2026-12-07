@@ -179,13 +179,16 @@ function decideAll(args, cwd, sessionId, opts = {}) {
   // `<option>` is a placeholder a line prints when it has no label to offer: typed as it stands, it
   // answers nothing (as `allow <glob>` grants nothing).
   // One reading of answer and label alike, the ledger's, with the spacing around a comma left out
-  // (tokenizing moves it); exact: a placeholder that only starts a label is no answer.
+  // (tokenizing moves it). A lone `<…>` with only punctuation, quotes or spaces around it is the
+  // placeholder unless it, or the whole answer, is one of the question's options exactly.
   const canon = (s) => (ledger.optionLabels(s)[0] || '').replace(/\s*,\s*/g, ',');
   const placeholder = (id, answer) => {
     const a = canon(answer);
-    if (!/^<[^>]*>$/.test(a)) return false;
+    const m = /^[^\w<>]*(<[^<>]*>)[^\w<>]*$/.exec(a);
+    if (!m) return false;
     const k = ledger.decisions(cwd).filter((x) => x.id === id).pop();
-    return !(k && ledger.optionLabels(k.options).some((l) => canon(l) === a));
+    const labels = k ? ledger.optionLabels(k.options).map(canon) : [];
+    return !labels.includes(a) && !labels.includes(canon(m[1]));
   };
   return parts.map((part) => (part.length > 1 && placeholder(part[0], part.slice(1).join(' '))
     ? `DEVANITY DECIDE: ${rt.clip(part[0], 200)} = ${rt.clip(part.slice(1).join(' '), 40)} is the placeholder, not an option; nothing recorded. Type one of its options (\`/devanity pending\` lists them).`

@@ -97,7 +97,7 @@ describe('situation: `/devanity` alone states what the router needs, computed by
     ledger.append(d, 'decisions', { id: 'G-11', kind: 'human', status: 'pending', by: 'agent', question: 'Spaced comma?', options: '<a , b> → both · usd → x', recommendation: '<a , b>, p=0.6' }, 's1');
     await say(d, '/devanity decide G-11 <a , b>');
     assert.ok(ledger.decisions(d).some((x) => x.id === 'G-11' && x.by === 'human'), 'a <…> label with a spaced comma is an answer');
-    for (const typed of ['<option>,', '<option>.']) {
+    for (const typed of ['<option>,', '<option>.', '<option>.,', '<option>)', '`<option>`', '"<option>"', '<option>…']) {
       ledger.append(d, 'decisions', { id: 'G-12', kind: 'human', status: 'pending', by: 'agent', question: 'Retries?', rule: 'retries are bounded at 3' }, 's1');
       await say(d, `/devanity decide G-12 ${typed}`);
       assert.ok(!ledger.decisions(d).some((x) => x.id === 'G-12' && x.by === 'human'), `a placeholder with trailing punctuation answers nothing: ${typed}`);
