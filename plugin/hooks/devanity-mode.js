@@ -178,7 +178,8 @@ function decideAll(args, cwd, sessionId, opts = {}) {
   }
   // `<option>` is a placeholder a line prints when it has no label to offer: typed as it stands, it
   // answers nothing (as `allow <glob>` grants nothing).
-  return parts.map((part) => (part.length > 1 && /^<[^>]*>$/.test(part.slice(1).join(' ').trim())
+  const isOption = (id, answer) => { const k = ledger.decisions(cwd).filter((x) => x.id === id).pop(); return !!(k && ledger.labelOf(k.options, answer)); };
+  return parts.map((part) => (part.length > 1 && /^<[^>]*>$/.test(part.slice(1).join(' ').trim()) && !isOption(part[0], part.slice(1).join(' ').trim())
     ? `DEVANITY DECIDE: ${rt.clip(part[0], 200)} = ${rt.clip(part.slice(1).join(' '), 40)} is the placeholder, not an option; nothing recorded. Type one of its options (\`/devanity pending\` lists them).`
     : decide(part, pathGlob, cwd, sessionId, opts))).join('\n');
 }
@@ -427,7 +428,7 @@ function owedNow(cwd) {
   // the line, never put in it as a placeholder a human could type as an answer.
   const answerable = questions.filter((q) => q.decide_kind !== 'acceptance');
   const batch = answerable.map((q) => [rt.clip(q.id, 5000), ledger.labelOf(q.options, q.recommendation)]).filter(([, label]) => label);
-  const unlabeled = answerable.filter((q) => !ledger.labelOf(q.options, q.recommendation)).map((q) => rt.clip(q.id, 40));
+  const unlabeled = answerable.filter((q) => !ledger.labelOf(q.options, q.recommendation)).map((q) => rt.clip(q.id, 5000));
   const oneLine = batch.length > 1 ? `\`/devanity decide ${batch.map(([id, label]) => `${id} ${label}`).join(', ')}\`` : null;
   if (oneLine) owedLines.push(`- all at once, each with its recommendation: ${oneLine}${unlabeled.length ? ` (on their own, no option to recommend: ${unlabeled.join(', ')})` : ''}`);
   for (const a of areas.slice(0, 5)) owedLines.push(`- permission asked: ${rt.clip(a.area, 80)} → \`/devanity allow ${rt.clip(a.area, 80)}\``);
