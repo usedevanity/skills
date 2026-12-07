@@ -90,7 +90,15 @@
       "check": "npm test && node scripts/validate.mjs",
       "purpose": "the repository validator, the AGENTS.md generator, and the old path of the reference CI job (a shim)",
       "invariants": [
-        "dependency-free"
+        "dependency-free",
+        {
+          "id": "P-006",
+          "rule": "o conjunto de modos exposto pode incluir um arquivo de rota (`modes/lead.md`) que não é verbo digitado, sem exigir que o `argument-hint` o liste.",
+          "kind": "scope",
+          "from": [
+            "A-scripts"
+          ]
+        }
       ]
     },
     "plugin/scripts/**": {
