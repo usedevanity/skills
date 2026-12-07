@@ -82,6 +82,14 @@
           "from": [
             "G-013"
           ]
+        },
+        {
+          "id": "P-008",
+          "rule": "the oracle runs only a check declared in a commit that existed before the session: its start commit, or the reviewed base that a `write: oracle` grant was read from. It never runs a string the ledger carries.",
+          "kind": "rule",
+          "from": [
+            "G-004"
+          ]
         }
       ]
     },
