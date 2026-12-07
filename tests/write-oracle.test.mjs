@@ -341,6 +341,18 @@ describe('write: oracle is read where the main branch and the session start meet
     started(d, 's3');
     assert.equal((await tryEdit(d, 'billing/mod.js', undefined, 's3')).code, 2, 'origin/main has no opt-in; the local main a session merged into is not reviewed');
   });
+  test('the write main granted is measured with main\'s check, never one a work-branch commit weakened (G-015)', async () => {
+    const d = repo(MAP, { committed: false });
+    commit(d); git(d, 'branch', '-M', 'main'); git(d, 'checkout', '-q', '-b', 'work');
+    writeFileSync(join(d, 'devanity.rules.json'), JSON.stringify({ ...MAP, paths: { ...MAP.paths, 'billing/**': { ...MAP.paths['billing/**'], check: 'node -e 0' } } }));
+    commit(d);
+    started(d, 's1');
+    assert.equal((await tryEdit(d, 'billing/mod.js')).code, 0, 'main declares the opt-in');
+    write(d, 'billing/mod.js', BROKEN);
+    const out = await stop(d, proof({ check: 'node -e 0', failed_before: 'n/a', passed_after: 'yes', probes: '0/0', status: 'VERIFIED', pending: 0 }));
+    assert.equal(out && out.decision, 'block', JSON.stringify(out));
+    assert.ok(out.reason.includes(CHECK), out.reason);
+  });
   test('a repository with no main branch to meet grants nothing', async () => {
     const d = repo(MAP, { committed: false });
     commit(d); git(d, 'branch', '-M', 'trunk');
