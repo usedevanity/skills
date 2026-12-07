@@ -17,7 +17,7 @@ What the host provides and what the plugin enforces today. Every other rule in t
 |---|---|---|
 | inject | SessionStart, SubagentStart | injects the kernel, the repository rules and the open change (a node's own change, else the milestone, else the latest; with its family: done siblings' intent and scope, open siblings' held areas); the verifier gets a one-line note, the worker nothing |
 | mode | UserPromptSubmit | whole-message `/devanity` off, on, status, pending, reset, decide, accept, allow and go (one handler, the only writer of `by: human`) |
-| guard | PreToolUse | blocks (exit 2) a write to a `high-risk` path with no human decision (`allow`, or `go` on the change's scope), a Bash write into one, a command above the session's authority, a role's write across its boundary (`implementer` never a test file, `oracle-author` only test files), a write outside the scope a human decision tied to the open change approved, and a write into the scope an open child change of another node holds (one writer per area); an allowed write under a map entry with invariants carries them as `additionalContext`, once per entry per session |
+| guard | PreToolUse | blocks (exit 2) a write to a `high-risk` path with no human decision (`allow`, or `go` on the change's scope) unless the map at the reviewed base declares it `write: oracle` (the write then owes a measured proof at Stop), a Bash write into one, a command above the session's authority, a role's write across its boundary (`implementer` never a test file, `oracle-author` only test files), a write outside the scope a human decision tied to the open change approved, and a write into the scope an open child change of another node holds (one writer per area); an allowed write under a map entry with invariants carries them as `additionalContext`, once per entry per session |
 | oracle | Stop, SubagentStop | re-runs the `devanity-proof` check on HEAD plus the test overlay and on the working tree (on SubagentStop: the node's worktree, from its transcript); rewrites an unsupported claim to `NOT_VERIFIED` and blocks the turn once; a test that existed at HEAD and changed is `NOT_VERIFIED: old test changed` with a `scope` decision queued, until a human decision covers its path; records `devanity-contract` (with the node that declared it) |
 | ledger | (library) | keeps decisions, proofs, contracts and events under `<git-common-dir>/devanity/` |
 
@@ -36,7 +36,7 @@ Held by the model alone: a read-only mode writes nothing unless the user asks fo
 
 A menu is the `AskUserQuestion` tool. It is only ever the projection of an emitted decision block or the closing next-step chooser. The emitted text is the source of truth, and choosing an option is exactly typing that `/devanity …` command, so the stops are unchanged.
 
-- It may fire as the one closing chooser (ambiguous routing, an oversized scope's batches, the top P0/P1 findings to `improve`) or to render a small, enumerable stop you already owe (an ambiguous `improve` reference).
+- It may fire as the one closing chooser (ambiguous routing, an oversized scope's batches, the top P0/P1 findings to `/devanity fix`) or to render a small, enumerable stop you already owe (an ambiguous `fix` reference).
 - Cap it at about 4 options: the recommended one first, a no-op always present.
 - Never fire it on a clean PASS, on a trade or high-risk confirmation in a writing mode (the tool approval already prompts), or in a headless run (`claude -p`, CI). When in doubt, skip it; the text next step never regresses.
 

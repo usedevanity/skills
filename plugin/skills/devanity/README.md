@@ -1,6 +1,6 @@
 # Devanity
 
-One capability, always on, for the engineer who answers for the repository: rigor proportional to what is at stake, every change carries its proof, and authority never exceeds what was granted. `SKILL.md` is the kernel; `modes/` holds one procedure per verb, and `reference/` what the modes share.
+One capability, always on, for the engineer who answers for the repository: rigor proportional to what is at stake, every change carries its proof, and authority never exceeds what was granted. `SKILL.md` is the kernel; `modes/` holds the procedures (one per typed mode, plus the route and `improve`, which the route reaches), and `reference/` what the modes share.
 
 This page is for a skill-only install:
 

@@ -2748,7 +2748,8 @@ def _route_ledger(records):
 
 _ROUTE_OWED = [
     ("contracts", {"id": "C-1", "phase": "EXECUTE", "intent": "rename the export", "scope": "paginate.py"}),
-    *[("decisions", {"id": i, "kind": "human", "status": "pending", "by": "agent", "provisional": True, "decide_kind": "naming",
+    *[("decisions", {"id": i, "kind": "human", "status": "pending", "by": "agent", "provisional": True, "decide_kind": "rule",
+                     "axis": "paginate.py × export-naming", "rule": "an exported name is one word when one word is unambiguous.",
                      "question": q, "options": "short → a one-word name · long → a descriptive name", "recommendation": "short, p=0.7",
                      "acted": "paginate.py"}) for i, q in (("G-1", "Name of the export function?"), ("G-2", "Name of its module?"))],
 ]
