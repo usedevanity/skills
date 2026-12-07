@@ -36,7 +36,7 @@ Every mode reads and writes the same objects: [`vocabulary.md`](plugin/skills/de
 
 ```text
 plugin/              the installable unit, and all the marketplace ships:
-  skills/devanity/   the skill: SKILL.md (kernel), modes/ (one file per verb), reference/
+  skills/devanity/   the skill: SKILL.md (kernel), modes/ (one file per mode; lead.md is the route `/devanity [goal]` reads), reference/
   agents/            worker (evidence) and verifier (independent proof)
   hooks/             kernel injection, commands, guard, proof oracle, ledger
   scripts/           the reference CI job, and the computations the modes run (hotspots, calibrate, surfaces)

@@ -102,26 +102,55 @@ function pendingDecisions(cwd) {
 }
 
 // A human decision that authorizes edits under `rel` in this repository: status decided, by
-// human, its path (a glob or a prefix) covers rel, and it is still in scope: the change it was
-// given for is open, or it is younger than DECISION_TTL_MS. The guard never widens this.
+// human, its path (a glob or a prefix) covers rel, and it is still in scope: younger than
+// DECISION_TTL_MS and, when given for a change, that change still open (or `--standing`). The guard
+// never widens this.
 const DECISION_TTL_MS = 24 * 3600 * 1000;
-function inScope(d, open, now = Date.now()) {
+function inScope(d, open, now = Date.now(), capped = true) {
   if (d.standing === true) return true;             // `/devanity allow <glob> --standing`: a human said for good
-  if (d.contract) return open.has(d.contract);   // given for a change: lives exactly as long as it is open
+  // Given for a change: while it is open and never past 24 h after it was typed (G-013, P-005); a
+  // session that keeps the change open by declaring phases never extends what a human granted.
+  if (d.contract && !open.has(d.contract)) return false;
+  if (d.contract && !capped) return true;   // the ceiling a change was approved with: while it is open
   const t = Date.parse(d.ts || '');
   return Number.isFinite(t) && now - t <= DECISION_TTL_MS;
+}
+// The human decisions that authorize right now: decided, by a human, in scope. One given for a
+// change dies with it: an id closed and declared again is a new opening, and nothing a human said
+// before the close comes back with it. `capped: false` keeps a grant past its 24 h while its change is
+// open: the scope it approved stays the write ceiling though it no longer authorizes (G-013).
+function inForce(cwd, { capped = true } = {}) {
+  const open = new Set(openContracts(cwd).map((c) => c.id));
+  // When each change last ended: a closing phase, or 24 h with no new phase (it expired, and an id
+  // declared again after that is a new opening).
+  const closed = new Map(); const last = new Map();
+  for (const r of read(cwd, 'contracts')) {
+    if (!r || !r.id || typeof r.ts !== 'string') continue;
+    const prev = Date.parse(last.get(r.id) || '');
+    if (Number.isFinite(prev) && Date.parse(r.ts) - prev > CONTRACT_TTL_MS) closed.set(r.id, new Date(prev + CONTRACT_TTL_MS).toISOString());
+    if (isClosed(r)) closed.set(r.id, r.ts);
+    last.set(r.id, r.ts);
+  }
+  return decisions(cwd).filter((d) => d.status === 'decided' && d.by === 'human' && inScope(d, open, Date.now(), capped)
+    && !(d.contract && d.standing !== true && closed.has(d.contract) && closed.get(d.contract) >= String(d.ts || '')));   // ISO timestamps: text order is time order
 }
 function humanDecisionFor(cwd, rel, globToRegExp) {
   // A record with no usable path (a hand-edited line) authorizes nothing and breaks nothing: a throw
   // here would switch the guard off for every path and empty the pending list.
   if (typeof rel !== 'string' || !rel) return null;
-  const open = new Set(openContracts(cwd).map((c) => c.id));
-  for (const d of decisions(cwd)) {
-    if (d.status !== 'decided' || d.by !== 'human' || typeof d.path !== 'string' || !d.path || !inScope(d, open)) continue;
-    const re = globToRegExp ? globToRegExp(d.path) : null;
-    if ((re && re.test(rel)) || rel === d.path || rel.startsWith(d.path.replace(/\/?$/, '/'))) return d;
+  const covers = (g) => typeof g === 'string' && g !== '' && ((globToRegExp && globToRegExp(g).test(rel)) || rel === g || rel.startsWith(g.replace(/\/?$/, '/')));
+  let approved = null;
+  for (const d of inForce(cwd)) {
+    if (covers(d.path)) return d;   // typed for the path: it comes before a scope that merely covers it
+    // `/devanity go`: the scope of a change, approved whole (`paths`). It never reaches the rules
+    // file or the ledger, and the guard keeps a role's boundary and a held area under it (`go`).
+    if (!approved && Array.isArray(d.paths) && d.paths.some(covers) && !rulesMod.PROTECTED.some((p) => p.re.test(rel))) approved = { ...d, go: true };
   }
-  return null;
+  return approved;
+}
+// The approval `/devanity go` recorded for a change, while it stands: the scope as the human saw it.
+function approval(cwd, contractId) {
+  return inForce(cwd).find((d) => Array.isArray(d.paths) && d.contract === contractId) || null;
 }
 
 // A permission and a question are different things to owe: a permission is a request to write
@@ -138,7 +167,8 @@ function isGrant(d) {
 // again at the next block. A human reads requests by area: `areas` groups them.
 function owed(cwd, globToRegExp) {
   const pending = pendingDecisions(cwd);
-  const grants = pending.filter((d) => isGrant(d) && !humanDecisionFor(cwd, d.path, globToRegExp));
+  // A scope approved with `go` never lifts a role's boundary or a held area: those requests stay asked.
+  const grants = pending.filter((d) => { if (!isGrant(d)) return false; const h = humanDecisionFor(cwd, d.path, globToRegExp); return !h || (h.go && (d.why === 'role' || d.why === 'held')); });
   const byArea = new Map();
   for (const d of grants) {
     const area = (typeof d.scope === 'string' && d.scope) || (typeof d.path === 'string' && d.path) || '?';
@@ -273,6 +303,17 @@ function stats(cwd, now = Date.now()) {
       blocked: count(events, (e) => e.kind === 'blocked'),
       would_block: count(events, (e) => e.kind === 'would_block'),
     },
+    // Human acts by kind: an answer (`decide`, `accept`), a permission (`allow`), a launch (`go`).
+    acts: {
+      decide: count(dec, (d) => d.by === 'human' && d.status === 'decided' && !isGrant(d)),
+      allow: count(dec, (d) => d.by === 'human' && d.status === 'decided' && isGrant(d) && !Array.isArray(d.paths)),
+      go: count(dec, (d) => d.by === 'human' && d.status === 'decided' && Array.isArray(d.paths)),
+    },
+    // The FASE-B §9 signals, from the typed turns (a record per id folds repeats away): acts per
+    // closed change, and the areas granted again and again (debt proposes `--standing` or an oracle).
+    acts_per_change: actsPerChange(events, all),
+    grants_repeated: grantsRepeated(cwd, events),
+    scope_untouched: scopeUntouched(proofs),
     attention: attention(events, open),
     recommendation: recommendation(dec),
     principles: principles(cwd, dec),
@@ -307,7 +348,8 @@ function principles(cwd, dec) {
   if (!loaded.present || loaded.errors.length) return { candidates: [] };
   const groups = new Map();
   for (const d of dec) {
-    if (d.status !== 'decided' || d.by !== 'human' || typeof d.path !== 'string' || !d.path) continue;
+    // A permission never writes a principle (FASE-B 3.3): repeated ones are `grants_repeated`.
+    if (d.status !== 'decided' || d.by !== 'human' || d.act === 'grant' || typeof d.path !== 'string' || !d.path) continue;
     const area = rulesMod.ruleFor(loaded.rules, d.path).glob;
     if (!area) continue;
     const key = `${area}\u0000${d.decide_kind || 'unknown'}`;
@@ -317,6 +359,30 @@ function principles(cwd, dec) {
   const candidates = [...groups.values()].filter((g) => g.decisions.length >= PRINCIPLE_MIN)
     .sort((a, b) => a.area.localeCompare(b.area) || a.kind.localeCompare(b.kind));
   return { candidates };
+}
+
+function actsPerChange(events, all) {
+  const closed = new Set(all.filter((c) => isClosed(c)).map((c) => c.id));
+  const out = { closed_changes: closed.size, decide: 0, accept: 0, allow: 0, go: 0 };
+  for (const e of events) if (e.kind === 'human_turn' && closed.has(e.contract) && Object.prototype.hasOwnProperty.call(out, e.act) && e.act !== 'closed_changes') out[e.act]++;
+  return out;
+}
+// Over the latest proof per change that declared a scope: globs declared, and those no changed path met.
+function scopeUntouched(proofs) {
+  const last = new Map();
+  for (const p of proofs) if (p && typeof p.declared === 'number') last.set(p.contract || 'adhoc', p);
+  const rows = [...last.values()];
+  return { changes: rows.length, declared: rows.reduce((n, r) => n + r.declared, 0), untouched: rows.reduce((n, r) => n + (r.untouched || 0), 0) };
+}
+function grantsRepeated(cwd, events) {
+  const loaded = rulesMod.loadRules(rt.gitToplevel(cwd) || cwd);
+  const counts = new Map();
+  for (const e of events) {
+    if (e.kind !== 'human_turn' || e.act !== 'allow' || typeof e.path !== 'string' || !e.path) continue;
+    const area = (!loaded.errors.length && loaded.present && rulesMod.ruleFor(loaded.rules, e.path).glob) || e.path;
+    counts.set(area, (counts.get(area) || 0) + 1);
+  }
+  return [...counts].filter(([, c]) => c >= 2).map(([area, count]) => ({ area, count })).sort((a, b) => b.count - a.count || a.area.localeCompare(b.area));
 }
 
 // Human turns (A0.1): what the developer's attention was spent on, and how much of it landed
@@ -371,6 +437,10 @@ function renderStats(s) {
     `proofs: ${s.proofs.verified} VERIFIED · ${s.proofs.not_verified} NOT_VERIFIED · ${s.proofs.false_ready} false_ready`,
     `contracts: ${s.contracts.open} open · ${s.contracts.done} done · ${s.contracts.abandoned} abandoned · ${s.contracts.expired} expired`,
     `guards: ${s.events.blocked} blocked · ${s.events.would_block} would_block`,
+    `acts: ${s.acts.decide} decide · ${s.acts.allow} allow · ${s.acts.go} go`,
+    `acts per closed change: ${s.acts_per_change.closed_changes} closed · ${s.acts_per_change.decide} decide · ${s.acts_per_change.accept} accept · ${s.acts_per_change.allow} allow · ${s.acts_per_change.go} go`,
+    `grants repeated: ${s.grants_repeated.length ? s.grants_repeated.map((g) => `${g.area} ×${g.count}`).join(' · ') : 'none'}`,
+    `scope untouched: ${s.scope_untouched.untouched} of ${s.scope_untouched.declared} declared globs, over ${s.scope_untouched.changes} change(s)`,
     `attention: ${s.attention.human_turns} human turns · ${s.attention.decide} decide · ${s.attention.command} command · ${s.attention.message} message · ${s.attention.in_open_change} in the open change`,
     `recommendation: ${s.recommendation.scored} of ${s.recommendation.decided} decided answers scored · ${s.recommendation.matched} matched the recommendation${renderKinds(s.recommendation.by_kind)}${s.recommendation.log_loss.scored ? ` · log-loss ${s.recommendation.log_loss.mean} over ${s.recommendation.log_loss.scored}` : ''}`,
     s.principles.candidates.length
@@ -409,9 +479,38 @@ function cli(argv) {
   return { code: 1, out: USAGE };
 }
 
+// The commit a session started at (G-011): what the map grants by itself (`write: oracle`, the
+// declared check) is read there, never at a HEAD the session moved. Recorded once per session: a
+// resume, a compaction or a clear does not move it.
+// `granting`: only a start the SessionStart hook recorded. One the guard inferred on the session's
+// first tool call serves the measurement, never a grant: by then HEAD may hold an opt-in another
+// session committed (a session with no recorded start is granted nothing).
+function sessionHead(cwd, sid, { granting = false } = {}) {
+  if (!sid) return null;
+  const e = read(cwd, 'events').find((x) => x && x.kind === 'session_start' && x.session_id === sid && typeof x.head === 'string' && x.head);
+  return e && !(granting && e.inferred === true) ? e.head : null;
+}
+// A session that began before the repository's first commit: recorded with `head: null`, it
+// grants nothing, and the oracle measures it from the empty tree.
+function startedUnborn(cwd, sid) {
+  return !!sid && read(cwd, 'events').some((x) => x && x.kind === 'session_start' && x.session_id === sid && x.head === null);
+}
+// The commit write: oracle is read at for this session: recorded once with a start SessionStart
+// saw (never an inferred one); a start recorded without it grants nothing.
+function sessionBase(cwd, sid) {
+  if (!sid) return null;
+  const e = read(cwd, 'events').find((x) => x && x.kind === 'session_start' && x.session_id === sid && typeof x.head === 'string' && x.head);
+  return e && e.inferred !== true && typeof e.base === 'string' && e.base ? e.base : null;
+}
+function recordSessionStart(cwd, sid, head, extra = {}) {
+  if (!sid || (!head && head !== null) || sessionHead(cwd, sid) || startedUnborn(cwd, sid)) return false;
+  return append(cwd, 'events', { kind: 'session_start', head, ...extra }, sid);
+}
+
 module.exports = {
+  sessionHead, sessionBase, recordSessionStart, startedUnborn,
   CONTRACT_PHASES, KINDS,
-  DECISION_TTL_MS, append, contracts, decisions, expiredContracts, humanDecisionFor, isGrant, labelOf, ledgerDir,
+  DECISION_TTL_MS, append, approval, contracts, decisions, expiredContracts, humanDecisionFor, inForce, isGrant, labelOf, ledgerDir,
   openContract, openContracts, owed, pendingDecisions, prune, read, stats,
 };
 

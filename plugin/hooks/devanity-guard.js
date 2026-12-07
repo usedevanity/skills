@@ -8,6 +8,8 @@
 //       checkout --, git restore, truncate, dd of=, install) → same rule; read over what the shell
 //       runs (rules.shellCommands), still a heuristic: a floor, the reference CI job is the ceiling
 //   (c) a Bash command that needs more authority than the session holds → block
+//   (o) a high-risk path whose map entry, as committed at the session's start, says `"write": "oracle"` → allow,
+//       and record the write: the Stop hook measures the entry's check in the same turn
 //
 // Blocking form (Claude Code hooks reference, checked 2026-09-24 against 2.1.281): exit 2 blocks
 // the call and stderr is shown to the model; a JSON `permissionDecision: "deny"` on stdout carries
@@ -33,16 +35,15 @@ const fs = require('fs');
 const rt = require('./devanity-runtime');
 const rules = require('./devanity-rules');
 const ledger = require('./devanity-ledger');
+const oracle = require('./devanity-oracle');
+const { spawnSync } = require('child_process');
 
 const FILE_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
-// Paths no rules file can demote: rewriting them is how an agent would grant itself authority.
-const PROTECTED = [
-  { glob: rules.FILE, re: rules.globToRegExp(rules.FILE) },
-  { glob: '.git/devanity/**', re: rules.globToRegExp('.git/devanity/**') },
-];
+const PROTECTED = rules.PROTECTED;   // no rules file can demote them, no approved scope reaches them
 // What lifts a block here is permission, not a choice: the message names the one command that grants
 // it and offers nothing to pick.
 const ALLOW_HINT = '/devanity allow';
+const GO_HINT = '/devanity go';
 // The command names a path only when typing it grants exactly that path. A name the command cannot
 // carry as typed (a first or last word `--standing`, which is the flag; a line break) is never put
 // in it: copied, it would grant something else.
@@ -68,6 +69,41 @@ function ruleWithProtected(loaded, rel) {
   return rules.ruleFor(loaded.rules, rel);
 }
 
+// A path as the filesystem will resolve it: the deepest existing ancestor through realpath, the rest
+// appended. A link inside the tree (or a worktree outside it) never hides where a write lands.
+function realish(abs, hops = 0) {
+  // Component by component, as the kernel walks it: a link is followed where it appears, even when
+  // what it points at does not exist yet (a dangling link is where a write would create the file),
+  // and a `..` climbs from where the walk has landed, never from the name (`l/..` after a link `l`
+  // is the link target's parent). The missing rest is appended as named. `abs` must be absolute and
+  // unnormalized: path.resolve or path.join would cancel `l/..` before the link is seen.
+  const parts = String(abs).split(path.sep).filter(Boolean);
+  let cur = path.parse(String(abs)).root || path.sep;
+  for (let k = 0; k < parts.length; k++) {
+    if (parts[k] === '.') continue;
+    if (parts[k] === '..') { cur = path.dirname(cur); continue; }
+    const next = path.join(cur, parts[k]);
+    let st;
+    try { st = fs.lstatSync(next); } catch (e) { return path.join(next, ...parts.slice(k + 1)); }
+    if (st.isSymbolicLink()) {
+      if (hops > 40) return path.join(next, ...parts.slice(k + 1));   // a loop: the write fails at the filesystem
+      let to;
+      try { to = fs.readlinkSync(next); } catch (e) { return path.join(next, ...parts.slice(k + 1)); }
+      return realish([path.isAbsolute(to) ? to : cur + path.sep + to, ...parts.slice(k + 1)].join(path.sep), hops + 1);
+    }
+    cur = next;
+  }
+  return cur;
+}
+
+// A file that is the ledger or the rules file under another name (a hard link): same device, same inode.
+function sameFileAsProtected(resolved, protectedFiles) {
+  let st;
+  try { st = fs.statSync(resolved); } catch (e) { return false; }
+  if (st.nlink < 2) return false;
+  return protectedFiles.some((f) => { try { const p = fs.statSync(f); return p.ino === st.ino && p.dev === st.dev; } catch (e) { return false; } });
+}
+
 // The ledger id of a permission request the guard queues: D-<first segment without extension>.
 function suggestId(rel) {
   const seg = rel.split('/')[0].replace(/\.[^.]+$/, '').replace(/[^A-Za-z0-9_-]+/g, '-') || 'path';
@@ -76,7 +112,7 @@ function suggestId(rel) {
 
 // ---- Bash write detection (heuristic; a floor) ----------------------------
 
-const WRITERS = new Set(['tee', 'mv', 'cp', 'rm', 'truncate', 'install', 'dd', 'sed', 'git']);
+const WRITERS = new Set(['tee', 'mv', 'cp', 'rm', 'truncate', 'install', 'dd', 'sed', 'git', 'ln']);
 
 function looksLikePath(tok) {
   if (!tok || tok.startsWith('-') || /^[a-z]+:\/\//i.test(tok) || tok === '/dev/null') return false;
@@ -124,6 +160,23 @@ function writtenPaths(command) {
         if (looksLikePath(dest)) out.add(dest);
         if (args.some((a) => a === '-t' || a.startsWith('--target-directory')) || sources.length > 1 || !/\.[A-Za-z0-9]+$/.test(dest)) sources.forEach((src) => out.add(path.posix.join(dest, path.posix.basename(src))));
       }
+    } else if (cmd === 'ln') {
+      // A link to a guarded path is write access to it: the link and what it points at are both
+      // judged. A symbolic target is relative to the link's directory (to here with -r); joined
+      // unnormalized, so checkPath walks a `..` from where a link in it lands. One source and no
+      // -t leaves the destination ambiguous (a directory, or the link's name): both are judged.
+      const { sources, dest } = rules.copyTargets(args);
+      const flags = args.filter((a) => /^-[a-zA-Z]+$/.test(a)).join('');
+      const symbolic = /s/.test(flags) || args.includes('--symbolic');
+      const relative = /r/.test(flags) || args.includes('--relative');
+      const intoDir = args.some((a) => a === '-t' || a.startsWith('--target-directory')) || sources.length > 1 || (dest || '').endsWith('/');
+      if (dest) out.add(dest);
+      for (const src of sources) {
+        if (dest && intoDir) out.add(`${dest.replace(/\/+$/, '')}/${path.posix.basename(src)}`);
+        if (!symbolic || relative || path.posix.isAbsolute(src) || !dest) { out.add(src); continue; }
+        const dirs = intoDir ? [dest] : [path.posix.dirname(dest), dest];
+        dirs.forEach((dir) => out.add(`${dir.replace(/\/+$/, '')}/${src}`));
+      }
     } else if (cmd === 'dd') {
       args.filter((a) => a.startsWith('of=')).forEach((a) => out.add(a.slice(3)));
     } else {
@@ -139,8 +192,11 @@ const clip = (text) => rt.clip(text, 160);
 
 const header = (tool, rel, via) => `devanity: blocked ${tool} on ${rel}${via ? ` (via: ${via})` : ''}`;
 
-function pathMessage(tool, rel, rule, via) {
+// `launch` says which level would have avoided the stop: the open change whose declared scope names
+// the path (one `/devanity go` approves it with the rest), a change that does not name it, or none.
+function pathMessage(tool, rel, rule, via, launch, frozen) {
   const scope = rule.glob || rel;
+  const covered = launch && launch.covers && !rule.builtin;
   return [
     header(tool, rel, via),
     `  rule: ${rule.glob ? `${rule.glob} → tier ${rule.tier}` : `tier ${rule.tier}`}${rule.builtin ? ' (built-in: protects the rules and the ledger)' : ' (devanity.rules.json)'}`,
@@ -148,7 +204,12 @@ function pathMessage(tool, rel, rule, via) {
     ...(rule.purpose ? [`  what it is: ${clip(rule.purpose)}`] : []),
     ...(Array.isArray(rule.invariants) && rule.invariants.length ? [`  never changes: ${rule.invariants.slice(0, 3).map((v) => clip(rules.invariantText(v))).join('; ')}${rule.invariants.length > 3 ? '; …' : ''}`] : []),
     "  A high-risk path needs a human's permission recorded in the ledger before any tool may write to it.",
-    `  Next step: a human allows it with: ${allowCmd(scope)}`,
+    ...(frozen ? [`  (\`write: oracle\` stands in for it here only while the tests that existed at the session's start (its HEAD then) are as they were; changed: ${frozen.slice(0, 5).map(clip).join(', ')}${frozen.length > 5 ? ', …' : ''}. Restore them, or a human takes the edit as the contract with: ${allowCmd(frozen[0])})`] : []),
+    `  Next step: a human allows it with: ${allowCmd(scope)}${covered ? `, or approves the whole scope of change ${launch.id} with: ${GO_HINT}` : ''}`,
+    ...(covered || rule.builtin ? [] : [launch
+      ? `  (the scope of change ${launch.id} ${launch.wide ? 'is wider than a high-risk area, so no approval covers it' : 'does not name this path'}: a scope that names it is approved whole with one ${GO_HINT})`
+      : `  (no change is open: one that declares this path in its scope is approved whole with one ${GO_HINT})`]),
+    ...(rule.builtin ? [] : ['  (what would have avoided this stop: `/devanity allow <glob> --standing` lasts until a human revokes it; a path whose tests are strong enough is declared `"write": "oracle"` in the map, by a reviewed PR, and asks nobody)']),
     '  (typed by the human as a whole message; the agent does not record it — propose the change and stop)',
   ].join('\n');
 }
@@ -185,23 +246,60 @@ function roleMessage(tool, rel, role, via) {
 // The approved scope (A1.4): once a human decision with a path is tied to the open change, the
 // union of those paths and the change's declared scope is the write ceiling. An agent-declared
 // scope alone limits nothing: the authority is the human's `allow <glob>` (or `decide --path`).
-function approvedScope(root) {
-  const c = ledger.openContract(root);
+// Approved with `/devanity go`, the ceiling is the scope as the human saw it plus what they allowed
+// since: a scope declared afterwards widens nothing.
+function approvedScope(root, c) {
   if (!c) return null;
-  const granted = ledger.decisions(root).filter((d) => d.status === 'decided' && d.by === 'human' && typeof d.path === 'string' && d.path && d.contract === c.id);
+  const str = (g) => typeof g === 'string' && g !== '';
+  // Past a grant's 24 h the scope it approved still bounds the open change (G-013): the cap ends the
+  // permission, never the restriction.
+  const granted = ledger.inForce(root, { capped: false }).filter((d) => d.contract === c.id && (str(d.path) || Array.isArray(d.paths)));
   if (!granted.length) return null;
-  const declared = String(c.scope || '').split(/[,\s]+/).filter(Boolean);
-  return { contract: c.id, decisions: granted.map((d) => d.id), approved: [...new Set([...granted.map((d) => d.path), ...declared])] };
+  const go = granted.some((d) => Array.isArray(d.paths));
+  const paths = granted.flatMap((d) => [d.path, ...(Array.isArray(d.paths) ? d.paths : [])]).filter(str);
+  return { contract: c.id, go, named: [...new Set(paths)], decisions: granted.map((d) => d.id), approved: [...new Set([...paths, ...(go ? [] : rules.scopeGlobs(c.scope))])] };
 }
 function inApproved(ceiling, rel) {
   return ceiling.approved.some((g) => rules.globCovers(g, rel));
 }
-function scopeMessage(tool, rel, ceiling, via) {
+function scopeMessage(tool, rel, ceiling, via, launch) {
   return [
     header(tool, rel, via),
-    `  outside the scope approved for change ${ceiling.contract}: ${ceiling.approved.join(', ')} (decision ${ceiling.decisions.join(', ')} and the change's scope)`,
-    `  Next step: a human widens it with: ${ALLOW_HINT} <glob>, or the change closes`,
+    `  outside the scope approved for change ${ceiling.contract}: ${ceiling.approved.join(', ')} (decision ${ceiling.decisions.join(', ')}${ceiling.go ? '' : " and the change's scope"})`,
+    `  Next step: a human widens it with: ${ALLOW_HINT} <glob>${launch && launch.covers ? `, approves the scope as the change declares it now with: ${GO_HINT}` : ''}, or the change closes`,
   ].join('\n');
+}
+
+// `"write": "oracle"` (FASE-B 3.4): the maintainer declared, by PR, that this path's check over the
+// tests at the session's start stands in for a typed permission. Only the map committed there says so (a tool
+// cannot write the map, and a session cannot review itself), the working tree's map must agree (a
+// human revoking it locally is heard at once), and it holds only while every test that existed at
+// HEAD is as it was (or its edit has a human decision). Null: no oracle here. {frozen}: an oracle,
+// standing down. {glob, check}: the write goes through and owes its proof to the Stop hook.
+function oracleGrant(root, rule, rel, memo, sid) {
+  if (rule.builtin || rule.write !== 'oracle' || !rule.check) return null;
+  if (!memo.read) {
+    // Read once per call, and only here, at the commit the session started at (G-011): a session
+    // that commits the opt-in itself is not granted by it; one with no recorded start, by nothing.
+    memo.read = true;
+    const info = oracle.repoInfo(root);
+    // The base SessionStart fixed (G-012, P-004): refs the session moves later never widen it.
+    const anchor = info && ledger.sessionHead(info.root, sid, { granting: true }) ? ledger.sessionBase(info.root, sid) : null;
+    const reviewed = anchor ? oracle.declaredRules(info.root, anchor) : null;
+    if (reviewed && !reviewed.errors.length) { memo.rules = reviewed.rules; memo.frozen = oracle.changedOldTests(info.root, reviewed.rules, anchor); memo.info = { ...info, head: anchor }; }
+  }
+  if (!memo.rules) return null;
+  const at = rules.ruleFor(memo.rules, rel);
+  if (at.tier !== 'high-risk' || at.write !== 'oracle' || !at.check) return null;
+  // A test that exists at HEAD is the oracle itself: editing it is seen before the write, not at Stop.
+  if (rules.isTestPath(memo.rules, rel) && spawnSync('git', ['--no-replace-objects', 'cat-file', '-e', `${memo.info.head}:${rel}`], { cwd: memo.info.root, timeout: 3000, env: { ...process.env, GIT_GRAFT_FILE: oracle.NO_GRAFTS } }).status === 0) return { frozen: [rel] };
+  return memo.frozen.length ? { frozen: memo.frozen } : { glob: at.glob, check: at.check };
+}
+// Told once per entry per session, with the first write it lets through.
+function oracleContext(root, granted, sid) {
+  const seen = new Set(ledger.read(root, 'events').filter((e) => e.kind === 'oracle_write' && e.session_id === sid).map((e) => e.glob));
+  const fresh = [...new Map(granted.filter((g) => !seen.has(g.glob)).map((g) => [g.glob, g])).values()];
+  return fresh.map((g) => rt.clip(`devanity: \`${g.glob}\` is write: oracle. This write needed no permission and owes a measured proof in this turn: run \`${g.check}\` and end with a devanity-proof block. Tests that existed at the session's start stay as they are.`, 400)).join('\n');
 }
 
 // One writer per area (A4.2): an open child change (one with a `parent`) declared by a node holds
@@ -242,6 +340,15 @@ function evaluate(payload, env) {
   if (!root) return { allow: true, reason: 'no git' };            // no ledger: record nothing, block nothing
   const loaded = rules.loadRules(root);
   const sid = payload.session_id || null;
+  // The session's start commit (G-011), when SessionStart did not record it: the first tool call runs
+  // before anything the session does, so HEAD here is still the commit the session began at.
+  if (sid && !ledger.sessionHead(root, String(sid)) && !ledger.startedUnborn(root, String(sid))) {
+    const h = spawnSync('git', ['rev-parse', '--verify', '-q', 'HEAD'], { cwd: root, encoding: 'utf8', timeout: 3000 });
+    // `inferred`: the trace that SessionStart did not record it, and the mark that it grants nothing.
+    // deferred: an unborn start is recorded by SessionStart only (the guard writes nothing in a repository
+    // with no commit); a session SessionStart missed there is measured from the HEAD at its Stop.
+    if (h.status === 0 && h.stdout.trim()) ledger.recordSessionStart(root, String(sid), h.stdout.trim(), { inferred: true });
+  }
 
   if (loaded.errors.length) {
     const seen = ledger.read(root, 'events').some((e) => e.kind === 'rules_invalid' && e.session_id === sid);
@@ -252,29 +359,73 @@ function evaluate(payload, env) {
   const enforce = rt.guardsEnforcing(loaded, env);   // one decision for guard, oracle and rules context
   const auth = sessionAuthority(loaded, env);
   const role = rt.agentRole(payload.agent_type);
-  const ceiling = approvedScope(root);
   const open = ledger.openContracts(root);   // read once: a command naming many paths asks for each
+  const change = open[0] || null;   // ledger.openContract: the one a human decision is tied to
+  // The ceiling is every open change's that a human tied a decision to: declaring another change
+  // never lifts it.
+  // Once any of them was approved with `go`, only what humans named counts: no change's declared
+  // scope widens a ceiling a human approved as seen.
+  const parts = open.map((c) => approvedScope(root, c)).filter(Boolean);
+  const anyGo = parts.some((p) => p.go);
+  const ceiling = parts.length ? { contract: parts[0].contract, go: anyGo, decisions: parts.flatMap((p) => p.decisions), approved: [...new Set(parts.flatMap((p) => (anyGo ? p.named : p.approved)))] } : null;
+  // What one `/devanity go` would cover: the scope the open change declares now, unless it is wider
+  // than a high-risk area (refused whole).
+  const declared = change ? rules.scopeGlobs(change.scope) : [];
+  const wide = change ? rules.footprint(loaded.rules, declared).wide.length > 0 : false;
+  const launchFor = (rel) => (change ? { id: change.id, wide, covers: !wide && declared.some((g) => rules.globCovers(g, rel)) } : null);
   const findings = [];
+  const granted = [];   // writes an oracle lets through: recorded only when the whole call is allowed
+  const memo = {};
 
-  const checkPath = (target, via) => {
-    const rel = rules.relPath(root, path.isAbsolute(target) ? target : path.join(cwd, target));
+  const realRoot = realish(root);
+  const ledgerReal = (() => { const dir = ledger.ledgerDir(root); return dir ? realish(dir) : null; })();
+  const protectedFiles = ledgerReal ? [...ledger.KINDS.map((k) => path.join(ledgerReal, `${k}.jsonl`)), path.join(realRoot, rules.FILE)] : [path.join(realRoot, rules.FILE)];
+  const checkPath = (target, via, resolvedOnce) => {
+    const raw = path.isAbsolute(target) ? target : cwd + path.sep + target;   // unnormalized, for realish
+    const abs = path.normalize(raw);
+    const resolved = realish(raw);
+    // The ledger lives in the common git dir, which a linked worktree or a link can name from
+    // anywhere: judged by where the write lands, before any reading relative to the tree.
+    if ((ledgerReal && (resolved === ledgerReal || resolved.startsWith(ledgerReal + path.sep))) || sameFileAsProtected(resolved, protectedFiles)) {
+      const rule = { tier: 'high-risk', glob: '.git/devanity/**', builtin: true };
+      const shown = rules.relPath(root, abs) || abs;
+      findings.push({ message: pathMessage(tool, shown, rule, via, null), event: { tool, path: shown, rule: { glob: rule.glob, tier: rule.tier } } });
+      return;
+    }
+    const rel = rules.relPath(root, abs);
+    // Through a link, or under another name of the tree (a link to it, /proc/self/cwd), the path
+    // the write lands on is judged too.
+    if (!resolvedOnce) {
+      const landing = rules.relPath(realRoot, resolved);
+      if (landing && landing !== rel) checkPath(path.join(root, landing), via, true);
+    }
     if (!rel) return;
-    if (ledger.humanDecisionFor(root, rel, rules.globToRegExp)) return;   // a human decision on the path lifts every block below
+    const human = ledger.humanDecisionFor(root, rel, rules.globToRegExp);
+    if (human && !human.go) return;   // a permission typed for the path lifts every block below
     const queued = { id: suggestId(rel), path: rel, kind: 'human', act: 'grant', status: 'pending', by: 'agent', scope: rel };
     const isTest = rules.isTestPath(loaded.rules, rel);
     if ((role === 'implementer' && isTest) || (role === 'oracle-author' && !isTest)) {
-      findings.push({ message: roleMessage(tool, rel, role, via), event: { tool, path: rel, role }, pending: queued });
+      findings.push({ message: roleMessage(tool, rel, role, via), event: { tool, path: rel, level: 'allow', role }, pending: { ...queued, why: 'role' } });
     }
     const held = heldBy(open, rel, payload.agent_id ? String(payload.agent_id) : null);
-    if (held) findings.push({ message: heldMessage(tool, rel, held, via), event: { tool, path: rel, held: { contract: held.id, agent: held.agent, scope: held.scope } }, pending: queued });
-    if (ceiling && !inApproved(ceiling, rel)) {
-      findings.push({ message: scopeMessage(tool, rel, ceiling, via), event: { tool, path: rel, scope: { contract: ceiling.contract, approved: ceiling.approved } }, pending: queued });
-    }
+    if (held) findings.push({ message: heldMessage(tool, rel, held, via), event: { tool, path: rel, level: 'allow', held: { contract: held.id, agent: held.agent, scope: held.scope } }, pending: { ...queued, why: 'held' } });
+    // The approved scope of the change (`/devanity go`) lifts the two blocks below, the ceiling and
+    // the high-risk path; a role's boundary and a held area above still take a permission typed for the path.
+    if (human) return;
+    // Who answers "may I write here?" (FASE-B 3.3): the oracle in the map first, then the approved
+    // scope, then a typed permission.
     const rule = ruleWithProtected(loaded, rel);
+    const byOracle = rule.tier === 'high-risk' ? oracleGrant(root, rule, rel, memo, payload.session_id ? String(payload.session_id) : null) : null;
+    if (byOracle && byOracle.glob) { granted.push({ path: rel, ...byOracle }); return; }
+    if (ceiling && !inApproved(ceiling, rel)) {
+      const l = launchFor(rel);
+      findings.push({ message: scopeMessage(tool, rel, ceiling, via, l), event: { tool, path: rel, level: l && l.covers ? 'go' : 'allow', scope: { contract: ceiling.contract, approved: ceiling.approved } }, pending: queued });
+    }
     if (rule.tier !== 'high-risk') return;
+    const l = launchFor(rel);
     findings.push({
-      message: pathMessage(tool, rel, rule, via),
-      event: { tool, path: rel, rule: { glob: rule.glob, tier: rule.tier } },
+      message: pathMessage(tool, rel, rule, via, l, byOracle ? byOracle.frozen : null),
+      event: { tool, path: rel, level: l && l.covers && !rule.builtin ? 'go' : 'allow', rule: { glob: rule.glob, tier: rule.tier } },
       pending: { id: suggestId(rel), path: rel, kind: 'human', act: 'grant', status: 'pending', by: 'agent', scope: rule.glob || rel },
     });
   };
@@ -294,7 +445,14 @@ function evaluate(payload, env) {
       findings.push({ message: authorityMessage(command, need, auth), event: { tool, command, authority: { need, have: auth.have } } });
     }
   }
-  if (!findings.length) return { allow: true, context: fileRel ? principleContext(root, loaded, fileRel, sid) : '' };
+  if (!findings.length) {
+    let owes = '';
+    if (enforce && granted.length) {
+      owes = oracleContext(root, granted, sid);
+      for (const g of granted) ledger.append(root, 'events', { kind: 'oracle_write', tool, path: g.path, glob: g.glob, check: g.check }, sid);
+    }
+    return { allow: true, context: [owes, fileRel ? principleContext(root, loaded, fileRel, sid) : ''].filter(Boolean).join('\n') };
+  }
 
   for (const f of findings) {
     ledger.append(root, 'events', { kind: enforce ? 'blocked' : 'would_block', ...f.event }, sid);
@@ -310,6 +468,11 @@ function evaluate(payload, env) {
       let id = f.pending.id;
       for (let k = 2; all.some((d) => d.id === id); k++) id = `${f.pending.id}-${k}`;
       if (!exists) ledger.append(root, 'decisions', { ...f.pending, id }, sid);
+      else if (f.pending.why) {
+        // queued earlier for another reason: it now also stands for a block `go` does not lift
+        const held = all.find((d) => d.status === 'pending' && ledger.isGrant(d) && d.path === f.pending.path);
+        if (held && held.why !== f.pending.why && held.why !== 'role' && held.why !== 'held') ledger.append(root, 'decisions', { id: held.id, why: f.pending.why }, sid);
+      }
     }
   }
   if (!enforce) return { allow: true, reason: 'not enforcing' };

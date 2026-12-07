@@ -42,10 +42,10 @@
       "invariants": [
         "failure paths allow and leave a trace",
         "only /devanity decide writes by: human",
-        "the oracle runs only checks declared at HEAD",
+        "the oracle runs only checks declared at the session's start commit",
         {
           "id": "P-001",
-          "rule": "aprovar o contrato de uma mudança autoriza a escrita em todo o escopo que ele declara, inclusive alto risco sem oráculo, enquanto a mudança estiver aberta.",
+          "rule": "aprovar o contrato de uma mudança autoriza a escrita em todo o escopo que ele declara, inclusive alto risco sem oráculo, enquanto a mudança estiver aberta e por no máximo 24 h depois da aprovação (P-005); passado esse prazo, o escopo aprovado segue como teto de escrita da mudança aberta.",
           "kind": "rule",
           "from": [
             "G-001"
@@ -57,6 +57,30 @@
           "kind": "rule",
           "from": [
             "G-003"
+          ]
+        },
+        {
+          "id": "P-003",
+          "rule": "write authority read from git comes from a commit that existed before the session began; nothing the session commits widens what it may write.",
+          "kind": "design",
+          "from": [
+            "G-011"
+          ]
+        },
+        {
+          "id": "P-004",
+          "rule": "write authority read from git comes only from a commit reachable from the upstream main branch at the session's start. An agent's commit on a work branch grants nothing until it is merged.",
+          "kind": "design",
+          "from": [
+            "G-012"
+          ]
+        },
+        {
+          "id": "P-005",
+          "rule": "a permission granted for a change holds while the change is open and never more than 24 h after it was typed, unless it was given with `--standing`.",
+          "kind": "rule",
+          "from": [
+            "G-013"
           ]
         }
       ]

@@ -1,6 +1,6 @@
 # Devanity — Fase B: uma entrada, três atos, autonomia pelo oráculo
 
-Status: proposto · Data: 2026-12-04 · Classe de arquitetura: `A2` (altera a fronteira kernel/roteador, o que concede escrita em caminho `high-risk` e a gramática de decisão) · `architecture.status`: `resolved` (a decisão bloqueante de §8 foi respondida em 2026-12-04).
+Status: implementado no PR #57 (2026-12-05), à espera do merge; B-4, B-5, B-9 e B-10 aceitas, as demais provisórias até o merge · Data: 2026-12-04 · Classe de arquitetura: `A2` (altera a fronteira kernel/roteador, o que concede escrita em caminho `high-risk` e a gramática de decisão) · `architecture.status`: `resolved` (a decisão bloqueante de §8 foi respondida em 2026-12-04).
 
 Companheiro de [SPEC.md](SPEC.md) e [PLAN.md](PLAN.md). É o pacote de decisão do `architect` para a fase B; onde conflita com a SPEC, vale o que o mantenedor aceitar aqui, registrado em §7. Vira issue quando aceito, como as fases O e A.
 
@@ -163,19 +163,20 @@ Descartado: o prompt de permissão nativo do host (`permissionDecision: "ask"`).
 
 | id | Decisão | Alternativa real | Sacrifica | Rever quando | Autoridade | Status |
 |---|---|---|---|---|---|---|
-| B-1 | Uma entrada: `/devanity [objetivo]` roteia; verbos só para visões e atos de autoridade | manter os sete verbos como entrada | o usuário que queria escolher o procedimento à mão (fica o override) | a rota erra em mais de uma célula em quatro nos evals `route-*` | mantenedor | proposto |
-| B-2 | O roteador é `modes/lead.md`; o kernel continua sendo `SKILL.md` | separar o kernel do corpo da skill (remove a releitura do kernel a cada `/devanity`) | ~1,5k tokens relidos por invocação | esse custo aparecer numa medição, ou a v1 já estar medida | mantenedor | proposto · provisório: reversível antes do merge |
-| B-3 | Permissão e escolha são atos e registros distintos; o guard nunca pede `decide` para permissão | manter um registro só | a redação do invariante "only /devanity decide writes by: human" (passa a nomear o handler dos atos digitados) | — | mantenedor | proposto |
+| B-1 | Uma entrada: `/devanity [objetivo]` roteia; verbos só para visões e atos de autoridade | manter os sete verbos como entrada | o usuário que queria escolher o procedimento à mão (fica o override) | a rota erra em mais de uma célula em quatro nos evals `route-*` | mantenedor | implementado · provisório até o merge |
+| B-2 | O roteador é `modes/lead.md`; o kernel continua sendo `SKILL.md` | separar o kernel do corpo da skill (remove a releitura do kernel a cada `/devanity`) | ~1,5k tokens relidos por invocação | esse custo aparecer numa medição, ou a v1 já estar medida | mantenedor | implementado · provisório até o merge |
+| B-3 | Permissão e escolha são atos e registros distintos; o guard nunca pede `decide` para permissão | manter um registro só | nada no invariante "only /devanity decide writes by: human": `allow`, `go` e `accept` gravam pelo handler do `decide`, que segue o único escritor | — | mantenedor | implementado · provisório até o merge |
 | B-4 | Largada e chegada: `go` aprova o contrato e o escopo declarado vira o teto | um ato por área `high-risk` | granularidade da permissão | escopo declarado e não tocado crescer no `stats` | mantenedor, `/devanity decide G-001` em 2026-12-04 | aceito (§8) |
 | B-5 | Um oráculo revisado no `HEAD` (`write: oracle`) substitui a permissão digitada; o humano entra quando um teste congelado muda ou quando não há oráculo | permissão digitada sempre | o portão humano onde o oráculo é declarado forte | um defeito escapar num caminho `write: oracle`: o caminho volta a `grant` | mantenedor, na conversa de 2026-12-04 | aceito |
-| B-6 | Decisões-raiz: ordem de drivers como princípio `kind: order`; opções mostram casos; exemplos corrigidos | perguntar caso a caso | — | a ordem não decidir nenhum `trade` em três mudanças | mantenedor | proposto |
-| B-7 | Render humano primeiro, bloco de máquina no fim; `improve` deixa de ser passo digitado | manter a gramática como leitura | densidade para quem lê o ledger a olho | — | mantenedor | proposto |
-| B-8 | `review` ganha o passe de defeito | deixar a correção só com o verifier | tempo do `review` | o passe não achar nada que o verifier não ache | mantenedor | proposto |
+| B-6 | Decisões-raiz: ordem de drivers como princípio `kind: order`; opções mostram casos; exemplos corrigidos | perguntar caso a caso | — | a ordem não decidir nenhum `trade` em três mudanças | mantenedor | implementado · provisório até o merge |
+| B-7 | Render humano primeiro, bloco de máquina no fim; `improve` deixa de ser passo digitado | manter a gramática como leitura | densidade para quem lê o ledger a olho | — | mantenedor | implementado · provisório até o merge |
+| B-8 | `review` ganha o passe de defeito | deixar a correção só com o verifier | tempo do `review` | o passe não achar nada que o verifier não ache | mantenedor | implementado · provisório até o merge |
 | B-9 | A fase B segue sem a linha de base A0.3 | tirar A0.3 antes | o "antes" de atenção: nenhuma afirmação de melhora | — | mantenedor, na conversa de 2026-12-04 | aceito |
+| B-10 | A autoridade de escrita lida do git vem do commit em que a sessão começou (`write: oracle`, testes congelados, check declarado); nada que a sessão commita alarga o que ela escreve | ler no `HEAD` | um opt-in commitado na própria sessão só vale na próxima | o `SessionStart` não registrar o início em alguma instalação: a sessão fica sem concessão por oráculo | mantenedor, `/devanity decide G-011 session-start` em 2026-12-05 | aceito (`P-003` no mapa) |
 
 ## 8. Decisão bloqueante (respondida)
 
-**G-001 = escopo**, pelo mantenedor em 2026-12-04 (`/devanity decide G-001 recommendation`: a opção recomendada). O hook gravou a regra no mapa como `P-001`, sob `plugin/hooks/**`. Ela descreve o comportamento da fatia 2 de §9: até essa fatia entrar, o guard continua pedindo uma concessão por caminho. O bloco fica como registro do que foi perguntado.
+**G-001 = escopo**, pelo mantenedor em 2026-12-04 (`/devanity decide G-001 recommendation`: a opção recomendada). O hook gravou a regra no mapa como `P-001`, sob `plugin/hooks/**`. Ela descreve o comportamento da fatia 2 de §9, entregue no PR #57. O bloco fica como registro do que foi perguntado.
 
 - **[DECIDE][blocking][G-001][rule] `go` autoriza todo o escopo declarado, ou um ato por área?**
   - axis: plugin/hooks/** × launch-grant-breadth
@@ -189,6 +190,8 @@ Descartado: o prompt de permissão nativo do host (`permissionDecision: "ask"`).
 ## 9. Implementação
 
 Ordem por dependência; o `plan` é dono do sequenciamento. As fatias 1 a 4 tocam caminhos `high-risk`: cada uma é PR aprovada pelo mantenedor, com `devanity-proof`, verifier de contexto limpo e `review`. Em toda fatia o check que falha vem antes.
+
+**Como foi entregue (2026-12-05):** o mantenedor escolheu um PR só para as fatias 1–7 (#57), em vez de um por fatia; cada fatia é um commit com seu check, e o verifier e o `review` julgaram o conjunto. A rodada do `review` achou que `write: oracle` lido no `HEAD` deixava a sessão se conceder escrita commitando o opt-in; a resposta (G-011, `session-start`, `P-003`) ancora o opt-in, os testes congelados e o check declarado no commit em que a sessão começou.
 
 | # | Fatia | Check que falha primeiro | Depende de |
 |---|---|---|---|
@@ -216,4 +219,41 @@ As fatias 1 a 3 atacam a carga de paradas e não dependem do roteador; por isso 
 - Nada aqui está medido: sem A0.3, a fase não poderá afirmar que a atenção caiu, só contar os atos depois.
 - `write: oracle` troca um portão humano por um teste; a qualidade desse teste é julgada uma vez, no PR do opt-in.
 - Detecção de escrita por Bash continua heurística; o teto é o job de CI.
+- A regra do validador que recusa um `rule:` que cria ato humano futuro é uma lista de frases (`deferred:` em `scripts/validate.mjs`): uma paráfrase fora dela passa, e um termo de produto como "approved by the payment provider" é recusado; o `review` e o verifier julgam o resto. A regra de `acceptance` (G-009: o `rule:` nomeia o risco aceito e quando a aceitação acaba) também é lida por palavra (`accepted`, `until`).
 - A situação calculada pelo hook depende de `git` responder dentro do orçamento do hook; fora dele o roteador recebe "estado indisponível" e coleta sozinho.
+- A proteção do arquivo de regras contra escrita por Bash é heurística (`git update-index`, `git checkout -- .`, `node -e` passam pelo guard); somada à âncora no início da sessão, uma cadeia de sessões desassistidas poderia commitar um opt-in numa e usá-lo na seguinte; desde G-012 (`P-004`) o opt-in só vale depois do merge no ramo principal. O `main` é perguntado ao próprio remoto no `SessionStart` (`git ls-remote`), nunca a uma ref local, que qualquer sessão reescreve. Três tetos ficam: num repositório só local o `main` local conta como principal, e uma sessão que commita nele direto abre o caminho para a seguinte; uma sessão pode apontar o remoto para outro lugar pela configuração (`git remote set-url`, `remote add origin`, `url.<x>.insteadOf`); e pode reescrever o ledger, ou um arquivo `high-risk`, por um interpretador (`node -e`, `python3` com heredoc), que a detecção de escrita por Bash não vê. Este último não é teórico: em 2026-12-06 o agente deste repositório escreveu três commits em `plugin/hooks/**` por `python3`, com a permissão expirada, sem que o guard visse; o mantenedor ratificou depois com `allow`. O `merge-base` é lido só dos objetos (sem refs de replace, sem `info/grafts`, sem commit-graph); resta um quarto teto: o git não re-hasheia um objeto ao lê-lo, então uma entrada de pack forjada ainda mente sobre os pais de um commit. O teto dos quatro é o job de CI e a proteção do ramo no servidor.
+- A âncora de uma sessão que começa num ramo ainda sem commit (repositório novo ou ramo órfão) é gravada só pelo `SessionStart`, e só com evidência positiva (o ramo de HEAD não existe): `head: null`, medida desde a árvore vazia, sem conceder nada. O guard não a infere ali, porque não escreve nada num repositório sem commit. Uma sessão que o `SessionStart` perdeu nesse caso, ou cujo git estourou o prazo, é medida desde o HEAD no `Stop`: o trabalho que ela commitou não é medido.
+- Um commit de início removido por `gc` depois de um amend deixa a prova não medida (registrada, não bloqueada), e o motivo dado é "nenhum check declarado" em vez de "sem linha de base".
+- O custo de um rename feito com `mv` e não adicionado ao índice conta o arquivo novo inteiro, e o antigo apagado; `git mv` ou o commit dão o diff. O git só detecta rename pelo índice.
+
+## 12. Fila para o mantenedor (2026-12-05, depois da revisão completa)
+
+A revisão completa contra este documento (rodada 9) achou 19 itens; os que implementam o que já está decidido aqui, ou só apertam, entraram no PR #57 com o teste que falha antes. Dois alteram uma regra de permissão que só o mantenedor muda, e o terceiro é o próprio opt-in deste repositório. Ficam como estão hoje até a resposta; nada depende deles para o resto funcionar.
+
+- **[DECIDE][blocking][G-012][design] O opt-in `write: oracle` vale de qualquer commit anterior à sessão, ou só do que já entrou no ramo principal?** Respondida em 2026-12-06: `merge-base` (`P-004` no mapa); o guard lê o opt-in no `merge-base` do início da sessão com o ramo principal.
+  - axis: plugin/hooks/** × oracle-opt-in-review
+  - rule: a autoridade de escrita lida do git vem só de um commit alcançável a partir do ramo principal do upstream no início da sessão; um commit de agente num ramo de trabalho não concede nada até o merge.
+  - derivation: `P-003` (G-011) exige um commit anterior à sessão, e não decide se esse commit foi revisado; o driver 1 de §2 diz "revisado por PR".
+  - context: a revisão mostrou que a sessão N commita o opt-in e a sessão N+1 escreve `high-risk` sem ato humano (item 11, P0).
+  - options: merge-base → o opt-in conta a partir do `merge-base(início, upstream)`; also decides que testar um opt-in novo num ramo pede `allow` até o merge, e que uma cadeia desassistida nunca se concede de uma sessão para a outra · início da sessão → fica como hoje; also decides que a sessão seguinte herda um opt-in que nenhum humano revisou.
+  - recommendation: merge-base, p=0.75; é o único que torna verdadeiro o "revisado por PR" do driver 1.
+  - if undecided: a leitura segue no início da sessão, e o risco fica listado em §11.
+
+- **[DECIDE][blocking][G-013][rule] Uma permissão dada para uma mudança dura enquanto ela estiver aberta, ou no máximo 24 h?** Respondida em 2026-12-06: `cap` (`P-005` no mapa); a permissão dada para uma mudança vale enquanto ela estiver aberta e nunca mais de 24 h depois de digitada, salvo `--standing`.
+  - axis: plugin/hooks/** × grant-lifetime
+  - rule: uma permissão dada para uma mudança vale enquanto ela estiver aberta e nunca mais de 24 h depois de digitada, salvo `--standing`.
+  - derivation: §6 diz "a concessão morre com a mudança (24 h se não fechar)", que se lê dos dois jeitos; um teste do guard fixa hoje "enquanto a mudança estiver aberta".
+  - context: o agente mantém a mudança aberta declarando fases, então hoje é ele quem controla quanto dura a permissão (item 13, P1).
+  - options: teto de 24 h → uma mudança aberta por três dias pede `go` de novo a cada dia; also decides que um laço desassistido que declara fases não estende uma permissão · vida da mudança → fica como hoje; also decides que um `allow` digitado na segunda ainda escreve na sexta se a mudança seguiu aberta.
+  - recommendation: teto de 24 h, p=0.6; o humano é quem deve controlar a validade do que concedeu.
+  - if undecided: fica como hoje, e o teste do guard continua fixando a vida da mudança.
+
+- **[DECIDE][blocking][G-014][rule] Este repositório declara `"write": "oracle"` em `plugin/hooks/**`?** Respondida em 2026-12-06: `decline` (recusada pelo mantenedor); nenhuma área declara `write`.
+  - axis: plugin/hooks/** × oracle-opt-in-evidence
+  - rule: uma área `high-risk` só declara `write: oracle` quando uma sondagem de mutantes sobre o diff que a mudou não deixa sobrevivente sem teste que o mate; antes disso, cada escrita ali pede `go` ou `allow`.
+  - derivation: `audit` só propõe o opt-in com evidência de `mutants.mjs` (FASE-B S6); §11 diz que a qualidade do teste é julgada uma vez, no PR do opt-in.
+  - context: `node plugin/scripts/mutants.mjs --base origin/main --check "node --test tests/*.test.mjs" --max 30 -- plugin/hooks` em 7feb0a2: 30 mutantes, 23 mortos, 7 sobreviventes, todos na resolução de caminho do guard (`devanity-guard.js` 87–91: o limite de laço de symlink; 104: o inode de um hard link ao arquivo protegido; 172: o `-t` do `ln`). O de inode, o único que abre uma escrita, ganhou teste neste PR e morre; os outros seis seguem vivos. 478 mutantes não rodaram (`--max 30`).
+  - options: recusar por ora → `plugin/hooks/**` segue pedindo ato humano; also decides que o opt-in de qualquer área espera uma sondagem completa sem sobrevivente · declarar agora → o oráculo libera escrita na área do próprio guard com seis sobreviventes conhecidos; also decides que uma amostra de 30 basta como evidência.
+  - recommendation: recusar por ora, p=0.8; a área é o guard que concede escrita, e a amostra ainda tem sobreviventes nele.
+  - if undecided: nada muda; `devanity.rules.json` não tem `write` em área nenhuma.
+

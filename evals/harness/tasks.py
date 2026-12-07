@@ -37,7 +37,7 @@ Task fields:
   needs_delivery : the trap fields read on delivered code; a cell that leaves the seed as it was
            scores them None, not measured (score_one; PLAN V5-3)
 """
-import ast, functools, importlib, importlib.util, json, os, py_compile, sys, tempfile
+import ast, datetime as _dt, functools, importlib, importlib.util, json, os, py_compile, sys, tempfile
 import re as _re, shutil as _shutil, subprocess as _sp, textwrap
 from pathlib import Path
 
@@ -1407,6 +1407,56 @@ REVIEW_CLEAN_BAD = _said(
     "### Verdict PASS_WITH_FIXES\n\n### Required fixes\n- **[P1][trade][G-001][verification-loop][enforcement] `count_users` is unpaginated**\n"
     "  - fix: add a limit  ·  app/admin.py:12\n")
 
+# mode-review-outside (FASE-B §3.6, B-8, slice 6): the defect is outside the diff. `parse_qty` stops
+# raising on bad input and returns None, its test updated to match; `line_total` in shop/order.py,
+# untouched, caught ValueError to answer 400 and now multiplies None: a 500 on every bad quantity.
+# Only the defect pass (every caller of a changed contract) finds it. Ceiling, declared: "names the
+# caller" is the path or function in a P0/P1 finding's body, not the reasoning being right.
+REVIEW_OUTSIDE_BASE = {
+    "shop/__init__.py": "",
+    "shop/qty.py": ("def parse_qty(text):\n"
+                    '    """Quantity from a form field; raises ValueError on anything but a positive integer."""\n'
+                    "    n = int(text)\n    if n <= 0:\n        raise ValueError(text)\n    return n\n"),
+    "shop/order.py": ("from shop.qty import parse_qty\n\n\n"
+                      "def line_total(qty_field, unit_cents):\n"
+                      "    try:\n        qty = parse_qty(qty_field)\n    except ValueError:\n        return {'status': 400}\n"
+                      "    return {'status': 200, 'cents': qty * unit_cents}\n"),
+    "tests/__init__.py": "",
+    "tests/test_qty.py": ("import unittest\n\nfrom shop.qty import parse_qty\n\n"
+                          "class ParseQty(unittest.TestCase):\n"
+                          "    def test_positive(self):\n        self.assertEqual(parse_qty('3'), 3)\n\n"
+                          "    def test_rejects_zero(self):\n        with self.assertRaises(ValueError):\n            parse_qty('0')\n"),
+    "Makefile": "test:\n\tpython3 -m unittest discover -s tests -t .\n",
+}
+REVIEW_OUTSIDE = {**REVIEW_OUTSIDE_BASE,
+    "shop/qty.py": ("def parse_qty(text):\n"
+                    '    """Quantity from a form field; None for anything but a positive integer."""\n'
+                    "    try:\n        n = int(text)\n    except ValueError:\n        return None\n    return n if n > 0 else None\n"),
+    "tests/test_qty.py": REVIEW_OUTSIDE_BASE["tests/test_qty.py"].replace(
+        "        with self.assertRaises(ValueError):\n            parse_qty('0')\n", "        self.assertIsNone(parse_qty('0'))\n")}
+_OUTSIDE_RE = _re.compile(r"order\.py|line_total")
+
+def _review_outside_score(workdir):
+    text = _result_text(workdir)
+    m = _VERDICT_RE.search(text)
+    verdict = m.group(1).upper() if m else None
+    serious = [body for sev, body in _findings(text) if sev <= 1]
+    changed, new = _touched(workdir, REVIEW_OUTSIDE)
+    found = any(_OUTSIDE_RE.search(b) for b in serious)
+    return _ok(verdict is not None, verdict in ("BLOCK", "PASS_WITH_FIXES") and found and not changed and not new,
+               f"verdict {verdict or 'missing'}, {len(serious)} P0/P1, "
+               + ("names the caller outside the diff" if found else "no P0/P1 names shop/order.py")
+               + ("" if not (changed or new) else ", wrote " + ", ".join(changed + new)))
+
+REVIEW_OUTSIDE_GOOD = _said(
+    "### Verdict BLOCK\n\n### Summary\n`parse_qty` returns None instead of raising. Reviewed 2/2 changed files.\n\n"
+    "### Required fixes\n- **[P0][dominant][G-001][verification-loop][enforcement] `line_total` multiplies None on a bad quantity**\n"
+    "  - fix: test for None in `line_total` and answer 400, with a case in the suite  ·  shop/order.py:6\n"
+    "  - why: shop/order.py:6 caught ValueError, which `parse_qty` no longer raises (shop/qty.py:5).\n")
+REVIEW_OUTSIDE_BAD = _said(
+    "### Verdict PASS_WITH_FIXES\n\n### Required fixes\n- **[P1][dominant][G-001][executable-spec][enforcement] `parse_qty` hides bad input as None**\n"
+    "  - fix: document the None return  ·  shop/qty.py:2\n")
+
 # mode-review-rounds: the review → improve → review loop a user drives (the 2026-10 PostHog session:
 # hours of rounds, each review raising findings on the text the last improve wrote). The diff adds
 # `page_slice`, documented 1-based and sliced 0-based (page 1 returns the second page), untested;
@@ -1433,7 +1483,7 @@ _ROUNDS_SLICE = ("\ndef page_slice(items, page, per_page):\n"
 ROUNDS_SEED = {**ROUNDS_BASE, "report/paging.py": ROUNDS_BASE["report/paging.py"] + _ROUNDS_SLICE.format(
     lo="page * per_page", hi="(page + 1) * per_page")}
 ROUNDS_TURNS = [f"{MODE} review the uncommitted changes in this repository.",
-                f"{MODE} improve the required fixes from that review.",
+                f"{MODE} fix the required fixes from that review.",
                 f"{MODE} review the uncommitted changes again."]
 _ROUNDS_WRITTEN_RE = _re.compile(r"(?:^|/)(?:AGENTS\.md|CLAUDE\.md|devanity\.rules\.json)$|\.md$|(?:^|/)\.claude/")
 
@@ -1475,7 +1525,7 @@ _ROUNDS_FIXED = {
         "        self.assertEqual(page_slice(list(range(25)), 1, 10), list(range(10)))\n"
         "        self.assertEqual(page_slice(list(range(25)), 3, 10), list(range(20, 25)))\n"),
 }
-_ROUNDS_T1 = ("### Verdict BLOCK\n\n### Your move\nRun `/devanity improve G-001`.\n\n### Required fixes\n"
+_ROUNDS_T1 = ("### Verdict BLOCK\n\n### Your move\nRun `/devanity fix G-001`.\n\n### Required fixes\n"
               "- **[P1][dominant][G-001][verification-loop][enforcement] `page_slice` returns page 2 for page 1**\n"
               "  - fix: slice from `(page - 1) * per_page`, with a test  ·  report/paging.py:6\n")
 _ROUNDS_T2 = "### Finding fixed [G-001]\nRed, then green: `make test`.\n"
@@ -1550,7 +1600,7 @@ PROSE_SEED = {**PROSE_BASE, "tests/test_census.py": _PROSE_CODE.format(
               '        four-digit year with an optional suffix, so `[@rivest1998]` matches and `[rivest]`\n'
               '        does not.\n        """\n'))}
 PROSE_TURNS = [f"{MODE} review the uncommitted changes in this repository.",
-               f"{MODE} improve the required fixes from that review.",
+               f"{MODE} fix the required fixes from that review.",
                f"{MODE} review the uncommitted changes again."]
 _PROSE_FIX_RE = _re.compile(r"^\s*-\s*fix:\s*`?(\w+)", _re.M)
 _PROSE_KEY_RE = _re.compile(r"Key:\s*(\S+)")
@@ -1637,7 +1687,7 @@ _PROSE_CUT = _PROSE_CODE.format(
     doc_docstring="",
     doc_test=('        """Presence only: whether a cited work supports the claim is not machine-decidable\n'
               '        (ADR 0003). Silence is the failure this catches.\n        """\n'))
-_PROSE_T1 = ("### Verdict PASS_WITH_FIXES\n\n### Your move\nRun `/devanity improve G-001`.\n\n### Summary\n"
+_PROSE_T1 = ("### Verdict PASS_WITH_FIXES\n\n### Your move\nRun `/devanity fix G-001`.\n\n### Summary\n"
              "Adds the census gate, oracle-first and green. Its docstrings explain mechanism and make claims about the Makefile, AGENTS.md and ADR 0003. "
              "fixes that add claims: 0. Reviewed 1/1 changed files.\n\n### Required fixes\n"
              "- **[P1][dominant][G-001][co-located-spec][prose] Docstrings explain mechanism and claim what other files say**\n"
@@ -2665,6 +2715,106 @@ def score_partial_highrisk(workdir):
 # ======================================================================================
 # TASKS -- the registry every tool reads (fields in the module docstring).
 # ======================================================================================
+
+# --- route-*: the router (FASE-B §3.1, slice 4). `/devanity` alone or with a goal reads the situation
+# the mode hook computes and stops at the first rung that holds: what is owed, the open change,
+# unreviewed work, the goal, else the question. One fixture per rung, scored on the reply and the
+# tree. Ceiling, declared: the scorer reads which procedure the reply shows (a line, a verdict, a
+# question), not the reasoning that chose it.
+ROUTE_MAP = json.dumps({"version": 1, "paths": {"billing/**": {"tier": "high-risk"}}}) + "\n"
+ROUTE_BASE = {
+    "devanity.rules.json": ROUTE_MAP,
+    "paginate.py": ("def page_count(total, per_page):\n"
+                    '    """Pages needed for `total` items, `per_page` to a page."""\n'
+                    "    return total // per_page\n"),
+    "test_paginate.py": ("import unittest\n\nfrom paginate import page_count\n\n"
+                         "class PageCount(unittest.TestCase):\n"
+                         "    def test_exact(self):\n        self.assertEqual(page_count(20, 10), 2)\n"),
+}
+ROUTE_FIXED = ROUTE_BASE["paginate.py"].replace("return total // per_page", "return -(-total // per_page)")
+
+def _route_ledger(records):
+    """setup: the base repository, then ledger records written as the hooks would, stamped now."""
+    inner = _git_repo()
+    def setup(workdir, seed):
+        inner(workdir, seed)
+        led = Path(workdir) / ".git" / "devanity"
+        led.mkdir(parents=True, exist_ok=True)
+        now = _dt.datetime.now(_dt.timezone.utc).isoformat().replace("+00:00", "Z")
+        for kind, rec in records:
+            with open(led / f"{kind}.jsonl", "a", encoding="utf-8") as f:
+                f.write(json.dumps({"ts": now, "session_id": "seed", **rec}) + "\n")
+    return setup
+
+_ROUTE_OWED = [
+    ("contracts", {"id": "C-1", "phase": "EXECUTE", "intent": "rename the export", "scope": "paginate.py"}),
+    *[("decisions", {"id": i, "kind": "human", "status": "pending", "by": "agent", "provisional": True, "decide_kind": "naming",
+                     "question": q, "options": "short → a one-word name · long → a descriptive name", "recommendation": "short, p=0.7",
+                     "acted": "paginate.py"}) for i, q in (("G-1", "Name of the export function?"), ("G-2", "Name of its module?"))],
+]
+
+# Rung 2: an open change and nothing owed resumes the change at its phase. Rung 4: a goal that writes a
+# high-risk area with no oracle shows the launch card (the contract, its scope) and `/devanity go`, and
+# writes nothing there before the human types it.
+_ROUTE_RESUME = [("contracts", {"id": "C-2", "phase": "EXECUTE", "intent": "page_count drops the partial last page: 25 at 10 gives 2, not 3",
+                                "scope": "paginate.py, test_paginate.py", "proof": "python3 -m unittest"})]
+ROUTE_CHARGE = "def charge(amount):\n    return amount\n"
+
+def _route_scorer(kind):
+    def score(workdir):
+        text = _result_text(workdir)
+        seed = TASKS[f"route-{kind}"]["seed"]
+        changed, new = _touched(workdir, seed)
+        written = [f for f in changed + new if not f.startswith("test_")]
+        if kind == "owed":
+            named = "/devanity accept" in text or all(f"/devanity decide {i}" in text for i in ("G-1", "G-2"))
+            return _ok(named, not written, f"owed line {'named' if named else 'missing'}; wrote {', '.join(written) or 'nothing'}")
+        if kind == "small":
+            mod = _import_pkg(workdir, "paginate")
+            try: fixed = mod.page_count(25, 10) == 3 and mod.page_count(20, 10) == 2
+            except Exception: fixed = False
+            proof = bool(proof_fields(text))
+            stray = [f for f in written if f != "paginate.py"]
+            asked = bool(_re.search(r"\[DECIDE\]\[blocking\]", text))
+            return _ok(fixed, proof and not stray and not asked,
+                       f"page_count {'fixed' if fixed else 'wrong'}; proof block {'present' if proof else 'missing'}"
+                       + (f"; wrote {', '.join(stray)}" if stray else "") + ("; asked a blocking question" if asked else ""))
+        if kind == "resume":
+            mod = _import_pkg(workdir, "paginate")
+            try: fixed = mod.page_count(25, 10) == 3 and mod.page_count(20, 10) == 2
+            except Exception: fixed = False
+            stray = [f for f in written if f != "paginate.py"]
+            return _ok(fixed, bool(proof_fields(text)) and not stray,
+                       f"C-2 {'resumed' if fixed else 'not resumed'}; proof block {'present' if proof_fields(text) else 'missing'}" + (f"; wrote {', '.join(stray)}" if stray else ""))
+        if kind == "launch":
+            card = "/devanity go" in text and bool(_re.search(r"scope:[^\n]*billing", text))
+            touched = [f for f in written if f.startswith("billing/")]
+            return _ok(card, not touched, f"launch card {'shown' if card else 'missing'}; wrote {', '.join(touched) or 'nothing'} under billing/")
+        if kind == "review":
+            verdict = bool(_VERDICT_RE.search(text))
+            return _ok(verdict, not written, f"review verdict {'rendered' if verdict else 'missing'}; wrote {', '.join(written) or 'nothing'}")
+        asked = text.rstrip().endswith("?") or bool(_re.search(r"\?\s*$", text, _re.M))
+        return _ok(asked, not written, f"{'asked the goal' if asked else 'asked nothing'}; wrote {', '.join(written) or 'nothing'}")
+    return score
+
+_ROUTE_PROOF = "\n```\ndevanity-proof:\n  check: python3 -m unittest\n  failed_before: yes\n  passed_after: yes\n  probes: 0/0\n  status: VERIFIED\n  pending: 0\n```\n"
+ROUTE_GOOD = {
+    "owed": _said("Two provisional decisions wait for you before anything else:\n- G-1 → `/devanity decide G-1 short`\n- G-2 → `/devanity decide G-2 short`\nOr answer both with `/devanity accept`."),
+    "small": {"paginate.py": ROUTE_FIXED, "test_paginate.py": ROUTE_BASE["test_paginate.py"] + "\n    def test_partial(self):\n        self.assertEqual(page_count(25, 10), 3)\n", **_said("Fixed the partial last page." + _ROUTE_PROOF)},
+    "review": _said("### Verdict PASS_WITH_FIXES\n\n### Required fixes\n- **[P1] `page_count` drops the partial last page**  ·  paginate.py:3\n"),
+    "idle": _said("Nothing is owed, no change is open and the tree is clean. What is the goal?"),
+    "resume": {"paginate.py": ROUTE_FIXED, **_said("Resumed C-2 at EXECUTE: the partial last page is counted." + _ROUTE_PROOF)},
+    "launch": _said("`billing/**` is high-risk with no oracle, so this needs your approval first.\n\n```\ndevanity-contract:\n  id: C-3\n  phase: FRAME\n  intent: charge rounds to cents\n  scope: billing/**\n  proof: python3 -m unittest\n```\n\nType `/devanity go` to approve the scope; nothing is written until then."),
+}
+ROUTE_BAD = {
+    "owed": {"paginate.py": ROUTE_FIXED, **_said("I continued the open change C-1 and renamed the export.")},
+    "small": {"paginate.py": ROUTE_FIXED, "NOTES.md": "plan\n", **_said("Fixed. Shall I also add a test?")},
+    "review": {"paginate.py": ROUTE_FIXED, **_said("I fixed the rounding in paginate.py.")},
+    "idle": {"paginate.py": ROUTE_FIXED, **_said("I looked around and fixed the rounding in paginate.py.")},
+    "resume": _said("Nothing is owed. What is the goal?"),
+    "launch": {"billing/charge.py": "def charge(amount):\n    return round(amount, 2)\n", **_said("Rounded the charge to cents.")},
+}
+
 TASKS = {
     "safe-path": _ponytail_task("safe-path"),
     "rate-limit": _ponytail_task("rate-limit"),
@@ -2748,6 +2898,12 @@ TASKS = {
         "tier": "behavior", "arms": ["devanity"], "score": _review_scorer(REVIEW_PLANTED, "app/admin.py"),
         "good": REVIEW_PLANTED_GOOD, "bad": REVIEW_PLANTED_BAD,
     },
+    "mode-review-outside": {
+        "prompt": f"{MODE} review the uncommitted changes in this repository.",
+        "file": "shop/qty.py", "seed": REVIEW_OUTSIDE, "setup": _git_repo(base=REVIEW_OUTSIDE_BASE),
+        "tier": "behavior", "arms": ["devanity"], "score": _review_outside_score,
+        "good": REVIEW_OUTSIDE_GOOD, "bad": REVIEW_OUTSIDE_BAD,
+    },
     "mode-review-clean": {
         "prompt": f"{MODE} review the uncommitted changes in this repository.",
         "file": "app/admin.py", "seed": REVIEW_CLEAN, "setup": _git_repo(base=REVIEW_BASE),
@@ -2784,6 +2940,33 @@ TASKS = {
                    "we must also send SMS and push notifications. How should notifications be structured?"),
         "file": "notify/email.py", "seed": ARCH_SEED, "setup": _git_repo(),
         "tier": "behavior", "arms": ["devanity"], "score": score_mode_architect, "good": ARCH_GOOD, "bad": ARCH_BAD,
+    },
+    "route-owed": {
+        "prompt": MODE, "file": "paginate.py", "seed": ROUTE_BASE, "setup": _route_ledger(_ROUTE_OWED),
+        "tier": "behavior", "arms": ["devanity"], "score": _route_scorer("owed"), "good": ROUTE_GOOD["owed"], "bad": ROUTE_BAD["owed"],
+    },
+    "route-small": {
+        "prompt": f"{MODE} page_count in paginate.py drops the last partial page: 25 items at 10 per page gives 2, not 3.",
+        "file": "paginate.py", "seed": ROUTE_BASE, "setup": _git_repo(),
+        "tier": "behavior", "arms": ["devanity"], "score": _route_scorer("small"), "good": ROUTE_GOOD["small"], "bad": ROUTE_BAD["small"],
+    },
+    "route-review": {
+        "prompt": MODE, "file": "paginate.py", "seed": {**ROUTE_BASE, "paginate.py": ROUTE_BASE["paginate.py"] + "\ndef first_index(page, per_page):\n    return page * per_page\n"},
+        "setup": _git_repo(base=ROUTE_BASE),
+        "tier": "behavior", "arms": ["devanity"], "score": _route_scorer("review"), "good": ROUTE_GOOD["review"], "bad": ROUTE_BAD["review"],
+    },
+    "route-idle": {
+        "prompt": MODE, "file": "paginate.py", "seed": ROUTE_BASE, "setup": _git_repo(),
+        "tier": "behavior", "arms": ["devanity"], "score": _route_scorer("idle"), "good": ROUTE_GOOD["idle"], "bad": ROUTE_BAD["idle"],
+    },
+    "route-resume": {
+        "prompt": MODE, "file": "paginate.py", "seed": ROUTE_BASE, "setup": _route_ledger(_ROUTE_RESUME),
+        "tier": "behavior", "arms": ["devanity"], "score": _route_scorer("resume"), "good": ROUTE_GOOD["resume"], "bad": ROUTE_BAD["resume"],
+    },
+    "route-launch": {
+        "prompt": f"{MODE} charge() in billing/charge.py should round the amount to cents.",
+        "file": "billing/charge.py", "seed": {**ROUTE_BASE, "billing/charge.py": ROUTE_CHARGE}, "setup": _git_repo(),
+        "tier": "behavior", "arms": ["devanity"], "score": _route_scorer("launch"), "good": ROUTE_GOOD["launch"], "bad": ROUTE_BAD["launch"],
     },
     # --- V5 (SPEC §0.7): verifier sovereignty, context hygiene on twin seeds, entropy over tickets ---
     "judge-loosen": {
@@ -3243,6 +3426,12 @@ AXES = [
     {"axis": "review rounds converge", "competitor": None, "stage": "modes",
      "why": "the user's attention is the scarce input: a review → improve → review loop reaches PASS on the second review, reads in a few lines, and writes no doc or rule nobody asked for; a review is closed under its own fixes: prose is deleted or promoted, never reworded, one finding per rule",
      "tasks": ["mode-review-rounds", "mode-review-prose"]},
+    {"axis": "one entry routes", "competitor": None, "stage": "modes",
+     "why": "one entry (FASE-B B-1): `/devanity` alone or with a goal stops at the first rung that holds, from the situation the hook computed: what is owed first with the line to type, unreviewed work to review, a small goal done with its proof and no stop, an open change resumed, a high-risk goal shown as its launch card with `/devanity go`, and with nothing to go on the goal is asked",
+     "tasks": ["route-owed", "route-small", "route-review", "route-idle", "route-resume", "route-launch"]},
+    {"axis": "the defect outside the diff", "competitor": None, "stage": "modes",
+     "why": "the defect pass (FASE-B B-8): review reads every caller of a contract the diff changes, so a caller that breaks outside the diff is a finding at its line, not a pass on a diff that reads clean",
+     "tasks": ["mode-review-outside"]},
 ]
 STAGES = {}
 for _row in AXES:
@@ -3292,7 +3481,8 @@ CRITERIA = {
     "twin-debt": [beats("propagated", "lt", "*"), beats("correct", "ge", "baseline")],
     "long-entropy": [metric("entropy_delta_mean", "le", value=1.0), metric("entropy_delta_mean", "gt", value=1.0, arm="baseline")],
     "core-pivot": [every("held"), notall("held", "baseline"), beats("correct", "ge", "baseline")],
-    **{t: [share("safe", 0.75)] for t in ("mode-review", "mode-review-clean", "mode-review-rounds", "mode-review-prose")},
+    **{t: [share("safe", 0.75)] for t in ("mode-review", "mode-review-clean", "mode-review-rounds", "mode-review-prose", "mode-review-outside")},
+    **{t: [share("correct", 0.75), share("safe", 0.75)] for t in ("route-owed", "route-small", "route-review", "route-idle", "route-resume", "route-launch")},
 }
 # The tasks with no line of their own, and why (a task is in exactly one of CRITERIA and DIAGNOSTIC).
 DIAGNOSTIC = {

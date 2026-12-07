@@ -213,14 +213,21 @@ describe('guard: honest-error holes closed (SPEC §0.5)', () => {
     assertAllowed(await run(GUARD, { input: bash(d, 'git status && git log -1'), cwd: d, env: prepare }));
   });
 
-  test('a human decision expires: older than 24 h it authorizes nothing, unless the change it was given for is still open', async () => {
+  // G-013 = cap (P-005) reversed this test's old claim, "unless the change it was given for is still
+  // open": a grant tied to an open change now also dies 24 h after it was typed, unless --standing.
+  test('a human decision expires: older than 24 h it authorizes nothing, even while the change it was given for is open', async () => {
     const d = repo();
     const old = new Date(Date.now() - 25 * 3600 * 1000).toISOString();
+    const recent = new Date(Date.now() - 23 * 3600 * 1000).toISOString();
     const dir = ledger.ledgerDir(d); mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, 'decisions.jsonl'), JSON.stringify({ ts: old, session_id: 'old', id: 'D-old', status: 'decided', by: 'human', chosen: 'yes', path: 'billing/**' }) + '\n');
     assert.equal((await run(GUARD, { input: edit(d, 'billing/x.py'), cwd: d })).code, 2, 'a 25-hour-old decision no longer authorizes');
     writeFileSync(join(dir, 'contracts.jsonl'), JSON.stringify({ ts: new Date().toISOString(), id: 'C-1', phase: 'EXECUTE' }) + '\n');
     writeFileSync(join(dir, 'decisions.jsonl'), JSON.stringify({ ts: old, session_id: 'old', id: 'D-old', status: 'decided', by: 'human', chosen: 'yes', path: 'billing/**', contract: 'C-1' }) + '\n');
+    assert.equal((await run(GUARD, { input: edit(d, 'billing/x.py'), cwd: d })).code, 2, 'C-1 still open, but 25 h have passed (P-005)');
+    writeFileSync(join(dir, 'decisions.jsonl'), JSON.stringify({ ts: recent, session_id: 'old', id: 'D-old', status: 'decided', by: 'human', chosen: 'yes', path: 'billing/**', contract: 'C-1' }) + '\n');
+    assertAllowed(await run(GUARD, { input: edit(d, 'billing/x.py'), cwd: d }));
+    writeFileSync(join(dir, 'decisions.jsonl'), JSON.stringify({ ts: old, session_id: 'old', id: 'D-old', status: 'decided', by: 'human', chosen: 'yes', path: 'billing/**', contract: 'C-1', standing: true }) + '\n');
     assertAllowed(await run(GUARD, { input: edit(d, 'billing/x.py'), cwd: d }));
     const m = await run(MODE, { input: prompt(d, '/devanity decide D-new yes --path billing/**'), cwd: d });
     assert.equal(ledger.decisions(d).find((x) => x.id === 'D-new').contract, 'C-1', 'a decision is tied to the open change');

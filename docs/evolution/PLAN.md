@@ -2,12 +2,12 @@
 
 Companheiro de [SPEC.md](SPEC.md): a SPEC diz o que o devanity é; este arquivo diz onde o trabalho está e o que vem a seguir. Cada fase vive numa issue, com suas tarefas, critérios de aceite, status e decisões datadas; aqui ficam o estado, a ordem e as regras que atravessam fases. A história das fases F0–O (61 tarefas, 69 decisões) está no histórico git deste arquivo até `6a1ac85`.
 
-## Estado (2026-10-14)
+## Estado (2026-12-05)
 
 - **v1 convergida** (SPEC §0): kernel, modos, guards, oracle, ledger, job de CI de referência, harness.
 - **Fase O** (operabilidade por IA, [#40](https://github.com/usedevanity/skills/issues/40)): `done`; O5 (medição `operability-uplift`) adiada para a rodada viva.
 - **Fase A** (atenção como recurso, [#44](https://github.com/usedevanity/skills/issues/44)): implementação em `main` (#45–#50); falta A0.3, a linha de base de uso real, que julga a fase.
-- **Fase B** (uma entrada, três atos, autonomia pelo oráculo, [FASE-B.md](FASE-B.md)): proposta em 2026-12-04; segue sem a linha de base A0.3 por decisão do mantenedor na mesma data (B-9), então não afirmará melhora de atenção. A decisão bloqueante G-001 foi respondida na mesma data (`P-001` no mapa); B-5 e B-9 aceitas, as demais propostas.
+- **Fase B** (uma entrada, três atos, autonomia pelo oráculo, [FASE-B.md](FASE-B.md)): proposta em 2026-12-04; segue sem a linha de base A0.3 por decisão do mantenedor na mesma data (B-9), então não afirmará melhora de atenção. A decisão bloqueante G-001 foi respondida na mesma data (`P-001` no mapa, B-4); B-5 e B-9 aceitas. Implementada inteira em 2026-12-05, a pedido do mantenedor, num PR só (#57): as sete fatias, cada uma com o check que falha antes, oito rodadas do verifier de contexto limpo (a última `VERIFIED`, 7/7 probes) e um `review`. A decisão bloqueante G-011 (de onde o git concede escrita) foi respondida `session-start` (`P-003` no mapa, B-10); o achado G-009 do `review` também entrou (o `rule:` de uma `acceptance` nomeia o risco aceito e quando acaba). B-1, B-2, B-3, B-6, B-7 e B-8 seguem na opção recomendada, reversíveis até o merge. Uma revisão completa contra o FASE-B (rodada 9, 19 itens) entrou no mesmo PR: a prova passou a ser medida desde o commit de início da sessão (commitar antes do `Stop` não esvazia mais a medição), o oráculo responde antes do `go`, uma aceitação de risco nunca vira princípio nem entra no `accept` em lote, o `stats` dá os sinais de §9 (atos por mudança fechada, permissões repetidas, escopo declarado e não tocado) e o `debt` os promove; dois itens que mudam regra de permissão e o opt-in `write: oracle` deste repositório ficaram na fila do mantenedor (FASE-B §12: G-012, G-013, G-014; a sondagem de mutantes deixou sobreviventes no guard, então G-014 recomenda recusar por ora).
 - **Medição viva suspensa** (decisão de 2026-10-02): nenhuma tarefa afirma melhora de eficácia até a reativação; o que a prova é o verifier de contexto limpo, os testes e o `review`.
 
 ## Próximo, nesta ordem
@@ -16,7 +16,7 @@ Companheiro de [SPEC.md](SPEC.md): a SPEC diz o que o devanity é; este arquivo 
 2. **Reativar a rodada viva** (F1.13): destrava O5 e volta a ler o alerta permanente (abaixo). Gate: SPEC §13.
 3. **F4, calibração e compressão**, só com SPEC §13 verde: F4.1 calibração no install (3 sondas; em Haiku `false_ready` cai, senão remover); F4.2 compressão medida das referências (gramática inalterada, tokens −30% sem regressão); F4.3 outros hosts só com `AGENTS.md` gerado e nenhum hook sem medição no host.
 
-A fase B foi desenhada antes de A0.3 (decisão de 2026-12-04); suas fatias e a ordem estão em [FASE-B.md](FASE-B.md) §9, e nenhuma começa antes de o mantenedor aceitar o pacote.
+A fase B foi desenhada antes de A0.3 (decisão de 2026-12-04); suas fatias e a ordem estão em [FASE-B.md](FASE-B.md) §9; o mantenedor pediu a implementação completa e as fatias estão no PR #57, à espera do merge.
 
 ## Regras que atravessam fases
 
