@@ -182,6 +182,12 @@ describe('a recap never reopens a question', () => {
     assert.deepEqual(ledger.pendingDecisions(d).map((x) => x.id), [], 'a recap was queued as a new question');
     await run(ORACLE, { input: stopPayload(d, decideBlock('blocking', 'G-004', 'Another axis entirely?', { axis: 'billing/** × rounding' })), cwd: d });
     assert.deepEqual(ledger.pendingDecisions(d).map((x) => x.id), ['G-004-2'], 'a new axis under a reused id is still asked');
+    const e = repo();
+    await run(ORACLE, { input: stopPayload(e, [decideBlock('blocking', 'G-007', 'Q one?', { axis: '' }), decideBlock('blocking', 'G-007', 'Q two?', { axis: '' })].join('\n')), cwd: e });
+    assert.deepEqual(ledger.pendingDecisions(e).map((x) => x.id), ['G-007', 'G-007-2'], 'an empty axis is no axis: two questions stay two');
+    await run(ORACLE, { input: stopPayload(e, decideBlock('blocking', 'G-008', 'Case one?', { axis: 'billing/** × check-source' })), cwd: e });
+    await run(ORACLE, { input: stopPayload(e, decideBlock('blocking', 'G-008', 'Case two?', { axis: 'Billing/** × Check-Source' })), cwd: e });
+    assert.ok(!ledger.pendingDecisions(e).some((x) => x.id === 'G-008-2'), 'an axis read regardless of case');
   });
 });
 
