@@ -595,17 +595,18 @@ function decide(payload, env = process.env) {
   // Every oracle-granted write still in the diff counts, paid or not, whichever session it was
   // granted to: a later Stop, or another session, measures the same changed path. The ledger names
   // the base commit only; the check is re-read from git there, never run as the string a line
-  // carries (P-008). A base counts only when it is this session's reviewed base (fixed at
-  // SessionStart from upstream main, P-004) or a commit it descends from: a commit the session made,
-  // or any name git cannot show, yields no check.
+  // carries (P-008). A base counts only when it existed before this session: its start commit or a
+  // commit that one descends from (the reviewed base always does). A commit the session made, or a
+  // name git cannot show, yields no check. A recorded check only adds to the start commit's (`&&`),
+  // so admitting an older commit never weakens the measurement; dropping one would.
   const changed = new Set(paths);
-  const reviewed = ledger.sessionBase(root, sid);
+  const startHead = ledger.sessionHead(root, sid);
   const bases = new Map();
   const grantedChecks = new Set();
   for (const e of ledger.read(root, 'events')) {
-    if (!reviewed || e.kind !== 'oracle_write' || !changed.has(e.path) || typeof e.base !== 'string' || !/^[0-9a-f]{40,64}$/.test(e.base)) continue;
+    if (!startHead || e.kind !== 'oracle_write' || !changed.has(e.path) || typeof e.base !== 'string' || !/^[0-9a-f]{40,64}$/.test(e.base)) continue;
     if (!bases.has(e.base)) {
-      const ok = git(root, ['merge-base', '--is-ancestor', e.base, reviewed]).status === 0;
+      const ok = git(root, ['merge-base', '--is-ancestor', e.base, startHead]).status === 0;
       const r = ok ? declaredRules(root, e.base) : null;
       bases.set(e.base, r && r.present !== false && !r.errors.length ? r.rules : null);
     }

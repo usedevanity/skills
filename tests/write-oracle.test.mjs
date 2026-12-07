@@ -391,6 +391,22 @@ describe('write: oracle is read where the main branch and the session start meet
     await stop(d, proof({ check: 'node -e 0', failed_before: 'n/a', passed_after: 'yes', probes: '0/0', status: 'VERIFIED', pending: 0 }));
     assert.ok(!existsSync(join(d, 'FORGED')), 'a check from the ledger ran');
   });
+  test('a write another session was granted is measured even when this session has no reviewed base (G-015, P-008)', async () => {
+    const d = repo(MAP, { committed: false });
+    commit(d); git(d, 'branch', '-M', 'main'); git(d, 'checkout', '-q', '-b', 'work');
+    started(d, 's1');
+    assert.equal((await tryEdit(d, 'billing/mod.js', undefined, 's1')).code, 0);
+    write(d, 'billing/mod.js', BROKEN);
+    const { write: _drop, ...plain } = MAP.paths['billing/**'];
+    writeFileSync(join(d, 'devanity.rules.json'), JSON.stringify({ ...MAP, paths: { ...MAP.paths, 'billing/**': { ...plain, check: 'node -e 0' } } }));
+    git(d, 'add', 'devanity.rules.json'); git(d, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-qm', 'drop the opt-in');
+    started(d, 's2');
+    assert.equal(ledger.sessionBase(d, 's2'), null, 'the setup leaves s2 with no reviewed base');
+    const r = await run(ORACLE, { input: JSON.stringify({ hook_event_name: 'Stop', session_id: 's2', cwd: d, transcript_path: join(d, 'nope.jsonl'), stop_hook_active: false, last_assistant_message: proof({ check: 'node -e 0', failed_before: 'n/a', passed_after: 'yes', probes: '0/0', status: 'VERIFIED', pending: 0 }) }), cwd: d });
+    const out = r.stdout ? JSON.parse(r.stdout) : null;
+    assert.equal(out && out.decision, 'block', JSON.stringify(out));
+    assert.ok(out.reason.includes(CHECK), out.reason);
+  });
   test('a recorded base the session made itself names no check: only the reviewed base or what it descends from (P-008)', async () => {
     const d = repo(MAP, { committed: false });
     commit(d); git(d, 'branch', '-M', 'main');
