@@ -218,6 +218,19 @@ describe('a [DECIDE] block becomes a pending decision a human can answer later',
     assert.deepEqual(ids(['```js``` is inline', decideBlock('G-302', 'After an inline span?')].join('\n')), ['G-302'], 'a backtick info string holds no backtick');
   });
 
+  test('options written as nested items are read as the one-line form, so the hook can offer the line to type', () => {
+    const [b] = oracle.findDecideBlocks([
+      '- **[DECIDE][blocking][G-021][scope] Review in batches?**',
+      '  - axis: review × oversized-diff',
+      '  - options:',
+      '    - continuar → the batches in this session.',
+      '    - dividir → split the PR.',
+      '  - recommendation: continuar, p=0.8.',
+    ].join('\n'));
+    assert.equal(b.options, 'continuar → the batches in this session. · dividir → split the PR.');
+    assert.equal(ledger.labelOf(b.options, b.recommendation), 'continuar');
+  });
+
   test('a record whose fields cannot become text is read as empty, never a throw', async () => {
     const d = repo();
     ledger.append(d, 'decisions', { id: { toString: 1 }, status: 'pending', by: 'agent', kind: 'human', question: { toString: 1 } });

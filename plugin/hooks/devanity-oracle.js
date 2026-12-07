@@ -100,7 +100,7 @@ const DECIDE_HEAD = /^\s*-\s+\*\*\[DECIDE\]\[(blocking|provisional|dormant)\]\[(
 const DECIDE_ANY = /^\s*-\s+\*\*\[DECIDE\]/;   // a headline that reads as a decision but not as the form
 const DECIDE_FIELD = /^\s+-\s+(axis|rule|decision|derivation|context|options|recommendation|acted|if undecided):/;
 const DECIDE_LINE_MAX = 2000;
-const DECIDE_FIELDS_MAX = 10;
+const DECIDE_FIELDS_MAX = 20;
 const DECIDE_PER_MESSAGE = 20;   // pending records one message may add; the rest are a flood, not questions
 const FENCE_OPEN = /^\s*(?:(`{3,})[^`]*$|(~{3,}))/;   // a backtick fence's info string holds no backtick
 const FENCE_CLOSE = /^\s*(`{3,}|~{3,})\s*$/;
@@ -122,11 +122,17 @@ function findDecideBlocks(text, onUnparsed) {
     const rest = h ? lines[i].slice(h[0].length).trim() : '';
     if (!h || !rest.endsWith('**')) { if (onUnparsed && DECIDE_ANY.test(lines[i])) onUnparsed(lines[i]); continue; }
     const b = { status: h[1], id: h[2], kind: h[3], question: rt.clip(rest.slice(0, -2), 300) };
+    let field = null;
+    let depth = 0;
     for (let j = i + 1; j < lines.length && j <= i + DECIDE_FIELDS_MAX && /^\s+\S/.test(lines[j]); j++) {
       if (lines[j].length > DECIDE_LINE_MAX) continue;
       if (DECIDE_HEAD.test(lines[j])) break;
       const f = DECIDE_FIELD.exec(lines[j]);
-      if (f) b[f[1].replace(' ', '_')] = rt.clip(lines[j].slice(f[0].length), 400);
+      if (f) { field = f[1].replace(' ', '_'); depth = /^\s*/.exec(lines[j])[0].length; b[field] = rt.clip(lines[j].slice(f[0].length).trim(), 400); continue; }
+      // A field written as nested items (`- options:` then one `- a → …` per line) reads as the one-line form, joined by ` · `.
+      const item = /^(\s+)-\s+(.*)$/.exec(lines[j]);
+      if (field && item && item[1].length > depth) b[field] = rt.clip(b[field] ? `${b[field]} · ${item[2].trim()}` : item[2].trim(), 400);
+      else field = null;
     }
     out.push(b);
   }
@@ -584,8 +590,9 @@ function decide(payload, env = process.env) {
   // recording there is no authority to block; with no declared check there is nothing the agent
   // could fix, so the claim is recorded as unmeasured and `debt` proposes declaring one.
   // An oracle-granted write is judged by the check of the entry that granted it, whatever more
-  // specific path the diff also touches.
-  const granted = owed.map((e) => rulesMod.ruleFor(loaded.rules, e.path)).filter((r) => r.write === 'oracle').map((r) => r.check);
+  // specific path the diff also touches: the one the guard recorded from the reviewed base (G-015,
+  // P-004), never the start commit's, which an unmerged work-branch commit can weaken.
+  const granted = owed.map((e) => e.check).filter((c) => typeof c === 'string' && c.trim());
   const check = (info ? [...new Set([...granted, ruleCheckFor(loaded.rules, paths)].filter(Boolean))].join(' && ') : '') || null;
   const oracleNote = owed.length ? `This session wrote to ${owed.slice(0, 5).map((e) => e.path).join(', ')} under \`write: oracle\`: the declared check is measured whatever the block claims.` : '';
   if (!enforce || !info || !check) {

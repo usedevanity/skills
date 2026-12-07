@@ -192,7 +192,7 @@ function main() {
         const head = require('child_process').spawnSync('git', ['rev-parse', '--verify', '-q', 'HEAD'], { cwd, encoding: 'utf8', timeout: 3000 });
         if (head.status === 0 && head.stdout.trim()) {
           let base = null;
-          try { base = require('./devanity-oracle').reviewedBase(cwd, head.stdout.trim()); } catch (e) { /* no base: write: oracle grants nothing */ }
+          try { base = require('./devanity-oracle').reviewedBase(cwd, head.stdout.trim()); } catch (e) { ledger.append(cwd, 'events', { kind: 'session_start_error', step: 'base', ...rt.errorTrace(e) }, String(payload.session_id)); }
           ledger.recordSessionStart(cwd, String(payload.session_id), head.stdout.trim(), base ? { base } : {});
         }
         else {
@@ -203,7 +203,7 @@ function main() {
           const ref = sh(['symbolic-ref', '-q', 'HEAD']);
           if (ref.status === 0 && ref.stdout.trim() && sh(['show-ref', '--verify', '--quiet', ref.stdout.trim()]).status === 1) ledger.recordSessionStart(cwd, String(payload.session_id), null);
         }
-      } catch (e) { /* no anchor: write: oracle grants nothing this session */ }
+      } catch (e) { try { ledger.append(payload.cwd || process.cwd(), 'events', { kind: 'session_start_error', step: 'anchor', ...rt.errorTrace(e) }, String(payload.session_id)); } catch (_) { /* the trace is best effort */ } }
     }
     let context = '';
     try { context = contextFor(payload); } catch (e) { context = rt.FALLBACK_KERNEL; }

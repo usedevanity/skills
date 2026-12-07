@@ -258,3 +258,15 @@ A revisão completa contra este documento (rodada 9) achou 19 itens; os que impl
   - recommendation: recusar por ora, p=0.8; a área é o guard que concede escrita, e a amostra ainda tem sobreviventes nele.
   - if undecided: nada muda; `devanity.rules.json` não tem `write` em área nenhuma.
 
+
+## 13. Rodada final (2026-12-07, depois do merge do #57)
+
+O `review` pós-merge (hooks, superfícies da skill, scripts, evals e docs, com passe de contexto limpo) achou um P0 e uma série de desvios; todos entraram, cada mudança de comportamento com o check que falha antes:
+
+- **G-015 (P0):** a escrita concedida por `write: oracle` era medida com o check do mapa do commit de início, que um commit de ramo não mergeado pode enfraquecer; agora é medida com o check que o guard registrou da base revisada (`P-004`).
+- **Atenção humana:** duas ou mais respostas devidas saem numa linha só (`/devanity decide G-1 a, G-2 b`), na situação, no `status` e no `pending`; um `fix G-…` segue com a árvore suja, porque aquele diff é o que o `review` julgou; um verbo do hook digitado é só repassado pelo roteador. Opções escritas como sub-itens passam a ser lidas, então a linha a digitar sai mesmo quando o agente não usa a forma de uma linha.
+- **Mensagens e docs:** a duração de uma permissão diz o teto de 24 h (`P-005`); "início da sessão" virou "base revisada" onde o código lê a base; o README, o `hooks.md` e o vocabulário da skill dizem o que o hook faz.
+- **Rastros:** falhas do `SessionStart` e do git no guard deixam evento; `ledger.read` ignora linha que não é objeto.
+- **Versão `1.0.0`**, sem a rodada comparativa nem A0.3 (medição viva suspensa desde 2026-10-02): o README diz que não afirma ganho medido.
+
+Fica de fora, por depender de uso real e não de código: A0.3, a rodada viva e F4 (PLAN.md).

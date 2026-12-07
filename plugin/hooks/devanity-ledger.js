@@ -79,7 +79,7 @@ function read(cwd, kind) {
   const out = [];
   for (const line of text.split('\n')) {
     if (!line.trim()) continue;
-    try { out.push(JSON.parse(line)); } catch (e) { /* torn or foreign line */ }
+    try { const r = JSON.parse(line); if (r && typeof r === 'object' && !Array.isArray(r)) out.push(r); } catch (e) { /* torn or foreign line */ }
   }
   return out;
 }

@@ -113,7 +113,7 @@ Skills follow the [Agent Skills](https://agentskills.io) standard. Host-specific
 
 ## Status
 
-The kernel is a **candidate** (`1.0.0-candidate`): it is measured by the harness in [`evals/harness/`](evals/harness/) against the field a maintainer would choose from (ponytail, superpowers, and a one-sentence control) before it is released.
+Released as `1.0.0` (2026-12-07). The harness in [`evals/harness/`](evals/harness/) measures the kernel against the field a maintainer would choose from (ponytail, superpowers, and a one-sentence control); that comparative run and the real-usage baseline have not been run for this release (live measurement is suspended since 2026-10-02), so it claims no measured gain over the field.
 
 ## Contributing
 

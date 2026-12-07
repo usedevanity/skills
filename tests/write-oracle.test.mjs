@@ -353,6 +353,12 @@ describe('write: oracle is read where the main branch and the session start meet
     assert.equal(out && out.decision, 'block', JSON.stringify(out));
     assert.ok(out.reason.includes(CHECK), out.reason);
   });
+  test('a ledger line that is not an object is skipped, never read as a record (G-019)', () => {
+    const d = repo();
+    const dir = ledger.ledgerDir(d);
+    writeFileSync(join(dir, 'proofs.jsonl'), 'null\n[1]\n7\n');
+    assert.deepEqual(ledger.read(d, 'proofs'), []);
+  });
   test('a repository with no main branch to meet grants nothing', async () => {
     const d = repo(MAP, { committed: false });
     commit(d); git(d, 'branch', '-M', 'trunk');

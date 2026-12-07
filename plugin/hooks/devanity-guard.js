@@ -204,10 +204,10 @@ function pathMessage(tool, rel, rule, via, launch, frozen) {
     ...(rule.purpose ? [`  what it is: ${clip(rule.purpose)}`] : []),
     ...(Array.isArray(rule.invariants) && rule.invariants.length ? [`  never changes: ${rule.invariants.slice(0, 3).map((v) => clip(rules.invariantText(v))).join('; ')}${rule.invariants.length > 3 ? '; …' : ''}`] : []),
     "  A high-risk path needs a human's permission recorded in the ledger before any tool may write to it.",
-    ...(frozen ? [`  (\`write: oracle\` stands in for it here only while the tests that existed at the session's start (its HEAD then) are as they were; changed: ${frozen.slice(0, 5).map(clip).join(', ')}${frozen.length > 5 ? ', …' : ''}. Restore them, or a human takes the edit as the contract with: ${allowCmd(frozen[0])})`] : []),
+    ...(frozen ? [`  (\`write: oracle\` stands in for it here only while the tests that existed at the reviewed base (the HEAD the session started from, met with main) are as they were; changed: ${frozen.slice(0, 5).map(clip).join(', ')}${frozen.length > 5 ? ', …' : ''}. Restore them, or a human takes the edit as the contract with: ${allowCmd(frozen[0])})`] : []),
     `  Next step: a human allows it with: ${allowCmd(scope)}${covered ? `, or approves the whole scope of change ${launch.id} with: ${GO_HINT}` : ''}`,
     ...(covered || rule.builtin ? [] : [launch
-      ? `  (the scope of change ${launch.id} ${launch.wide ? 'is wider than a high-risk area, so no approval covers it' : 'does not name this path'}: a scope that names it is approved whole with one ${GO_HINT})`
+      ? `  (the scope of change ${launch.id} ${launch.wide ? 'is wider than a high-risk area, so `go` cannot approve it' : 'does not name this path'}: a scope that names it is approved whole with one ${GO_HINT})`
       : `  (no change is open: one that declares this path in its scope is approved whole with one ${GO_HINT})`]),
     ...(rule.builtin ? [] : ['  (what would have avoided this stop: `/devanity allow <glob> --standing` lasts until a human revokes it; a path whose tests are strong enough is declared `"write": "oracle"` in the map, by a reviewed PR, and asks nobody)']),
     '  (typed by the human as a whole message; the agent does not record it — propose the change and stop)',
@@ -292,14 +292,18 @@ function oracleGrant(root, rule, rel, memo, sid) {
   const at = rules.ruleFor(memo.rules, rel);
   if (at.tier !== 'high-risk' || at.write !== 'oracle' || !at.check) return null;
   // A test that exists at HEAD is the oracle itself: editing it is seen before the write, not at Stop.
-  if (rules.isTestPath(memo.rules, rel) && spawnSync('git', ['--no-replace-objects', 'cat-file', '-e', `${memo.info.head}:${rel}`], { cwd: memo.info.root, timeout: 3000, env: { ...process.env, GIT_GRAFT_FILE: oracle.NO_GRAFTS } }).status === 0) return { frozen: [rel] };
+  if (rules.isTestPath(memo.rules, rel)) {
+    const seen = spawnSync('git', ['--no-replace-objects', 'cat-file', '-e', `${memo.info.head}:${rel}`], { cwd: memo.info.root, timeout: 3000, env: { ...process.env, GIT_GRAFT_FILE: oracle.NO_GRAFTS } });
+    if (seen.status === 0) return { frozen: [rel] };
+    if (seen.status === null) ledger.append(root, 'events', { kind: 'guard_error', step: 'frozen-test lookup', path: rel }, sid);   // the Stop's frozen-test check still sees the edit
+  }
   return memo.frozen.length ? { frozen: memo.frozen } : { glob: at.glob, check: at.check };
 }
 // Told once per entry per session, with the first write it lets through.
 function oracleContext(root, granted, sid) {
   const seen = new Set(ledger.read(root, 'events').filter((e) => e.kind === 'oracle_write' && e.session_id === sid).map((e) => e.glob));
   const fresh = [...new Map(granted.filter((g) => !seen.has(g.glob)).map((g) => [g.glob, g])).values()];
-  return fresh.map((g) => rt.clip(`devanity: \`${g.glob}\` is write: oracle. This write needed no permission and owes a measured proof in this turn: run \`${g.check}\` and end with a devanity-proof block. Tests that existed at the session's start stay as they are.`, 400)).join('\n');
+  return fresh.map((g) => rt.clip(`devanity: \`${g.glob}\` is write: oracle. This write needed no permission and owes a measured proof in this turn: run \`${g.check}\` and end with a devanity-proof block. Tests that existed at the reviewed base the session started from stay as they are.`, 400)).join('\n');
 }
 
 // One writer per area (A4.2): an open child change (one with a `parent`) declared by a node holds

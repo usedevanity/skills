@@ -21,4 +21,4 @@ for agent in worker verifier; do
 done
 ```
 
-Status: candidate (`1.0.0-candidate`), measured by the [harness](https://github.com/usedevanity/skills/tree/main/evals/harness) against the field before release.
+Status: `1.0.0`, released without the comparative run of the [harness](https://github.com/usedevanity/skills/tree/main/evals/harness) against the field; it claims no measured gain.

@@ -61,6 +61,26 @@ describe('situation: `/devanity` alone states what the router needs, computed by
     assert.ok(out.indexOf('G-1') < out.indexOf('open change'), 'what is owed is listed before the rest');
   });
 
+  test('several owed answers come as one line to type, never one message each; a risk is still signed alone', async () => {
+    const d = repo();
+    for (const id of ['G-1', 'G-2']) ledger.append(d, 'decisions', { id, kind: 'human', status: 'pending', by: 'agent', question: `Pick for ${id}?`, options: 'short → a · long → b', recommendation: 'short, p=0.7' }, 's1');
+    ledger.append(d, 'decisions', { id: 'G-3', kind: 'human', status: 'pending', by: 'agent', decide_kind: 'acceptance', question: 'Accept the risk?', options: 'accept → x · decline → y', recommendation: 'accept, p=0.6' }, 's1');
+    const out = await say(d, '/devanity');
+    assert.ok(out.includes('`/devanity decide G-1 short, G-2 short`'), out);
+    assert.ok(nextLine(out).includes('/devanity decide G-1 short, G-2 short'), nextLine(out));
+    assert.ok(!out.includes('G-2 short, G-3'), 'an acceptance is not in the batch');
+  });
+
+  test('a goal that fixes findings a review named goes on with the tree dirty: that diff is what the review judged', async () => {
+    const d = repo();
+    writeFileSync(join(d, 'dirty.txt'), 'x\n');
+    const out = await say(d, '/devanity fix G-001 and G-003');
+    assert.match(nextLine(out), /fix G-001 and G-003/);
+    assert.doesNotMatch(nextLine(out), /review the unreviewed work/);
+    const other = await say(d, '/devanity add retries');
+    assert.match(nextLine(other), /review the unreviewed work/);
+  });
+
   test('a permission asked names its `allow`; a change waiting for its approval names `go`', async () => {
     const d = repo();
     ledger.append(d, 'decisions', { id: 'D-billing', path: 'billing/x.py', scope: 'billing/**', kind: 'human', act: 'grant', status: 'pending', by: 'agent' }, 's1');
