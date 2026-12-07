@@ -69,6 +69,12 @@ describe('situation: `/devanity` alone states what the router needs, computed by
     assert.ok(out.includes('`/devanity decide G-1 short, G-2 short`'), out);
     assert.ok(nextLine(out).includes('/devanity decide G-1 short, G-2 short'), nextLine(out));
     assert.ok(!out.includes('G-2 short, G-3'), 'an acceptance is not in the batch');
+    const long = `G-${'a'.repeat(41)}`;
+    ledger.append(d, 'decisions', { id: long, kind: 'human', status: 'pending', by: 'agent', question: 'Long id?', options: 'short → a · long → b', recommendation: 'short, p=0.7' }, 's1');
+    ledger.append(d, 'decisions', { id: 'G-4', kind: 'human', status: 'pending', by: 'agent', question: 'No label?', recommendation: 'whatever fits' }, 's1');
+    const more = await say(d, '/devanity');
+    assert.ok(more.includes(`${long} short`), 'an id is never clipped in the line to type');
+    assert.match(more, /G-4[^\n]*<option>|<option>[^\n]*G-4/, 'a question with no label to offer is named, not dropped in silence');
   });
 
   test('a goal that fixes findings a review named goes on with the tree dirty: that diff is what the review judged', async () => {
@@ -77,6 +83,7 @@ describe('situation: `/devanity` alone states what the router needs, computed by
     const out = await say(d, '/devanity fix G-001 and G-003');
     assert.match(nextLine(out), /fix G-001 and G-003/);
     assert.doesNotMatch(nextLine(out), /review the unreviewed work/);
+    for (const goal of ['fix the IE-11 layout bug', 'improve startup on node v-18', 'fix PR-12 comments']) assert.match(nextLine(await say(d, `/devanity ${goal}`)), /review the unreviewed work/, goal);
     const other = await say(d, '/devanity add retries');
     assert.match(nextLine(other), /review the unreviewed work/);
   });

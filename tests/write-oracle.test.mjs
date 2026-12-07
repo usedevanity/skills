@@ -353,6 +353,19 @@ describe('write: oracle is read where the main branch and the session start meet
     assert.equal(out && out.decision, 'block', JSON.stringify(out));
     assert.ok(out.reason.includes(CHECK), out.reason);
   });
+  test('a later Stop, after the debt was paid, still measures the granted path with main\'s check (G-015)', async () => {
+    const d = repo(MAP, { committed: false });
+    commit(d); git(d, 'branch', '-M', 'main'); git(d, 'checkout', '-q', '-b', 'work');
+    writeFileSync(join(d, 'devanity.rules.json'), JSON.stringify({ ...MAP, paths: { ...MAP.paths, 'billing/**': { ...MAP.paths['billing/**'], check: 'node -e 0' } } }));
+    commit(d);
+    started(d, 's1');
+    assert.equal((await tryEdit(d, 'billing/mod.js')).code, 0);
+    write(d, 'billing/mod.js', BROKEN);
+    assert.equal((await stop(d, 'Changed the adder.')).decision, 'block', 'the debt is asked once');
+    const out = await stop(d, proof({ check: 'node -e 0', failed_before: 'n/a', passed_after: 'yes', probes: '0/0', status: 'VERIFIED', pending: 0 }));
+    assert.equal(out && out.decision, 'block', JSON.stringify(out));
+    assert.ok(out.reason.includes(CHECK), out.reason);
+  });
   test('a ledger line that is not an object is skipped, never read as a record (G-019)', () => {
     const d = repo();
     const dir = ledger.ledgerDir(d);

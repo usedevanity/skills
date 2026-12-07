@@ -100,7 +100,7 @@ const DECIDE_HEAD = /^\s*-\s+\*\*\[DECIDE\]\[(blocking|provisional|dormant)\]\[(
 const DECIDE_ANY = /^\s*-\s+\*\*\[DECIDE\]/;   // a headline that reads as a decision but not as the form
 const DECIDE_FIELD = /^\s+-\s+(axis|rule|decision|derivation|context|options|recommendation|acted|if undecided):/;
 const DECIDE_LINE_MAX = 2000;
-const DECIDE_FIELDS_MAX = 20;
+const DECIDE_FIELDS_MAX = 20;   // lines read under a headline: 10 until options could be nested items (one per line)
 const DECIDE_PER_MESSAGE = 20;   // pending records one message may add; the rest are a flood, not questions
 const FENCE_OPEN = /^\s*(?:(`{3,})[^`]*$|(~{3,}))/;   // a backtick fence's info string holds no backtick
 const FENCE_CLOSE = /^\s*(`{3,}|~{3,})\s*$/;
@@ -592,7 +592,8 @@ function decide(payload, env = process.env) {
   // An oracle-granted write is judged by the check of the entry that granted it, whatever more
   // specific path the diff also touches: the one the guard recorded from the reviewed base (G-015,
   // P-004), never the start commit's, which an unmerged work-branch commit can weaken.
-  const granted = owed.map((e) => e.check).filter((c) => typeof c === 'string' && c.trim());
+  // Every oracle write of this session counts, paid or not: a later Stop measures the same diff.
+  const granted = ledger.read(root, 'events').filter((e) => e.kind === 'oracle_write' && e.session_id === sid).map((e) => e.check).filter((c) => typeof c === 'string' && c.trim());
   const check = (info ? [...new Set([...granted, ruleCheckFor(loaded.rules, paths)].filter(Boolean))].join(' && ') : '') || null;
   const oracleNote = owed.length ? `This session wrote to ${owed.slice(0, 5).map((e) => e.path).join(', ')} under \`write: oracle\`: the declared check is measured whatever the block claims.` : '';
   if (!enforce || !info || !check) {

@@ -44,7 +44,7 @@ function normalize(prompt) {
 // the skill reads (modes/<word>.md) is a goal for the router.
 const GOAL = /^\/(?:devanity:)?devanity\s+(\S[\s\S]*)$/i;
 const ACTS = new Set(['decide', 'accept', 'allow']);
-const FIX_GOAL = /^(?:fix|improve)\b.*\b[A-Z]{1,2}-\d/i;
+const FIX_GOAL = /^(?:[Ff]ix|[Ii]mprove)\b.*\bG-\d+\b/;   // a review's findings are G-###; `IE-11` or `PR-12` is not one
 // The words the skill takes typed (its argument-hint): a mode only the route reaches (improve, lead)
 // is a goal here, so the router gets the situation.
 function modeWords() {
@@ -419,8 +419,9 @@ function owedNow(cwd) {
   if (questions.length > 5) owedLines.push(`- owed: … ${questions.length - 5} more (\`/devanity pending\`)`);
   // Every answer a human owes, in one message: `decide` takes several, comma-separated. A risk
   // acceptance stays out: it is signed alone (FASE-B 3.3).
-  const batch = questions.filter((q) => q.decide_kind !== 'acceptance').map((q) => [q.id, ledger.labelOf(q.options, q.recommendation)]).filter(([, label]) => label);
-  const oneLine = batch.length > 1 ? `\`/devanity decide ${batch.map(([id, label]) => `${rt.clip(id, 40)} ${label}`).join(', ')}\`` : null;
+  // An id is never clipped here (the line must answer it); one with no label to offer keeps `<option>`.
+  const batch = questions.filter((q) => q.decide_kind !== 'acceptance').map((q) => [rt.clip(q.id, 200), ledger.labelOf(q.options, q.recommendation) || '<option>']);
+  const oneLine = batch.length > 1 ? `\`/devanity decide ${batch.map(([id, label]) => `${id} ${label}`).join(', ')}\`` : null;
   if (oneLine) owedLines.push(`- all at once, each with its recommendation: ${oneLine}`);
   for (const a of areas.slice(0, 5)) owedLines.push(`- permission asked: ${rt.clip(a.area, 80)} → \`/devanity allow ${rt.clip(a.area, 80)}\``);
   const l = launch(cwd);
