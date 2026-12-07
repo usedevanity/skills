@@ -91,6 +91,9 @@ describe('situation: `/devanity` alone states what the router needs, computed by
       await say(d, `/devanity decide ${id} <none>`);
       assert.ok(ledger.decisions(d).some((x) => x.id === id && x.by === 'human'), `the label the line offers is an answer: ${options}`);
     }
+    ledger.append(d, 'decisions', { id: 'G-10', kind: 'human', status: 'pending', by: 'agent', question: 'Comma label?', options: '<a, b> → both · usd → x', recommendation: '<a, b>, p=0.6' }, 's1');
+    await say(d, '/devanity decide G-10 <a, b>');
+    assert.ok(ledger.decisions(d).some((x) => x.id === 'G-10' && x.by === 'human'), 'a <…> label holding a comma is an answer');
     const t = `T-${'x'.repeat(240)}`;
     ledger.append(d, 'decisions', { id: t, kind: 'human', status: 'pending', by: 'agent', question: 'Frozen test changed?', options: 'yes → a · no → b', recommendation: 'yes, p=0.7' }, 's1');
     assert.ok((await say(d, '/devanity')).includes(`${t} yes`), 'a long id is whole in the line');

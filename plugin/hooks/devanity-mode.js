@@ -173,7 +173,7 @@ function decideAll(args, cwd, sessionId, opts = {}) {
   }
   const parts = [];
   for (const a of answers) {
-    if (parts.length && (!a.length || !ID_TOKEN.test(a[0]))) { parts[parts.length - 1].push(',', ...a); continue; }   // not a new answer: the comma was part of the text
+    if (parts.length && (!a.length || !ID_TOKEN.test(a[0]))) { const prev = parts[parts.length - 1]; if (prev.length) prev[prev.length - 1] += ','; else prev.push(','); prev.push(...a); continue; }   // not a new answer: the comma was part of the text, back on its word as typed
     parts.push(a);
   }
   // `<option>` is a placeholder a line prints when it has no label to offer: typed as it stands, it
