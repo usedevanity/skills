@@ -117,7 +117,17 @@
     },
     "plugin/.claude-plugin/**": {
       "tier": "high-risk",
-      "check": "node scripts/validate.mjs"
+      "check": "node scripts/validate.mjs",
+      "invariants": [
+        {
+          "id": "P-007",
+          "rule": "a versão sai de `-candidate` quando o mantenedor declara a rodada como a de produção, e o README registra o que ficou sem medição (o comparativo do harness e A0.3).",
+          "kind": "rule",
+          "from": [
+            "G-023"
+          ]
+        }
+      ]
     },
     "plugin/templates/**": {
       "tier": "high-risk",
