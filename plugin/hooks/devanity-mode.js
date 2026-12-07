@@ -299,7 +299,9 @@ function accept(args, cwd, sessionId) {
   const provisional = all.filter((d) => d.decide_kind !== 'acceptance');
   for (const d of risks) out.push(`DEVANITY ACCEPT: ${rt.clip(d.id, 40)} is a risk acceptance; a human signs it alone with \`/devanity decide ${rt.clip(d.id, 40)} <option>\`.`);
   for (const d of provisional) {
-    const label = ledger.labelOf(d.options, d.recommendation) || String(d.recommendation || '').trim().split(/[\s,;:!?.]+/)[0];
+    const rec = String(d.recommendation || '').trim();
+    // A `<…>` recommendation that is none of the options is the template unfilled, never cut to a first word (`<recommended`).
+    const label = ledger.labelOf(d.options, rec) || (rec.startsWith('<') ? '' : rec.split(/[\s,;:!?.]+/)[0]);
     out.push(label ? decide([d.id, label], null, cwd, sessionId, {}) : `DEVANITY ACCEPT: ${rt.clip(d.id, 40)} names no recommendation; answer it with \`/devanity decide ${rt.clip(d.id, 40)} <option>\`.`);
   }
   if (!all.length && !m[1]) return 'DEVANITY ACCEPT: no provisional decision pending.';
