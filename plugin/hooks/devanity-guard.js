@@ -296,6 +296,7 @@ function oracleGrant(root, rule, rel, memo, sid) {
     const seen = spawnSync('git', ['--no-replace-objects', 'cat-file', '-e', `${memo.info.head}:${rel}`], { cwd: memo.info.root, timeout: 3000, env: { ...process.env, GIT_GRAFT_FILE: oracle.NO_GRAFTS } });
     if (seen.status === 0) return { frozen: [rel] };
     if (seen.status === null) ledger.append(root, 'events', { kind: 'guard_error', step: 'frozen-test lookup', path: rel }, sid);   // the Stop's frozen-test check still sees the edit
+    // deferred: exit 128 means both "no such path at base" (the normal case) and a broken object, so the latter goes untraced here; the Stop's frozen-test check still measures it. Revisit if a guard_error stream ever needs it.
   }
   return memo.frozen.length ? { frozen: memo.frozen } : { glob: at.glob, check: at.check };
 }

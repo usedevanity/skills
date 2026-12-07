@@ -107,12 +107,20 @@ describe('situation: `/devanity` alone states what the router needs, computed by
     assert.ok((await say(d, '/devanity')).includes(`${t} yes`), 'a long id is whole in the line');
   });
 
+  test('one owed question with a long id: its own line is typable as printed', async () => {
+    const d = repo();
+    const t = `T-${'y'.repeat(80)}`;
+    ledger.append(d, 'decisions', { id: t, kind: 'human', status: 'pending', by: 'agent', question: 'Frozen test changed?', options: 'yes → a · no → b', recommendation: 'yes, p=0.7' }, 's1');
+    assert.ok((await say(d, '/devanity')).includes(`\`/devanity decide ${t} yes\``), 'the id inside the command is never clipped');
+  });
+
   test('a goal that fixes findings a review named goes on with the tree dirty: that diff is what the review judged', async () => {
     const d = repo();
     writeFileSync(join(d, 'dirty.txt'), 'x\n');
     const out = await say(d, '/devanity fix G-001 and G-003');
     assert.match(nextLine(out), /fix G-001 and G-003/);
     assert.doesNotMatch(nextLine(out), /review the unreviewed work/);
+    for (const goal of ['FIX G-001', 'fixes G-002', 'IMPROVE G-004']) assert.doesNotMatch(nextLine(await say(d, `/devanity ${goal}`)), /review the unreviewed work/, goal);
     for (const goal of ['fix the IE-11 layout bug', 'improve startup on node v-18', 'fix PR-12 comments']) assert.match(nextLine(await say(d, `/devanity ${goal}`)), /review the unreviewed work/, goal);
     const other = await say(d, '/devanity add retries');
     assert.match(nextLine(other), /review the unreviewed work/);

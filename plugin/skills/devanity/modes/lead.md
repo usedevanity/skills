@@ -2,7 +2,7 @@
 
 Load: `reference/rules.schema.json` only without the hooks, to check the map; the rung that holds names the mode it hands to.
 
-`/devanity` alone, or `/devanity <goal>`. The route, not the craft: this file chooses the procedure and its depth, never executes craft itself and never grants authority. A permission or an answer is the human's typed act (`go`, `allow`, `decide`, `accept`), recorded by the hook; the route only shows the line to type. A whole message that is a hook verb (`go`, `allow`, `decide`, `accept`, `pending`, `status`, `reset`, `on`, `off`) was already answered by the hook: relay its reply and stop; the route does not run.
+`/devanity` alone, or `/devanity <goal>`. The route, not the craft: this file chooses the procedure and its depth, never executes craft itself and never grants authority. A permission or an answer is the human's typed act (`go`, `allow`, `decide`, `accept`), recorded by the hook; the route only shows the line to type. With the hooks, a whole message that is a hook verb (`go`, `allow`, `decide`, `accept`, `pending`, `status`, `reset`, `on`, `off`) was already answered by the hook: relay its reply and stop; the route does not run.
 
 ## The situation
 

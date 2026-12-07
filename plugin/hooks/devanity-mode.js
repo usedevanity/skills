@@ -44,7 +44,7 @@ function normalize(prompt) {
 // the skill reads (modes/<word>.md) is a goal for the router.
 const GOAL = /^\/(?:devanity:)?devanity\s+(\S[\s\S]*)$/i;
 const ACTS = new Set(['decide', 'accept', 'allow']);
-const FIX_GOAL = /^(?:[Ff]ix|[Ii]mprove)\b.*\bG-\d+\b/;   // a review's findings are G-###; `IE-11` or `PR-12` is not one
+const FIX_GOAL = /^(?:fix(?:es)?|improve)\b.*\bG-\d+\b/i;   // a review's findings are G-###; `IE-11` or `PR-12` is not one
 // The words the skill takes typed (its argument-hint): a mode only the route reaches (improve, lead)
 // is a goal here, so the router gets the situation.
 function modeWords() {
@@ -297,12 +297,12 @@ function accept(args, cwd, sessionId) {
   // A risk is signed one by one (FASE-B 3.3): the batch answers everything else.
   const risks = all.filter((d) => d.decide_kind === 'acceptance');
   const provisional = all.filter((d) => d.decide_kind !== 'acceptance');
-  for (const d of risks) out.push(`DEVANITY ACCEPT: ${rt.clip(d.id, 40)} is a risk acceptance; a human signs it alone with \`/devanity decide ${rt.clip(d.id, 40)} <option>\`.`);
+  for (const d of risks) out.push(`DEVANITY ACCEPT: ${rt.clip(d.id, 40)} is a risk acceptance; a human signs it alone with \`/devanity decide ${rt.clip(d.id, 5000)} <option>\`.`);
   for (const d of provisional) {
-    const rec = String(d.recommendation || '').trim();
-    // A `<…>` recommendation that is none of the options is the template unfilled, never cut to a first word (`<recommended`).
-    const label = ledger.labelOf(d.options, rec) || (rec.startsWith('<') ? '' : rec.split(/[\s,;:!?.]+/)[0]);
-    out.push(label ? decide([d.id, label], null, cwd, sessionId, {}) : `DEVANITY ACCEPT: ${rt.clip(d.id, 40)} names no recommendation; answer it with \`/devanity decide ${rt.clip(d.id, 40)} <option>\`.`);
+    // Only a recommendation that names one of the options answers: free text is never cut to a first
+    // word (`<recommended`), which could record a template unfilled as the human's answer.
+    const label = ledger.labelOf(d.options, d.recommendation);
+    out.push(label ? decide([d.id, label], null, cwd, sessionId, {}) : `DEVANITY ACCEPT: ${rt.clip(d.id, 40)} recommends none of its options; answer it with \`/devanity decide ${rt.clip(d.id, 5000)} <option>\`.`);
   }
   if (!all.length && !m[1]) return 'DEVANITY ACCEPT: no provisional decision pending.';
   return out.join('\n');
@@ -431,7 +431,7 @@ function owedNow(cwd) {
   const owedLines = [];
   for (const q of questions.slice(0, 5)) {
     const label = ledger.labelOf(q.options, q.recommendation) || '<option>';
-    owedLines.push(`- owed: ${rt.clip(q.id, 40)}${q.provisional === true ? ' [provisional]' : ''}${typeof q.question === 'string' ? ` (${rt.clip(q.question, 100)})` : ''} → \`/devanity decide ${rt.clip(q.id, 40)} ${label}\``);
+    owedLines.push(`- owed: ${rt.clip(q.id, 40)}${q.provisional === true ? ' [provisional]' : ''}${typeof q.question === 'string' ? ` (${rt.clip(q.question, 100)})` : ''} → \`/devanity decide ${rt.clip(q.id, 5000)} ${label}\``);   // the id in the command whole: the line must answer it
   }
   if (questions.length > 5) owedLines.push(`- owed: … ${questions.length - 5} more (\`/devanity pending\`)`);
   // Every answer a human owes, in one message: `decide` takes several, comma-separated. A risk
@@ -443,7 +443,7 @@ function owedNow(cwd) {
   const unlabeled = answerable.filter((q) => !ledger.labelOf(q.options, q.recommendation)).map((q) => rt.clip(q.id, 5000));
   const oneLine = batch.length > 1 ? `\`/devanity decide ${batch.map(([id, label]) => `${id} ${label}`).join(', ')}\`` : null;
   if (oneLine) owedLines.push(`- all at once, each with its recommendation: ${oneLine}${unlabeled.length ? ` (on their own, no option to recommend: ${unlabeled.join(', ')})` : ''}`);
-  for (const a of areas.slice(0, 5)) owedLines.push(`- permission asked: ${rt.clip(a.area, 80)} → \`/devanity allow ${rt.clip(a.area, 80)}\``);
+  for (const a of areas.slice(0, 5)) owedLines.push(`- permission asked: ${rt.clip(a.area, 80)} → \`/devanity allow ${rt.clip(a.area, 5000)}\``);
   const l = launch(cwd);
   const waiting = launchLine(l);
   if (waiting) owedLines.push(`- launch: ${waiting}`);

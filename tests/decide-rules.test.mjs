@@ -159,9 +159,10 @@ describe('/devanity accept answers the provisional batch', () => {
       decideBlock('provisional', 'G-004', 'Retries?', { axis: 'billing/** × retries', rule: 'retries are bounded at 3', recommendation: '<option> p=0.6', acted: 'bounded (src/billing/retry.ts:1)' }),
       decideBlock('provisional', 'G-005', 'Backoff?', { axis: 'billing/** × backoff', rule: 'backoff doubles', recommendation: '<recommended label>, p=0.6', acted: 'doubles (src/billing/retry.ts:2)' }),
       decideBlock('provisional', 'G-006', 'Jitter?', { axis: 'billing/** × jitter', rule: 'jitter is full', recommendation: '<the pick and its basis: labeled; p=<0–1>>', acted: 'full (src/billing/retry.ts:3)' }),
+      decideBlock('provisional', 'G-007', 'Cap?', { axis: 'billing/** × cap', rule: 'the cap is 10', recommendation: '`<recommended label>`, p=0.6', acted: 'ten (src/billing/retry.ts:4)' }),
     ].join('\n')), cwd: d });
     const r = await run(MODE, { input: prompt(d, '/devanity accept'), cwd: d });
-    for (const id of ['G-004', 'G-005', 'G-006']) assert.ok(!ledger.decisions(d).some((x) => x.id === id && x.by === 'human'), `${id}:\n${r.stdout}`);
+    for (const id of ['G-004', 'G-005', 'G-006', 'G-007']) assert.ok(!ledger.decisions(d).some((x) => x.id === id && x.by === 'human'), `${id}:\n${r.stdout}`);
     assert.equal(readMap(d).paths['billing/**'].invariants, undefined, 'no rule written from a placeholder');
   });
 });
