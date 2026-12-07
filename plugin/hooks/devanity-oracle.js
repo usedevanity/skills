@@ -592,8 +592,10 @@ function decide(payload, env = process.env) {
   // An oracle-granted write is judged by the check of the entry that granted it, whatever more
   // specific path the diff also touches: the one the guard recorded from the reviewed base (G-015,
   // P-004), never the start commit's, which an unmerged work-branch commit can weaken.
-  // Every oracle write of this session counts, paid or not: a later Stop measures the same diff.
-  const granted = ledger.read(root, 'events').filter((e) => e.kind === 'oracle_write' && e.session_id === sid).map((e) => e.check).filter((c) => typeof c === 'string' && c.trim());
+  // Every oracle-granted write still in the diff counts, paid or not, whichever session it was
+  // granted to: a later Stop, or another session, measures the same changed path.
+  const changed = new Set(paths);
+  const granted = [...new Set(ledger.read(root, 'events').filter((e) => e.kind === 'oracle_write' && changed.has(e.path)).map((e) => e.check).filter((c) => typeof c === 'string' && c.trim()))];
   const check = (info ? [...new Set([...granted, ruleCheckFor(loaded.rules, paths)].filter(Boolean))].join(' && ') : '') || null;
   const oracleNote = owed.length ? `This session wrote to ${owed.slice(0, 5).map((e) => e.path).join(', ')} under \`write: oracle\`: the declared check is measured whatever the block claims.` : '';
   if (!enforce || !info || !check) {

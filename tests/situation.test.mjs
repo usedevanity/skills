@@ -74,7 +74,15 @@ describe('situation: `/devanity` alone states what the router needs, computed by
     ledger.append(d, 'decisions', { id: 'G-4', kind: 'human', status: 'pending', by: 'agent', question: 'No label?', recommendation: 'whatever fits' }, 's1');
     const more = await say(d, '/devanity');
     assert.ok(more.includes(`${long} short`), 'an id is never clipped in the line to type');
-    assert.match(more, /G-4[^\n]*<option>|<option>[^\n]*G-4/, 'a question with no label to offer is named, not dropped in silence');
+    const batchLine = more.split('\n').find((l) => l.startsWith('- all at once')) || '';
+    assert.ok(!batchLine.includes('<option>'), `the line to type carries no placeholder:\n${batchLine}`);
+    assert.ok(batchLine.includes('G-4'), 'a question with no label to offer is named beside it, not dropped in silence');
+    const typed = await say(d, '/devanity decide G-4 <option>');
+    assert.match(typed, /<option>/);
+    assert.ok(!ledger.decisions(d).some((x) => x.id === 'G-4' && x.by === 'human'), `a placeholder typed as it stands records nothing:\n${typed}`);
+    const t = `T-${'x'.repeat(240)}`;
+    ledger.append(d, 'decisions', { id: t, kind: 'human', status: 'pending', by: 'agent', question: 'Frozen test changed?', options: 'yes → a · no → b', recommendation: 'yes, p=0.7' }, 's1');
+    assert.ok((await say(d, '/devanity')).includes(`${t} yes`), 'a long id is whole in the line');
   });
 
   test('a goal that fixes findings a review named goes on with the tree dirty: that diff is what the review judged', async () => {
