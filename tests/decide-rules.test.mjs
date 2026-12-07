@@ -173,6 +173,18 @@ describe('/devanity accept answers the provisional batch', () => {
   });
 });
 
+describe('a recap never reopens a question', () => {
+  test('the same id on the same axis, reworded or translated, is the question already asked', async () => {
+    const d = repo();
+    await run(ORACLE, { input: stopPayload(d, decideBlock('blocking', 'G-004', 'Where may a check be declared?', { axis: 'billing/** × check-source' })), cwd: d });
+    await run(MODE, { input: prompt(d, '/devanity decide G-004 prorate'), cwd: d });
+    await run(ORACLE, { input: stopPayload(d, decideBlock('blocking', 'G-004', 'De onde pode vir um check?', { axis: 'billing/** × check-source' })), cwd: d });
+    assert.deepEqual(ledger.pendingDecisions(d).map((x) => x.id), [], 'a recap was queued as a new question');
+    await run(ORACLE, { input: stopPayload(d, decideBlock('blocking', 'G-004', 'Another axis entirely?', { axis: 'billing/** × rounding' })), cwd: d });
+    assert.deepEqual(ledger.pendingDecisions(d).map((x) => x.id), ['G-004-2'], 'a new axis under a reused id is still asked');
+  });
+});
+
 describe('/devanity allow is authority, apart from any choice', () => {
   test('allow <glob> authorizes for the open change like decide --path; --standing never expires and never ties to a change', async () => {
     const d = repo();

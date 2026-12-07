@@ -144,11 +144,13 @@ function persistDecisions(root, blocks, sid) {
   const ids = new Set(all.map((d) => d.id));
   // Compared as they read: a question stored before clipping, or with other spacing, is the same one.
   const asked = new Set(all.map((d) => rt.clip(d.question, 300)).filter(Boolean));
+  // The same id on the same axis is the same question, reworded or translated: a recap, not a new one.
+  const askedAxis = new Set(all.filter((d) => typeof d.axis === 'string' && d.axis.trim()).map((d) => `${d.id}\u0000${d.axis.trim()}`));
   let added = 0;
   for (const b of blocks) {
     if (added >= DECIDE_PER_MESSAGE) break;
     // Asked before, pending or answered: a recap never reopens a question a human already answered.
-    if (!(b.status === 'blocking' || b.status === 'provisional') || !b.question || asked.has(b.question)) continue;
+    if (!(b.status === 'blocking' || b.status === 'provisional') || !b.question || asked.has(b.question) || (typeof b.axis === 'string' && askedAxis.has(`${b.id}\u0000${b.axis.trim()}`))) continue;
     // Never append over an id that holds another question or an answer: the latest record per id
     // wins, so reusing it would rewrite a decision a human already made.
     // deferred: no lock, like every ledger write; two Stop hooks in the same instant on one ledger can
@@ -161,7 +163,7 @@ function persistDecisions(root, blocks, sid) {
     const rec = { id, status: 'pending', by: 'agent', kind: 'human', decide_kind: b.kind, question: b.question, ...(b.status === 'provisional' ? { provisional: true } : {}) };
     for (const k of ['axis', 'rule', 'decision', 'derivation', 'context', 'options', 'recommendation', 'acted', 'if_undecided']) if (b[k]) rec[k] = b[k];
     if (!ledger.append(root, 'decisions', rec, sid)) break;   // an unwritable ledger fails the same way for the next one
-    ids.add(id); asked.add(b.question); added++;
+    ids.add(id); asked.add(b.question); if (typeof b.axis === 'string') askedAxis.add(`${b.id}\u0000${b.axis.trim()}`); added++;
   }
 }
 
