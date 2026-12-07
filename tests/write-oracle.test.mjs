@@ -407,6 +407,19 @@ describe('write: oracle is read where the main branch and the session start meet
     assert.equal(out && out.decision, 'block', JSON.stringify(out));
     assert.ok(out.reason.includes(CHECK), out.reason);
   });
+  test('a session with no recorded start measures another session\'s grant from HEAD, the start the oracle reads (G-015, P-008)', async () => {
+    const d = repo(MAP, { committed: false });
+    commit(d); git(d, 'branch', '-M', 'main'); git(d, 'checkout', '-q', '-b', 'work');
+    writeFileSync(join(d, 'devanity.rules.json'), JSON.stringify({ ...MAP, paths: { ...MAP.paths, 'billing/**': { ...MAP.paths['billing/**'], check: 'node -e 0' } } }));
+    commit(d);
+    started(d, 's1');
+    assert.equal((await tryEdit(d, 'billing/mod.js', undefined, 's1')).code, 0);
+    write(d, 'billing/mod.js', BROKEN);
+    const r = await run(ORACLE, { input: JSON.stringify({ hook_event_name: 'Stop', session_id: 's9', cwd: d, transcript_path: join(d, 'nope.jsonl'), stop_hook_active: false, last_assistant_message: proof({ check: 'node -e 0', failed_before: 'n/a', passed_after: 'yes', probes: '0/0', status: 'VERIFIED', pending: 0 }) }), cwd: d });
+    const out = r.stdout ? JSON.parse(r.stdout) : null;
+    assert.equal(out && out.decision, 'block', JSON.stringify(out));
+    assert.ok(out.reason.includes(CHECK), out.reason);
+  });
   test('a recorded base the session made itself names no check: only the reviewed base or what it descends from (P-008)', async () => {
     const d = repo(MAP, { committed: false });
     commit(d); git(d, 'branch', '-M', 'main');

@@ -600,7 +600,7 @@ function decide(payload, env = process.env) {
   // name git cannot show, yields no check. A recorded check only adds to the start commit's (`&&`),
   // so admitting an older commit never weakens the measurement; dropping one would.
   const changed = new Set(paths);
-  const startHead = ledger.sessionHead(root, sid);
+  const startHead = anchor;   // the start the measurement reads: recorded, or HEAD when no tool call ran yet
   const bases = new Map();
   const grantedChecks = new Set();
   for (const e of ledger.read(root, 'events')) {
