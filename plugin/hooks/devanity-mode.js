@@ -178,7 +178,7 @@ function decideAll(args, cwd, sessionId, opts = {}) {
   }
   // `<option>` is a placeholder a line prints when it has no label to offer: typed as it stands, it
   // answers nothing (as `allow <glob>` grants nothing).
-  const isOption = (id, answer) => { const k = ledger.decisions(cwd).filter((x) => x.id === id).pop(); return !!(k && ledger.labelOf(k.options, answer)); };
+  const isOption = (id, answer) => { const k = ledger.decisions(cwd).filter((x) => x.id === id).pop(); return !!(k && typeof k.options === 'string' && k.options.split(' · ').some((o) => o.split(' → ')[0].trim() === answer)); };   // exact: a placeholder that only starts a label is no answer
   return parts.map((part) => (part.length > 1 && /^<[^>]*>$/.test(part.slice(1).join(' ').trim()) && !isOption(part[0], part.slice(1).join(' ').trim())
     ? `DEVANITY DECIDE: ${rt.clip(part[0], 200)} = ${rt.clip(part.slice(1).join(' '), 40)} is the placeholder, not an option; nothing recorded. Type one of its options (\`/devanity pending\` lists them).`
     : decide(part, pathGlob, cwd, sessionId, opts))).join('\n');

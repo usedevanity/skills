@@ -83,6 +83,9 @@ describe('situation: `/devanity` alone states what the router needs, computed by
     ledger.append(d, 'decisions', { id: 'G-5', kind: 'human', status: 'pending', by: 'agent', question: 'Angle option?', options: '<none> → keep it · usd → b', recommendation: '<none>, p=0.6' }, 's1');
     const angled = await say(d, '/devanity decide G-5 <none>');
     assert.ok(ledger.decisions(d).some((x) => x.id === 'G-5' && x.by === 'human'), `an option that is itself <…>-shaped is an answer:\n${angled}`);
+    ledger.append(d, 'decisions', { id: 'G-7', kind: 'human', status: 'pending', by: 'agent', question: 'Retry policy?', options: '<option> unbounded → retry forever · bounded → cap at 3' }, 's1');
+    await say(d, '/devanity decide G-7 <option>');
+    assert.ok(!ledger.decisions(d).some((x) => x.id === 'G-7' && x.by === 'human'), 'a placeholder that only starts a label is no answer');
     const t = `T-${'x'.repeat(240)}`;
     ledger.append(d, 'decisions', { id: t, kind: 'human', status: 'pending', by: 'agent', question: 'Frozen test changed?', options: 'yes → a · no → b', recommendation: 'yes, p=0.7' }, 's1');
     assert.ok((await say(d, '/devanity')).includes(`${t} yes`), 'a long id is whole in the line');
