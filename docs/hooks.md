@@ -336,3 +336,10 @@ scope untouched: 0 of 0 declared globs, over 0 change(s)
 ### What the ledger is not
 
 No prompt text, no diffs, no file contents: metadata only, and nothing is sent anywhere. It is not an authority: the guard reads it for one thing, a `decided` decision `by: human` whose `path` covers the edit, and an agent has no command that writes that record. It is not a history of the repository either: 90 days, then gone.
+
+## Host facts the hooks rely on: subagents (measured on 2.1.296, headless `claude -p --plugin-dir`, 2026-10-14)
+
+- `SubagentStart`, `PreToolUse` and `SubagentStop` inside a subagent carry `agent_id` and `agent_type`; a plugin agent's type is namespaced `<plugin>:<agent>`, so a guard matches the suffix.
+- `isolation: worktree` holds for a plugin-distributed agent: its `cwd` and writes land in `<repo>/.claude/worktrees/agent-<id>` on branch `worktree-agent-<id>` from the default branch.
+- `SubagentStop` with `{"decision":"block","reason":…}` keeps the subagent running with the reason as its next instruction and fires again with `stop_hook_active: true`; the payload carries `last_assistant_message`, `agent_transcript_path`, and a `cwd` that is the agent's worktree.
+- A `PreToolUse` hook's `hookSpecificOutput.additionalContext` reaches the model before the tool runs (2.1.299, headless: the model quoted the injected token and principle id in its answer).

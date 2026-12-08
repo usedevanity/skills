@@ -1,6 +1,6 @@
 # improve
 
-Load: `reference/vocabulary.md`, `reference/quality.md`, `reference/baseline.md`; `reference/claude-code.md` and `reference/adjudication.md` for an ambiguous reference and the self-review.
+Load: `reference/vocabulary.md`, `reference/quality.md`, `reference/baseline.md`; `reference/claude-code.md` and `reference/adjudication.md` for an ambiguous reference and the self-review; `modes/audit.md` (Instruction surfaces) for a missing home.
 
 Fix one approved unit at a time, on the ladder (`reference/quality.md`): a finding, or one instruction surface. The reference is the finding or surface the request names (`/devanity fix G-001 and G-003`); with none, ask. When the human named the unit, that is the approval for that one unit; when you routed here yourself, state how you read the reference and ask before any write. Either way, four exceptions stop with the proposed patch: the high-risk class (kernel rung 4: a permission, `/devanity allow <glob>` or the change's `/devanity go`, never a decision), a trade, a new dependency, or a hook or CI change.
 
@@ -78,7 +78,7 @@ The prose rule "money integers" is now a test: a float sum fails a check instead
 dominant (checked: the oracle failed on the defect before the fix existed; no API or dependency change; one test file in a suite that already runs; de minimis, named)
 
 ### Verification command / result
-`pnpm test --filter payments`, twice. Red, oracle only: 1 failed, `sumLineItems([10.10, 20.20, 30.30])` returned `60.599999999999994`. Green, after the fix: 6 passed. Captures around both runs: the delta matched the expected set (`totals.test.ts`, then `totals.ts`), and the diff hash changed only across the edits: no verification side effect. Verifier: 3/3 probes.
+`pnpm test --filter payments`, twice. Red, oracle only: 1 failed, `sumLineItems([10.10, 20.20, 30.30])` returned `60.599999999999994`. Green, after the fix: 6 passed. Captures around both runs: the delta matched the expected set (`totals.test.ts`, then `totals.ts`), and the diff hash changed only across the edits: no verification side effect.
 
 ### Residual risk
 Other modules may still do float money math; raised as a follow-up finding, not fixed here.
@@ -92,7 +92,7 @@ devanity-proof:
   check: pnpm test --filter payments
   failed_before: yes
   passed_after: yes
-  probes: 3/3
+  probes: 0/0
   status: VERIFIED
   pending: 0
 ```
