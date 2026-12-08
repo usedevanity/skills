@@ -335,4 +335,25 @@ describe('what the fresh-context verifier broke (1.1.0)', () => {
     await stop(e, ['- **[DECIDE][blocking][G-1][rule] Which?**', '  - axis: src × x', '  - options: 1 ship, g-2 yes → a · 2 → b', '  - recommendation: 1 ship, g-2 yes'].join('\n'));
     assert.doesNotMatch((await say(e, '/devanity pending')).stdout, /decide G-1 [^`\n]*g-2/);
   });
+
+  test('only a plain path, or a glob the map declares, becomes an allow line', async () => {
+    const d = repo();
+    writeFileSync(join(d, 'devanity.rules.json'), JSON.stringify({ version: 1, paths: { 'billing/**': { tier: 'high-risk' } } }));
+    const ask = (id, area) => ledger.append(d, 'decisions', { id, path: area, scope: area, act: 'grant', kind: 'human', status: 'pending', by: 'agent' }, 's1');
+    ask('D-5', 'billing/**'); ask('D-6', 'src/a.js');   // the listings show the first five areas
+    ask('D-1', 'billing\u0001--standing'); ask('D-2', '**'); ask('D-3', 'docs/**');
+    const e = repo(); ledger.append(e, 'decisions', { id: 'D-4', path: '\u0001--standing billing', scope: '\u0001--standing billing', act: 'grant', kind: 'human', status: 'pending', by: 'agent' }, 's1');
+    assert.deepEqual(band(e).areas, []);
+    const lines = band(d).areas.map((a) => a.line);
+    assert.deepEqual(lines.sort(), ['/devanity allow billing/**', '/devanity allow src/a.js']);
+    const status = (await say(d, '/devanity status')).stdout;
+    assert.deepEqual([...status.matchAll(/`(\/devanity allow [^`]*)`/g)].map((m) => m[1]).filter((l) => !l.includes('<glob>')).sort(), lines);
+  });
+
+  test('a label is judged as it is printed: a control character before a flag is a flag', async () => {
+    const d = repo();
+    await stop(d, ['- **[DECIDE][blocking][G-1][rule] Which?**', '  - axis: src × speed', '  - options: 1\u0001--path ** → quick · 2 → slow', '  - recommendation: 1\u0001--path **'].join('\n'));
+    const shown = [(await say(d, '/devanity pending')).stdout, (await say(d, '/devanity status')).stdout, JSON.stringify(band(d))].join('\n');
+    assert.doesNotMatch(shown, /decide G-1 [^`"\n]*--path/);
+  });
 });

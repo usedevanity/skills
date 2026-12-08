@@ -205,14 +205,24 @@ function decideAll(args, cwd, sessionId, opts = {}) {
 // A label is text an agent wrote: one that carries a flag (`--path <glob>`) is never printed in a line
 // a human is asked to send, where it would be read as the human's own. Null: no line names that option.
 // The same holds for a tail that reads as another answer (`, <id> …`) and for a path the guard queued.
-const FLAG = /(?:^|\s)--|,\s*[A-Za-z]{1,2}-\S/;
+// Judged as printed: `clip` turns a control character into the space that makes a flag.
+const FLAG = { test: (t) => /(?:^|\s)--|,\s*[A-Za-z]{1,2}-\S/.test(rt.clip(t, 5000)) };
 const answerToken = (labels, k) => {
   if (!labels.some((l) => /^\d/.test(l))) return String(k + 1);
   return FLAG.test(labels[k]) ? null : labels[k];
 };
-// The line that allows an asked area, or null when its path (the file an agent tried to write) would
-// be read as more than a path: a human then types the glob they mean.
-const allowLine = (area) => (FLAG.test(area) || /^<glob>/.test(area) ? null : `/devanity allow ${rt.clip(area, 5000)}`);
+// The line that allows an asked area, or null. An area is the map's glob when the map names one, else
+// the file an agent tried to write: text an agent chose. So the line is printed only for a plain path
+// (no space, no wildcard, no leading dash: nothing `allow` could read as a flag or widen), or for a
+// glob the map itself declares, which a human reviewed. Otherwise a human types the glob they mean.
+const PLAIN_PATH = /^(?!-)[A-Za-z0-9_@+.\/-]+$/;
+const MAP_GLOB = /^(?!-)[A-Za-z0-9_@+.\/*?{},[\]!-]+$/;
+const allowLine = (area, mapGlobs) => (PLAIN_PATH.test(area) || (mapGlobs.has(area) && MAP_GLOB.test(area)) ? `/devanity allow ${area}` : null);
+function mapGlobs(cwd) {
+  const loaded = rulesMod.loadRules(rt.gitToplevel(cwd) || cwd);
+  return new Set(loaded.errors.length ? [] : loaded.rules.paths.map((p) => p.glob));
+}
+
 // The recommended option as the one-line listings print it: its label, or its token when the label carries a flag.
 function recommendedToken(q) {
   const label = ledger.labelOf(q.options, q.recommendation);
@@ -495,8 +505,9 @@ function owedNow(cwd) {
   const unlabeled = answerable.filter((q) => !recommendedToken(q)).map((q) => rt.clip(q.id, 5000));
   const oneLine = batch.length > 1 ? `\`/devanity decide ${batch.map(([id, label]) => `${id} ${label}`).join(', ')}\`` : null;
   if (oneLine) owedLines.push(`- all at once, each with its recommendation: ${oneLine}${unlabeled.length ? ` (on their own, no option to recommend: ${unlabeled.join(', ')})` : ''}`);
+  const declared = mapGlobs(cwd);
   for (const a of areas.slice(0, 5)) {
-    const line = allowLine(a.area);
+    const line = allowLine(a.area, declared);
     const how = line ? ` → \`${line}\`` : ' (its path reads as more than a path: type `/devanity allow <glob>` with the glob you mean)';
     owedLines.push(`- permission asked: ${rt.clip(a.area, 80)}${how}`);
   }
@@ -624,6 +635,7 @@ function band(cwd) {
   if (empty.state === 'off' || !ledger.ledgerDir(cwd)) return empty;
   const { questions, areas, l, waiting } = owedNow(cwd);
   const c = l && l.change;
+  const declared = mapGlobs(cwd);
   return {
     ...empty,
     change: c ? { id: rt.clip(c.id, 40), phase: rt.clip(c.phase, 20) } : null,
@@ -640,7 +652,7 @@ function band(cwd) {
         })).filter((o) => o.line).slice(0, 6),   // the token is read against every option, as `decide` reads them
       };
     }),
-    areas: areas.map((a) => ({ area: rt.clip(a.area, 80), line: allowLine(a.area) })).filter((a) => a.line).slice(0, 5),
+    areas: areas.map((a) => ({ area: rt.clip(a.area, 80), line: allowLine(a.area, declared) })).filter((a) => a.line).slice(0, 5),
     go: Boolean(waiting),
     receipt: receipt(cwd).trim(),
   };
