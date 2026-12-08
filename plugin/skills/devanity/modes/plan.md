@@ -1,6 +1,6 @@
 # plan
 
-Load: `reference/vocabulary.md` (Change, Evidence, Decision, Authority, Target identity); `agents/verifier.md` (at the plugin root) for the VERIFY brief.
+Load: `reference/vocabulary.md` (Change, Evidence, Decision, Authority, Target identity); the `verifier` agent's contract for the VERIFY brief.
 
 Carry one Change from a goal to a verified candidate. The goal is the words after `plan`; with none, ask for it and stop.
 
@@ -55,7 +55,7 @@ Count both failures. `false-ready`: code later needs a decision, a scope jump, a
 ### EXECUTE
 
 Implement one dependency-respecting slice at a time: `id · depends_on · expected_files · expected_delta · forbidden_delta · proof_obligations`. After each slice: inspect the real delta → run its focused proof → compare it with the expected and forbidden delta → bind the evidence to the current target → continue, correct or stop.
-A milestone is a parent Change whose slices are child Changes, each with its own phase record naming `parent:`, run as a gated node: the `implementer` in its worktree, closed by the oracle when it stops. Children run in parallel only when there is no dependency between them, their map areas are disjoint (one writer per area; a shared area runs in series), they share no state or ordering, and each has its own proof. Available agents are not a reason. A child repairs within its intent and scope; replanning goes through the parent.
+A milestone is a parent Change whose slices are child Changes, each with its own phase record naming `parent:`, run as a gated node: when a slice's `oracle:` is `none found`, the `oracle-author` first writes the failing check (brief: slice id, claim, plausible failure, suite command); then the `implementer` in its worktree; the node is closed by the Stop hook, which re-runs the declared check, when it stops. Children run in parallel only when there is no dependency between them, their map areas are disjoint (one writer per area; a shared area runs in series), they share no state or ordering, and each has its own proof. Available agents are not a reason. A child repairs within its intent and scope; replanning goes through the parent.
 
 Stop the slice and return to INSPECT, or to a decision, when:
 
