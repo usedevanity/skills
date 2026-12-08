@@ -6,8 +6,8 @@
 //   (a) a file tool on a `high-risk` path with no human decision covering it in the ledger → block
 //   (b) a Bash command that writes into such a path (redirect, tee, sed -i, mv, cp, rm, git
 //       checkout --, git restore, truncate, dd of=, install) → same rule; read over what the shell
-//       runs (rules.shellCommands), still a heuristic: a floor. A target it cannot name exactly is
-//       not held to the approved scope (G-031); the Stop judges the session's diff, CI the PR's
+//       runs (rules.shellCommands), still a heuristic: a floor. The Stop judges the session's diff,
+//       CI the PR's; a target it cannot name exactly is traced as `unresolved_write`
 //   (c) a Bash command that needs more authority than the session holds → block
 //   (o) a high-risk path whose map entry, as committed at the session's start, says `"write": "oracle"` → allow,
 //       and record the write: the Stop hook measures the entry's check in the same turn
@@ -130,21 +130,11 @@ function looksLikePath(tok) {
 const MOVES = new Set(['cd', 'pushd', 'popd']);
 const UNRESOLVED = /[$`*?[]|^~/;
 // The protected files by name: the map and the ledger's. The ledger lives in .git, outside every diff the
-// Stop reads, so an unresolved target is never trusted near it. Bash patterns are not modeled (no glob is
-// compiled from the input): an unresolved target leaves the ceiling only when its last name is plainly
-// harmless, a literal that is neither a protected file nor a directory on the way to one; anything else is
-// held as before. A last name that is a protected file blocks, ceiling or not.
+// Stop reads: an unresolved target whose last name is one of them blocks, ceiling or not.
+// deferred: an unresolved target still meets the ceiling (G-032 pending): the parser loses subshells and
+// grouping, so no relaxation was found that keeps the ledger out of reach (verifier, three rounds).
 const PROTECTED_NAMES = new Set([rules.FILE, ...ledger.KINDS.map((k) => `${k}.jsonl`)]);
-const ON_THE_WAY = new Set(['.git', 'devanity', '.', '..']);
 const lastName = (target) => String(target).replace(/\/+$/, '').split('/').pop();
-// Every literal segment counts, not only the last: `cd .git && mv x devanity` is read as `devanity/x`.
-function plainlyHarmless(target) {
-  const segs = String(target).split('/').filter(Boolean);
-  if (segs[0] === '.') segs.shift();
-  const name = segs.pop() || '';
-  const near = (seg) => PROTECTED_NAMES.has(seg) || ON_THE_WAY.has(seg);
-  return /^[A-Za-z0-9_.+@-]+$/.test(name) && !near(name) && !segs.some(near);
-}
 function writtenPaths(command) {
   const out = new Map();
   let moved = false;
@@ -389,7 +379,7 @@ function evaluate(payload, env) {
   const realRoot = realish(root);
   const ledgerReal = (() => { const dir = ledger.ledgerDir(root); return dir ? realish(dir) : null; })();
   const protectedFiles = ledgerReal ? [...ledger.KINDS.map((k) => path.join(ledgerReal, `${k}.jsonl`)), path.join(realRoot, rules.FILE)] : [path.join(realRoot, rules.FILE)];
-  const checkPath = (target, via, resolvedOnce, certain = true) => {
+  const checkPath = (target, via, resolvedOnce) => {
     const raw = path.isAbsolute(target) ? target : cwd + path.sep + target;   // unnormalized, for realish
     const abs = path.normalize(raw);
     const resolved = realish(raw);
@@ -406,7 +396,7 @@ function evaluate(payload, env) {
     // the write lands on is judged too.
     if (!resolvedOnce) {
       const landing = rules.relPath(realRoot, resolved);
-      if (landing && landing !== rel) checkPath(path.join(root, landing), via, true, certain);
+      if (landing && landing !== rel) checkPath(path.join(root, landing), via, true);
     }
     if (!rel) return;
     const human = ledger.humanDecisionFor(root, rel, rules.globToRegExp);
@@ -426,8 +416,7 @@ function evaluate(payload, env) {
     const rule = ruleWithProtected(loaded, rel);
     const byOracle = rule.tier === 'high-risk' ? oracleGrant(root, rule, rel, memo, payload.session_id ? String(payload.session_id) : null) : null;
     if (byOracle && byOracle.glob) { granted.push({ path: rel, ...byOracle }); return; }
-    // A target the guard cannot name (G-031) is not held to the ceiling here: the Stop judges the diff.
-    if (ceiling && certain && !oracle.inCeiling(ceiling, rel)) {
+    if (ceiling && !oracle.inCeiling(ceiling, rel)) {
       const l = launchFor(rel);
       findings.push({ message: scopeMessage(tool, rel, ceiling, via, l), event: { tool, path: rel, level: l && l.covers ? 'go' : 'allow', scope: { contract: ceiling.contract, approved: ceiling.approved } }, pending: queued });
     }
@@ -457,7 +446,7 @@ function evaluate(payload, env) {
         const event = { tool, path: w.path, rule: { glob: rule.glob, tier: rule.tier } };
         findings.push({ message: pathMessage(tool, w.path, rule, command.slice(0, 120), null), event });
       }
-      checkPath(w.path, command.slice(0, 120), false, w.certain || !plainlyHarmless(w.path));
+      checkPath(w.path, command.slice(0, 120));
     }
     if (more) findings[findings.length - 1].message += `\n  (and ${more} more path(s) in this command not checked one by one)`;
     const need = rules.commandAuthority(loaded.rules, command);
