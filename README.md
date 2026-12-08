@@ -81,7 +81,7 @@ You normally **do not invoke Worker or Verifier yourself**: Worker collects evid
 
 ## Adopt it in your repository
 
-**What it costs.** The kernel is about 1.7k tokens, injected at session start, after compaction and into each subagent except the worker and the verifier; the repository map adds at most about 400 tokens, and an open change about 120. Once a rules file declares a `check`, each `VERIFIED` claim makes the Stop hook run that check twice (before and after the change, within 120 s) before the turn ends. The ledger stays local and holds metadata only.
+**What it costs.** The kernel is about 1.7k tokens, injected at session start, after compaction and into each subagent except the worker and the verifier; the repository map adds at most about 400 tokens, and an open change about 120. Each typed `/devanity …` loads it once more: the host expands the skill with the command, and blocking that expansion would also cancel the turn that carries on the work. Once a rules file declares a `check`, each `VERIFIED` claim makes the Stop hook run that check twice (before and after the change, within 120 s) before the turn ends. The ledger stays local and holds metadata only.
 
 **What changes without configuration.** On a personal install with no `devanity.rules.json`, the guard blocks nothing and the oracle measures nothing: they only record, in a local ledger under `.git/`, what they would have done (`DEVANITY_GUARDS=on` makes them enforce anyway). The kernel and the verbs work the same.
 
