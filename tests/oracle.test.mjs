@@ -606,3 +606,34 @@ describe('oracle: tests that existed at HEAD are frozen (A1.1)', () => {
     assert.ok(parseBlock(r.stdout).includes(`${oracle.REASONS.oldTestChanged} (mod.test.js)`), r.stdout);
   });
 });
+
+describe('oracle: every touched area is measured (G-030)', () => {
+  // A diff that touches two declared areas is judged by both checks: the more specific glob's check
+  // must not stand in for the other area's.
+  test('two high-risk areas touched: both declared checks run, joined; neither judges alone', async () => {
+    const d = fresh(); initRepo(d);
+    mkdirSync(join(d, 'cfg', 'deep'), { recursive: true });
+    writeFileSync(join(d, 'mod.js'), 'module.exports = (a, b) => a - b;\n');
+    writeFileSync(join(d, 'cfg', 'deep', 'v.json'), '{"v":1}\n');
+    writeFileSync(join(d, 'devanity.rules.json'), JSON.stringify({ version: 1, paths: {
+      'mod.js': { tier: 'high-risk', check: 'node --test mod.test.js' },
+      'cfg/deep/**': { tier: 'high-risk', check: 'node -e 0' },
+    } }));
+    commitAll(d);
+    writeFileSync(join(d, 'mod.js'), 'module.exports = (a, b) => a + b;\n');
+    writeFileSync(join(d, 'mod.test.js'), TEST_FILE);
+    writeFileSync(join(d, 'cfg', 'deep', 'v.json'), '{"v":2}\n');
+    const r = await runHook(ORACLE, { input: stopPayload(d, claimVerified(null)), env: baseEnv(), cwd: d });
+    assert.equal(r.code, 0, r.stderr);
+    const p = readLedger(d, 'proofs')[0];
+    assert.ok(p.check.includes('node --test mod.test.js') && p.check.includes('node -e 0'), `both checks measured, got: ${p.check}`);
+    assert.equal(p.status, 'VERIFIED', 'the real oracle among them fails before and passes after');
+  });
+
+  test('one area touched: its check alone, as before', async () => {
+    const d = seedBuggyRepo('node --test mod.test.js');
+    const r = await runHook(ORACLE, { input: stopPayload(d, claimVerified(null)), env: baseEnv(), cwd: d });
+    assert.equal(r.code, 0, r.stderr);
+    assert.equal(readLedger(d, 'proofs')[0].check, 'node --test mod.test.js');
+  });
+});
