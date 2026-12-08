@@ -52,6 +52,7 @@ const estimateTokens = (s) => {
 // The hooks' line ratchet. Lines over HOOK_LINE_MAX characters are debt a reviewer scrolls sideways
 // to read: each file's count is frozen here, may only fall (lower the number in the same diff), and a
 // new file starts at none. Code written from now on meets the gate; the old is paid when touched.
+// deferred: a count, not a list of lines: shortening one old line admits one new long one. Revisit if the counts stop falling.
 export const HOOK_LINE_MAX = 160;
 export const HOOK_LONG_LINES = {
   'devanity-guard.js': 20, 'devanity-inject.js': 11, 'devanity-ledger.js': 15, 'devanity-mode.js': 41,
@@ -59,7 +60,7 @@ export const HOOK_LONG_LINES = {
 };
 export function checkLongLines(dir, baseline, max = HOOK_LINE_MAX) {
   const errors = [];
-  const files = readdirSync(dir, { recursive: true }).map((n) => String(n).replace(/\\/g, '/')).filter((n) => /\.(?:js|mjs|ts|tsx)$/.test(n));
+  const files = readdirSync(dir, { recursive: true }).map((n) => String(n).replace(/\\/g, '/')).filter((n) => /\.(?:[cm]?js|[cm]?ts|jsx|tsx)$/.test(n));
   for (const name of files) {
     const count = readFileSync(join(dir, name), 'utf8').split('\n').filter((l) => l.length > max).length;
     const allowed = baseline[name] || 0;

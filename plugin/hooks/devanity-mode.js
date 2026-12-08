@@ -136,9 +136,10 @@ function pendingList(cwd) {
       ...of(sign).slice(0, 5).map((l) => `    ${name}: ${rt.clip(l, 160)}`),
       of(sign).length > 5 && `    ${name}: … ${of(sign).length - 5} more`,
     ];
-    const count = (sign) => changed.filter((l) => l.startsWith(sign)).length;
+    // counted when queued, over the whole diff; an older record has only its clipped text to count
+    const count = (sign, stored) => (Number.isInteger(stored) ? stored : changed.filter((l) => l.startsWith(sign)).length);
     const testDiff = str(d.diff)
-      ? [`    changed: +${count('+')} / −${count('-')}`, ...side('-', 'removed'), ...side('+', 'added')].filter(Boolean)
+      ? [`    changed: +${count('+', d.added)} / −${count('-', d.removed)}`, ...side('-', 'removed'), ...side('+', 'added')].filter(Boolean)
       : [];
     const rule = path && !loaded.errors.length ? rulesMod.ruleFor(loaded.rules, path) : null;
     const detail = [
@@ -199,9 +200,9 @@ function decideAll(args, cwd, sessionId, opts = {}) {
   return parts.map((part) => decide(part, pathGlob, cwd, sessionId, opts)).join('\n');
 }
 
-// What a human types for option k: its number, unless some label is itself a number (a label wins
-// over a position, so there the label is the only unambiguous answer).
-const answerToken = (labels, k) => (labels.some((l) => /^\d+$/.test(l)) ? labels[k] : String(k + 1));
+// What a human types for option k: its number, unless some label starts with a number (a label a
+// number names wins over a position, so there the label is the only unambiguous answer).
+const answerToken = (labels, k) => (labels.some((l) => /^\d/.test(l)) ? labels[k] : String(k + 1));
 
 // `<option>` is a placeholder a line prints when it has no label to offer: given as an answer, typed
 // or carried by an `accept`ed recommendation, it answers nothing (as `allow <glob>` grants nothing).
@@ -392,7 +393,7 @@ function decide(toks, pathGlob, cwd, sessionId, opts = {}) {
   // An option answered by its number, as `pending` lists them. A label that is itself that number
   // wins; a number past the last option answers nothing.
   const labels = known && known.status === 'pending' ? ledger.optionLabels(known.options) : [];
-  if (/^\d+$/.test(chosen) && labels.length && !labels.includes(chosen)) {
+  if (/^\d+$/.test(chosen) && labels.length && !ledger.labelOf(known.options, chosen)) {
     if (!labels[Number(chosen) - 1]) {
       const listed = labels.map((l, k) => `${k + 1}. ${rt.clip(l, 40)}`).join(', ');
       return `DEVANITY DECIDE: ${rt.clip(id, 200)} has ${labels.length} options (${listed}); ${rt.clip(chosen, 20)} is none of them; nothing recorded.`;
@@ -569,12 +570,16 @@ function receipt(cwd) {
   if (!s) return '';
   const n = (k, one, many) => `${k} ${k === 1 ? one : many}`;
   const caught = s.proofs.false_ready; const held = s.events.blocked; const answers = s.acts.decide;
+  // the oracle's own verdicts, never a claim it could not measure
+  const since = Date.now() - s.window_days * 86400000;
+  const measured = (p) => p && p.measured === true && /^VERIFIED\b/i.test(String(p.status || ''));
+  const proven = ledger.read(cwd, 'proofs').filter((p) => measured(p) && (!p.ts || Date.parse(p.ts) >= since)).length;
   if (!caught && !held && !answers) return '';
   const parts = [
     n(caught, '"ready" the check did not back', '"ready" claims the check did not back'),
     `${n(held, 'write held', 'writes held')} for a human`,
     n(answers, 'answer recorded', 'answers recorded'),
-    n(s.proofs.verified, 'proof measured VERIFIED', 'proofs measured VERIFIED'),
+    n(proven, 'proof measured VERIFIED', 'proofs measured VERIFIED'),
   ];
   return `\nreceipt (last ${s.window_days} days): ${parts.join(' · ')}.`;
 }
@@ -606,12 +611,12 @@ function band(cwd) {
       return {
         id: rt.clip(q.id, 200),
         question: rt.clip(typeof q.question === 'string' ? q.question : '', 120),
-        options: ledger.optionLabels(q.options).slice(0, 6).map((label, k, all) => ({
+        options: ledger.optionLabels(q.options).map((label, k, all) => ({
           n: k + 1,
           label: rt.clip(label, 40),
           recommended: label === recommended,
           line: `/devanity decide ${rt.clip(q.id, 200)} ${answerToken(all, k)}`,
-        })),
+        })).slice(0, 6),   // the token is read against every option, as `decide` reads them
       };
     }),
     areas: areas.slice(0, 5).map((a) => ({ area: rt.clip(a.area, 80), line: `/devanity allow ${rt.clip(a.area, 200)}` })),

@@ -255,7 +255,8 @@ const firstWord = (s) => norm(s).split(/[\s,:;.!?]+/)[0] || '';
 // Options as written, one entry each: separated by `·`, or by ` | ` (the other way people write a
 // choice; a `|` with no spaces around it stays inside its option).
 function optionEntries(options) {
-  return String(options || '').split(/·|\s\|\s/).map((o) => o.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  // an entry with no label names nothing a human could answer with: it takes no number
+  return String(options || '').split(/·|\s\|\s/).map((o) => o.replace(/\s+/g, ' ').trim()).filter((o) => norm(o.split('→')[0]));
 }
 function optionLabels(options) {
   return optionEntries(options).map((o) => norm(o.split('→')[0])).filter(Boolean);

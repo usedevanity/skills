@@ -99,9 +99,10 @@ function findContractBlock(text) {
 const DECIDE_HEAD = /^\s*-\s+\*\*\[DECIDE\]\[(blocking|provisional|dormant)\]\[([A-Z]{1,2}-[A-Za-z0-9_.-]{1,40})\]\[([a-z]+)\]/;
 const DECIDE_ANY = /^\s*-\s+\*\*\[DECIDE\]/;   // a headline that reads as a decision but not as the form
 const DECIDE_FIELD = /^\s+-\s+(axis|rule|decision|derivation|context|options|recommendation|acted|if undecided):/;
-// A decision with a real id written where the form is not read (a code fence, or no list item): a
+// A decision with a real id written where the form is not read (a code fence, a heading, a quote,
+// another kind of list item, or none): a
 // template (`[<id>]`) is an example; an id is a question somebody meant to ask.
-const DECIDE_MEANT = /^\s*(?:-\s+)?(?:\*\*)?\[DECIDE\]\[(?:blocking|provisional)\]\[([A-Z]{1,2}-[A-Za-z0-9_.-]{1,40})\]/;
+const DECIDE_MEANT = /^\s*(?:(?:[-*>]|#{1,6}|\d{1,9}\.)\s+)*(?:\*\*)?\[DECIDE\]\[(?:blocking|provisional)\]\[([A-Z]{1,2}-[A-Za-z0-9_.-]{1,40})\]/;
 const DECIDE_LINE_MAX = 2000;
 const DECIDE_FIELDS_MAX = 20;   // lines read under a headline: 10 until options could be nested items (one per line)
 const DECIDE_PER_MESSAGE = 20;   // pending records one message may add; the rest are a flood, not questions
@@ -156,7 +157,7 @@ function persistDecisions(root, blocks, sid) {
   // An axis is read as the ledger stores it: empty is none; spacing and case do not make another.
   const axisKey = (id, axis) => { const a = typeof axis === 'string' ? axis.replace(/\s+/g, ' ').trim().toLowerCase() : ''; return a ? `${id}\u0000${a}` : null; };
   // A question stored under a suffix (its id was taken) is recapped under the id as written: `asked_as`.
-  const askedAxis = new Set(all.map((d) => axisKey(d.asked_as || d.id, d.axis)).filter(Boolean));
+  const askedAxis = new Set(all.flatMap((d) => [axisKey(d.id, d.axis), axisKey(d.asked_as, d.axis)]).filter(Boolean));
   let added = 0;
   for (const b of blocks) {
     if (added >= DECIDE_PER_MESSAGE) break;
@@ -343,10 +344,10 @@ function declaredRules(root, head) {
 }
 
 // The check the repository's rules declare for the change. Every touched high-risk or core area
-// is measured by its own check, joined with `&&` in order of specificity: the most specific glob's
-// check never stands in for another area's (G-030). With none of those touched, the most specific
+// is measured by its own check, in order of specificity: the most specific glob's check never
+// stands in for another area's (G-030). Each is run on its own, never composed into one shell line. With none of those touched, the most specific
 // touched path with a check.
-function ruleCheckFor(rules, paths) {
+function ruleChecksFor(rules, paths) {
   const found = new Map();
   for (const rel of paths) {
     const r = rulesMod.ruleFor(rules, rel);
@@ -358,7 +359,7 @@ function ruleCheckFor(rules, paths) {
   }
   const byRank = [...found.values()].sort((x, y) => y.rank - x.rank || (x.check < y.check ? -1 : 1));
   const owed = byRank.filter((c) => c.owed);
-  return (owed.length ? owed : byRank.slice(0, 1)).map((c) => c.check).join(' && ') || null;
+  return (owed.length ? owed : byRank.slice(0, 1)).map((c) => c.check);
 }
 
 // ---------------------------------------------------------------- the oracle run
@@ -427,9 +428,11 @@ function changedOldTests(root, rules, head = 'HEAD') {
 // The case before and after, for the one who answers: the test's removed and added lines, on one line.
 function testDiff(root, rel, base = 'HEAD') {
   const r = git(root, ['diff', '--no-color', '--no-renames', '-U0', base, '--', rel]);
-  if (r.status !== 0) return '';
+  if (r.status !== 0) return { text: '' };
   const lines = r.stdout.split('\n').filter((l) => /^[-+]/.test(l) && !/^(---|\+\+\+) /.test(l));
-  return rt.clip(lines.join(' ⏎ '), 600);
+  // The counts are of the whole diff; the text is a clip of it.
+  const count = (sign) => lines.filter((l) => l.startsWith(sign)).length;
+  return { text: rt.clip(lines.join(' ⏎ '), 600), added: count('+'), removed: count('-') };
 }
 
 // ---------------------------------------------------------------- write: oracle
@@ -464,7 +467,7 @@ function queueTestDecisions(root, frozen, sid, from = 'HEAD') {
     for (let k = 2; all.some((d) => d.id === id); k++) id = `${base}-${k}`;
     const rec = { id, path: rel, kind: 'human', status: 'pending', by: 'agent', decide_kind: 'scope', question: `A test that existed at the session's start changed: ${rel}. A contract change, or a regression to restore?` };
     const diff = testDiff(root, rel, from);
-    if (diff) rec.diff = diff;
+    if (diff.text) Object.assign(rec, { diff: diff.text, added: diff.added, removed: diff.removed });
     if (ledger.append(root, 'decisions', rec, sid)) all.push(rec);
   }
 }
@@ -501,23 +504,34 @@ function makeBaseline(root, head, rules, paths, deadline) {
 }
 
 // Measures one claim. Returns {failed_before, passed_after, status, reason, head, tail}.
-function measure({ root, head, cwd, rules, check, paths, timeoutMs }) {
+// Several checks are several runs: a `cd`, `||` or `;` in one never reaches another. The change
+// failed before when any of them fails in the baseline, and passes now only when every one does.
+function measure({ root, head, cwd, rules, checks, paths, timeoutMs }) {
   const deadline = Date.now() + timeoutMs;
   const base = makeBaseline(root, head, rules, paths, deadline);
   if (base.error) return { failed_before: null, passed_after: null, status: `NOT_VERIFIED: ${base.error}`, reason: base.error, head };
+  const timedOut = (failed_before) => ({ failed_before, passed_after: null, status: `NOT_VERIFIED: ${REASONS.timeout}`, reason: REASONS.timeout, head });
   try {
     const sub = path.relative(root, cwd);
-    const before = runCheck(check, sub && !sub.startsWith('..') ? path.join(base.dir, sub) : base.dir, deadline);
-    if (before.timedOut) return { failed_before: null, passed_after: null, status: `NOT_VERIFIED: ${REASONS.timeout}`, reason: REASONS.timeout, head };
-    const failed_before = before.code !== 0;
-    const after = runCheck(check, cwd, deadline);
-    if (after.timedOut) return { failed_before, passed_after: null, status: `NOT_VERIFIED: ${REASONS.timeout}`, reason: REASONS.timeout, head };
-    const passed_after = after.code === 0;
+    const baseCwd = sub && !sub.startsWith('..') ? path.join(base.dir, sub) : base.dir;
+    let failed_before = false;
+    for (const c of checks) {
+      const before = runCheck(c, baseCwd, deadline);
+      if (before.timedOut) return timedOut(null);
+      if (before.code !== 0) { failed_before = true; break; }
+    }
+    let failing = null;
+    for (const c of checks) {
+      const after = runCheck(c, cwd, deadline);
+      if (after.timedOut) return timedOut(failed_before);
+      if (after.code !== 0) { failing = after; break; }
+    }
+    const passed_after = !failing;
     let reason = null;
     // Broken now says more than never failing: a regression (green at HEAD, red here) reads as one.
     if (!passed_after) reason = REASONS.failsAfter;
     else if (!failed_before) reason = REASONS.passedBefore;
-    return { failed_before, passed_after, status: reason ? `NOT_VERIFIED: ${reason}` : 'VERIFIED', reason, head, tail: passed_after ? '' : after.tail };
+    return { failed_before, passed_after, status: reason ? `NOT_VERIFIED: ${reason}` : 'VERIFIED', reason, head, tail: passed_after ? '' : failing.tail };
   } finally {
     base.cleanup();
   }
@@ -551,9 +565,10 @@ function decide(payload, env = process.env) {
   // (a recap of a known question inside a fence is a quote).
   let unparsed = 0;
   const dropped = [];
-  const knownIds = new Set(ledger.decisions(nodeCwd(payload, nodeId(payload))).map((d) => d.asked_as || d.id));
+  const knownIds = new Set(ledger.decisions(nodeCwd(payload, nodeId(payload))).flatMap((d) => [d.id, d.asked_as]));
   const decides = findDecideBlocks(message, (line, id) => { if (!id) unparsed++; else if (!knownIds.has(id)) { unparsed++; dropped.push(id); } });
-  const meant = [...new Set(dropped)].filter((id) => !decides.some((b) => b.id === id));
+  const formed = new Set(decides.map((b) => b.id));
+  const meant = [...new Set(dropped)].filter((id) => !formed.has(id));
   const sid = payload.session_id || null;
   // A write the guard let through on an oracle owes a measured proof in the same turn.
   const owed = owedWrites(cwd, sid);
@@ -567,7 +582,8 @@ function decide(payload, env = process.env) {
   // The lifecycle block is persisted first and independently of the proof: a message that only
   // declares a phase records it and lets the turn end.
   if (contract) persistContract(root, contract.fields, sid, agentId);
-  if (!found && meant.length && payload.stop_hook_active !== true) return { action: 'form', ids: meant };
+  // Before the proof: the next pass measures it; a question nobody can answer does not wait.
+  if (meant.length && payload.stop_hook_active !== true) return { action: 'form', ids: meant };
   if (!found) return owed.length && payload.stop_hook_active !== true ? owe(root, owed, sid) : { action: 'exit' };
   const agent = found.fields;
   const agentStatus = String(agent.status || '').trim();
@@ -641,7 +657,9 @@ function decide(payload, env = process.env) {
     if (at && at.write === 'oracle' && typeof at.check === 'string' && at.check.trim()) grantedChecks.add(at.check);
   }
   const granted = [...grantedChecks];
-  const check = (info ? [...new Set([...granted, ruleCheckFor(loaded.rules, paths)].filter(Boolean))].join(' && ') : '') || null;
+  // `check` is how the proof names them; each one is run on its own (`checks`).
+  const checks = info ? [...new Set([...granted, ...ruleChecksFor(loaded.rules, paths)].filter(Boolean))] : [];
+  const check = checks.join(' && ') || null;
   const oracleNote = owed.length ? `This session wrote to ${owed.slice(0, 5).map((e) => e.path).join(', ')} under \`write: oracle\`: the declared check is measured whatever the block claims.` : '';
   if (!enforce || !info || !check) {
     const reason = !info ? REASONS.noBaseline : !check ? REASONS.noDeclaredCheck : null;
@@ -663,7 +681,7 @@ function decide(payload, env = process.env) {
   }
 
   const timeoutMs = Math.max(1000, parseInt(env.DEVANITY_ORACLE_TIMEOUT_MS, 10) || DEFAULT_TIMEOUT_MS);
-  const m = measure({ root, head: from, cwd, rules: loaded.rules, check, paths, timeoutMs });
+  const m = measure({ root, head: from, cwd, rules: loaded.rules, checks, paths, timeoutMs });
   ledger.append(root, 'proofs', { ...base, check, failed_before: m.failed_before, passed_after: m.passed_after, status: m.status, measured: true, reason: m.reason }, sid);
   const corrected = renderProofBlock({ ...agent, check, baseline, failed_before: yesNo(m.failed_before), passed_after: yesNo(m.passed_after), status: m.status, pending });
   if (m.status === 'VERIFIED') return { action: 'exit', block: corrected };

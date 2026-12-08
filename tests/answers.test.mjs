@@ -195,3 +195,82 @@ describe('the band reads one JSON view of what is owed', () => {
     assert.deepEqual(band(fresh('nogit')).owed, []);
   });
 });
+
+describe('what the fresh-context verifier broke (1.1.0)', () => {
+  const band = (cwd) => JSON.parse(spawnSync(process.execPath, [MODE, '--band'], { cwd, env: baseEnv(), encoding: 'utf8' }).stdout);
+  const commit = (d) => { spawnSync('git', ['add', '-A'], { cwd: d }); spawnSync('git', ['-c', 'user.email=a@b', '-c', 'user.name=a', 'commit', '-qm', 'base'], { cwd: d }); };
+  const claim = 'Done.\n\n```\ndevanity-proof:\n  failed_before: yes\n  passed_after: yes\n  status: VERIFIED\n  pending: 0\n```\n';
+
+  test('one area\'s `cd`, `||` or `;` never hides another area\'s failing check', async () => {
+    for (const second of ['grep -q v2 b/x.txt || test -f b/skip', 'echo start; grep -q v2 b/x.txt']) {
+      const d = repo();
+      mkdirSync(join(d, 'aaaa')); mkdirSync(join(d, 'b'));
+      writeFileSync(join(d, 'aaaa', 'x.txt'), 'v1\n'); writeFileSync(join(d, 'b', 'x.txt'), 'v1\n');
+      writeFileSync(join(d, 'devanity.rules.json'), JSON.stringify({ version: 1, paths: {
+        'aaaa/**': { tier: 'high-risk', check: 'grep -q ok aaaa/x.txt' },
+        'b/**': { tier: 'high-risk', check: second },
+      } }));
+      commit(d);
+      writeFileSync(join(d, 'aaaa', 'x.txt'), 'v2\n'); writeFileSync(join(d, 'b', 'x.txt'), 'v2\n');
+      writeFileSync(join(d, 'b', 'skip'), '');
+      await stop(d, claim);
+      const p = ledger.read(d, 'proofs').pop();
+      assert.match(p.status, /^NOT_VERIFIED/, `${second}: aaaa's check fails alone, got ${p.status} for ${p.check}`);
+    }
+  });
+
+  test('a recap under the stored suffixed id, answered, is not reopened', async () => {
+    const d = repo();
+    await stop(d, block('G-4', 'First?', 'a → x · b → y', 'hooks × one'));
+    await stop(d, block('G-4', 'Second?', 'c → x · d → y', 'hooks × two'));
+    await say(d, '/devanity decide G-4-2 c');
+    await stop(d, block('G-4-2', 'Segunda?', 'c → x · d → y', 'hooks × two'));
+    assert.equal(record(d, 'G-4-2-2'), undefined);
+    assert.equal(JSON.parse((await stop(d, 'Recap:\n\n```\n[DECIDE][blocking][G-4-2]\n```\n')).stdout || '{}').decision, undefined, 'a quote of a stored id is a quote');
+  });
+
+  test('an out-of-form [DECIDE] is caught beside a proof block and in every list form', async () => {
+    for (const line of ['### [DECIDE][blocking][G-9][rule] q', '* **[DECIDE][blocking][G-9][rule] q**', '1. **[DECIDE][blocking][G-9][rule] q**', '> - [DECIDE][blocking][G-9] q']) {
+      const r = await stop(repo(), `Plan.\n\n${line}\n`);
+      assert.equal(JSON.parse(r.stdout || '{}').decision, 'block', line);
+    }
+    const r = await stop(repo(), 'Plan.\n\n```\n[DECIDE][blocking][G-9]\n```\n\n```\ndevanity-proof:\n  status: NOT_VERIFIED: not run\n  pending: 1\n```\n');
+    assert.match(JSON.parse(r.stdout || '{}').reason || '', /not queued/);
+  });
+
+  test('the receipt counts only proofs the oracle measured', async () => {
+    const d = repo();
+    ledger.append(d, 'proofs', { kind: 'proof', status: 'VERIFIED', measured: null }, 's1');
+    ledger.append(d, 'proofs', { kind: 'proof', status: 'VERIFIED', measured: true }, 's1');
+    ledger.append(d, 'events', { kind: 'blocked', path: 'x' }, 's1');
+    assert.match((await say(d, '/devanity status')).stdout, /1 proof measured VERIFIED/);
+  });
+
+  test('a long test diff is counted whole, not by its clip', async () => {
+    const d = repo();
+    mkdirSync(join(d, 'tests'));
+    writeFileSync(join(d, 'tests', 'a.test.js'), Array.from({ length: 60 }, (_, k) => `assert.equal(f(${k}), ${k}); // a line long enough to pass the clip well before sixty`).join('\n') + '\n');
+    writeFileSync(join(d, 'devanity.rules.json'), JSON.stringify({ version: 1, paths: { 'tests/**': { tier: 'normal', check: 'node -e 0' } } }));
+    commit(d);
+    writeFileSync(join(d, 'tests', 'a.test.js'), 'assert.ok(true);\n');
+    await stop(d, claim);
+    assert.match((await say(d, '/devanity pending')).stdout, /changed: \+1 \/ −60/);
+  });
+
+  test('a number that starts exactly one label names that label; the lines printed say so', async () => {
+    const d = repo();
+    await stop(d, block('G-1', 'How long?', '30 days → a · 90 days → b'));
+    assert.equal(band(d).owed[0].options[1].line, '/devanity decide G-1 90 days');
+    await say(d, '/devanity decide G-1 30');
+    assert.equal(record(d, 'G-1').option, '30 days');
+  });
+
+  test('the band\'s line answers its own option past the six it shows, and an entry with no label takes no number', async () => {
+    const d = repo();
+    await stop(d, block('G-1', 'Which?', 'a · b · c · d · e · f · 1'));
+    assert.equal(band(d).owed[0].options[0].line, '/devanity decide G-1 a');
+    const e = repo();
+    await stop(e, block('G-2', 'Which?', '→ nameless · b → y · c → z'));
+    assert.match((await say(e, '/devanity pending')).stdout, /1\. b → y\n\s+2\. c → z/);
+  });
+});
