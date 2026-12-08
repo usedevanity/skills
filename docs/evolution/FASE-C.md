@@ -1,6 +1,6 @@
 # Devanity — Fase C: a costura com o Balance
 
-Status: proposta em 2026-12-08, nenhuma fatia implementada, nenhuma decisão de §6 respondida · Classe de arquitetura: `A2` (cria a fronteira entre dois sistemas e decide quem é dono de cada declaração e de cada afirmação) · `architecture.status`: `open`.
+Status: proposta em 2026-12-08, nenhuma fatia implementada; C-1, C-2 e C-3 respondidas pelo mantenedor na mesma data (§6), C-4, C-5 e C-6 abertas · Classe de arquitetura: `A2` (cria a fronteira entre dois sistemas e decide quem é dono de cada declaração e de cada afirmação) · `architecture.status`: `open`.
 
 Companheiro de [SPEC.md](SPEC.md), [PLAN.md](PLAN.md) e [FASE-B.md](FASE-B.md). Cobre os dois repositórios, `usedevanity/skills` e `usedevanity/balance`; o que muda no Balance está descrito aqui e vira issue lá quando esta fase for aceita. Onde conflita com a SPEC, vale o que o mantenedor aceitar em §6.
 
@@ -140,16 +140,16 @@ A0.3 (com C0) → C1 → C2 → C3 → C4 → C5
 
 ## 6. Decisões
 
-Todas abertas. A coluna "recomendação" não é resposta: nada desta fase começa antes do mantenedor responder C-1, C-2 e C-3.
+C-1, C-2 e C-3, as que bloqueavam o começo, foram respondidas pelo mantenedor em 2026-12-08, as três pela opção recomendada. C-4, C-5 e C-6 seguem abertas: nelas a coluna "recomendação" não é resposta, e cada uma bloqueia só a fatia que nomeia.
 
-| # | Pergunta | Opções | Recomendação | Bloqueia |
-|---|---|---|---|---|
-| C-1 | O Devanity pode depender do Balance? | sensor opcional · dependência · nenhuma ligação | sensor opcional (driver 6; PLAN proíbe dependência nova) | C2, C5 |
-| C-2 | Onde mora o estado decidido e fechado? | arquivo na árvore · ref do git empurrada · só o ledger local | arquivo na árvore, como o Balance já faz com atestados; só o que está respondido ou fechado | C4 |
-| C-3 | Quem assina o atestado? | chave da CI · chave do mantenedor · chave da sessão | chave da CI; a da sessão nunca (driver 1 e 2) | C1 (metade do atestado) |
-| C-4 | A prova do autor muda de palavra? | manter `VERIFIED` e recusar por sonda na classe · renomear o status do autor | manter: o bloco é lei medida; a regra entra no job e no oráculo | C1 |
-| C-5 | Quem é dono das fronteiras? | `balance.json` · `devanity.rules.json` · os dois | `balance.json`; o mapa fica com autoridade (§3.3) | C3 |
-| C-6 | Que fatos do diff contam como classe de alto risco? | lista fechada, cada item com um replay que o justifica · heurística aberta | lista fechada, começando por listener de rede e dependência nova | C2 |
+| # | Pergunta | Opções | Recomendação | Bloqueia | Resposta |
+|---|---|---|---|---|---|
+| C-1 | O Devanity pode depender do Balance? | sensor opcional · dependência · nenhuma ligação | sensor opcional (driver 6; PLAN proíbe dependência nova) | C2, C5 | **sensor opcional** (2026-12-08) |
+| C-2 | Onde mora o estado decidido e fechado? | arquivo na árvore · ref do git empurrada · só o ledger local | arquivo na árvore, como o Balance já faz com atestados; só o que está respondido ou fechado | C4 | **arquivo na árvore** (2026-12-08) |
+| C-3 | Quem assina o atestado? | chave da CI · chave do mantenedor · chave da sessão | chave da CI; a da sessão nunca (driver 1 e 2) | C1 (metade do atestado) | **chave da CI** (2026-12-08) |
+| C-4 | A prova do autor muda de palavra? | manter `VERIFIED` e recusar por sonda na classe · renomear o status do autor | manter: o bloco é lei medida; a regra entra no job e no oráculo | C1 | aberta |
+| C-5 | Quem é dono das fronteiras? | `balance.json` · `devanity.rules.json` · os dois | `balance.json`; o mapa fica com autoridade (§3.3) | C3 | aberta |
+| C-6 | Que fatos do diff contam como classe de alto risco? | lista fechada, cada item com um replay que o justifica · heurística aberta | lista fechada, começando por listener de rede e dependência nova | C2 | aberta |
 
 ## 7. Riscos e o que esta fase não afirma
 
