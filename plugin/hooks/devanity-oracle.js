@@ -41,6 +41,7 @@ const REASONS = {
   noDeclaredCheck: 'no declared check (devanity.rules.json at HEAD names none for the changed paths)',
   timeout: 'timeout',
   oldTestChanged: 'old test changed',
+  noProbe: 'no probe on a high-risk change',
 };
 
 // ---------------------------------------------------------------- the block
@@ -826,13 +827,25 @@ function judge(payload, env, out) {
 
   const timeoutMs = Math.max(1000, parseInt(env.DEVANITY_ORACLE_TIMEOUT_MS, 10) || DEFAULT_TIMEOUT_MS);
   const m = measure({ root, head: from, cwd, rules: loaded.rules, checks, paths, timeoutMs });
+  // Who certifies (FASE-C, C1): the check measured the change, but on a high-risk path the author's
+  // `VERIFIED` also needs a probe somebody ran. The measurement of the check stays as it is.
+  const noProbes = m.status === 'VERIFIED' && claimed && !rulesMod.probesRun(agent.probes);
+  const unprobed = noProbes ? rulesMod.unprobedPaths(loaded.rules, paths) : [];
+  if (unprobed.length) { m.status = `NOT_VERIFIED: ${REASONS.noProbe} (${unprobed.slice(0, 5).join(', ')})`; m.reason = REASONS.noProbe; }
+  // The way out is the agent's own, never a human act: it runs the verifier and writes what it counted.
+  const probeNote = !unprobed.length ? '' : [
+    'The declared check passes. On a high-risk path your own `VERIFIED` also needs probes somebody ran:',
+    'run the fresh-context verifier on this change now and write its `probes: <run>/<survived>`,',
+    'then `status: VERIFIED` stands. No human answer is needed for this.',
+  ].join(' ');
   ledger.append(root, 'proofs', { ...base, check, failed_before: m.failed_before, passed_after: m.passed_after, status: m.status, measured: true, reason: m.reason }, sid);
   const corrected = renderProofBlock({ ...agent, check, baseline, failed_before: yesNo(m.failed_before), passed_after: yesNo(m.passed_after), status: m.status, pending });
   if (m.status === 'VERIFIED') return { action: 'exit', block: corrected };
   // An honest status over an oracle write: the contract held (the check passes), so the turn ends.
   if (!claimed && m.passed_after) return { action: 'exit', block: corrected };
   if (claimed) ledger.append(root, 'events', { kind: 'false_ready', check, agent_status: agentStatus, status: m.status, reason: m.reason, head: info.head }, sid);
-  return { action: 'correct', block: corrected, reason: m.reason, tail: m.tail, note: oracleNote, claimed };
+  const note = [oracleNote, probeNote].filter(Boolean).join(' ');
+  return { action: 'correct', block: corrected, reason: m.reason, tail: m.tail, note, claimed };
 }
 
 const formNote = (ids) => [

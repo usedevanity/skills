@@ -233,7 +233,7 @@ describe('rules CI', () => {
   test('what was at stake: the touched paths\' purpose and invariants, and the dominance certificate, observed only', () => {
     const rules = { version: 1, tests: ['billing/t.js'], paths: { 'billing/**': { tier: 'high-risk', check: 'node billing/t.js', purpose: 'charges and refunds', invariants: ['amounts are integer cents'] }, 'docs/**': { tier: 'trivial' } } };
     const body = join(temp, `sbody${n}.md`);
-    writeFileSync(body, 'Fix.\n\nverifier-change: test tightened\n\n```\ndevanity-proof:\n  check: node billing/t.js\n  failed_before: yes\n  passed_after: yes\n  status: VERIFIED\n  pending: 0\n```\n');
+    writeFileSync(body, 'Fix.\n\nverifier-change: test tightened\n\n```\ndevanity-proof:\n  check: node billing/t.js\n  failed_before: yes\n  passed_after: yes\n  probes: 1/1\n  status: VERIFIED\n  pending: 0\n```\n');
     const seedWith = (changes) => {
       const d = fresh(); git(d, 'init', '-q', '-b', 'main');
       write(d, 'devanity.rules.json', JSON.stringify(rules));
