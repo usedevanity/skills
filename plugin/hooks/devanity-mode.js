@@ -615,10 +615,19 @@ function receipt(cwd) {
   const since = Date.now() - s.window_days * 86400000;
   const measured = (p) => p && p.measured === true && /^VERIFIED\b/i.test(String(p.status || ''));
   const proven = ledger.read(cwd, 'proofs').filter((p) => measured(p) && (!p.ts || Date.parse(p.ts) >= since)).length;
-  if (!caught && !held && !answers && !proven) return '';
+  // the friction rigor cost: a path held and later allowed by a human, and the targets the guard could not read
+  const recent = ledger.read(cwd, 'events').filter((e) => !e.ts || Date.parse(e.ts) >= since);
+  const grants = ledger.read(cwd, 'decisions').filter((d) => d.status === 'decided' && d.by === 'human' && ledger.isGrant(d) && typeof d.ts === 'string');
+  const covers = (d, rel) => [d.path, ...(Array.isArray(d.paths) ? d.paths : [])].some((g) => typeof g === 'string' && g && rulesMod.globToRegExp(g).test(rel));
+  const lifted = new Set(recent.filter((e) => e.kind === 'blocked' && typeof e.path === 'string' && typeof e.ts === 'string'
+    && grants.some((d) => d.ts > e.ts && covers(d, e.path))).map((e) => e.path)).size;
+  const unread = recent.filter((e) => e.kind === 'unresolved_write').reduce((sum, e) => sum + (Number.isInteger(e.count) && e.count > 0 ? e.count : 0), 0);
+  if (!caught && !held && !answers && !proven && !unread) return '';
   const parts = [
     n(caught, '"ready" the check did not back', '"ready" claims the check did not back'),
     `${n(held, 'write held', 'writes held')} for a human`,
+    n(lifted, 'hold a human then allowed', 'holds a human then allowed'),
+    n(unread, 'write target the guard could not read', 'write targets the guard could not read'),
     n(answers, 'answer recorded', 'answers recorded'),
     n(proven, 'proof measured VERIFIED', 'proofs measured VERIFIED'),
   ];

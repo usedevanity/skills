@@ -269,6 +269,7 @@ describe('the fail-first baseline is the session start, whatever the session com
   }
   test('a fix committed before the Stop is measured against the start: VERIFIED, as the same edit uncommitted', async () => {
     const d = await seeded('module.exports = (a, b) => a - b;\n');
+    await say(d, '/devanity allow src/**');   // the write is permitted, as the guard would have required (G-031)
     writeFileSync(join(d, 'src', 'mod.js'), 'module.exports = (a, b) => a + b;\n');
     writeFileSync(join(d, 'src', 'mod.test.js'), STEST);
     commit(d);

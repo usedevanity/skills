@@ -6,7 +6,8 @@
 //   (a) a file tool on a `high-risk` path with no human decision covering it in the ledger → block
 //   (b) a Bash command that writes into such a path (redirect, tee, sed -i, mv, cp, rm, git
 //       checkout --, git restore, truncate, dd of=, install) → same rule; read over what the shell
-//       runs (rules.shellCommands), still a heuristic: a floor, the reference CI job is the ceiling
+//       runs (rules.shellCommands), still a heuristic: a floor. The Stop judges the session's diff,
+//       CI the PR's; a target it cannot name exactly is traced as `unresolved_write`
 //   (c) a Bash command that needs more authority than the session holds → block
 //   (o) a high-risk path whose map entry, as committed at the session's start, says `"write": "oracle"` → allow,
 //       and record the write: the Stop hook measures the entry's check in the same turn
@@ -124,66 +125,141 @@ function looksLikePath(tok) {
 // redirect targets always count; for writer commands, every path-like argument counts (sed only
 // with -i; git only for checkout -- / restore; dd only of=; cp, install and mv their destination, and
 // mv its sources).
-function writtenPaths(command) {
-  const out = new Set();
-  for (const c of rules.shellCommands(command).commands) {
-    c.writes.forEach((t) => out.add(t));
-    const toks = c.words.map((w) => w.value);
-    const k = c.at;
-    const cmd = toks[k];
-    if (!WRITERS.has(cmd)) continue;
-    const args = toks.slice(k + 1);
-    if (cmd === 'sed') {
-      if (!args.some((a) => /^-[a-zA-Z]*i|^--in-place/.test(a))) continue;
-      // The script (`s/a/b/`) contains slashes: skip it. It follows -e/--expression, or is the
-      // first non-flag argument when neither -e nor -f is given.
-      const files = [];
-      let scriptSeen = args.some((a) => /^-[a-zA-Z]*[ef]|^--(expression|file)/.test(a));
-      for (let j = 0; j < args.length; j++) {
-        const a = args[j];
-        if (/^-[a-zA-Z]*[ef]$|^--(expression|file)$/.test(a)) { j++; continue; }
-        if (a.startsWith('-')) continue;
-        if (!scriptSeen) { scriptSeen = true; continue; }
-        files.push(a);
-      }
-      files.filter(looksLikePath).forEach((a) => out.add(a));
-    } else if (cmd === 'git') {
-      const sub = args[0];
-      if (sub === 'checkout') { const d = args.indexOf('--'); if (d >= 0) args.slice(d + 1).filter(looksLikePath).forEach((a) => out.add(a)); }
-      else if (sub === 'restore') args.slice(1).filter((a) => looksLikePath(a) && !a.startsWith('--source')).forEach((a) => out.add(a));
-    } else if (cmd === 'cp' || cmd === 'install' || cmd === 'mv') {
-      // the destination is written, and mv also removes its sources. A destination may be a
-      // directory, named with or without its `/`: each source by its name in it.
-      const { sources, dest } = rules.copyTargets(args);
-      if (cmd === 'mv') sources.filter(looksLikePath).forEach((a) => out.add(a));
-      if (dest) {
-        if (looksLikePath(dest)) out.add(dest);
-        if (args.some((a) => a === '-t' || a.startsWith('--target-directory')) || sources.length > 1 || !/\.[A-Za-z0-9]+$/.test(dest)) sources.forEach((src) => out.add(path.posix.join(dest, path.posix.basename(src))));
-      }
-    } else if (cmd === 'ln') {
-      // A link to a guarded path is write access to it: the link and what it points at are both
-      // judged. A symbolic target is relative to the link's directory (to here with -r); joined
-      // unnormalized, so checkPath walks a `..` from where a link in it lands. One source and no
-      // -t leaves the destination ambiguous (a directory, or the link's name): both are judged.
-      const { sources, dest } = rules.copyTargets(args);
-      const flags = args.filter((a) => /^-[a-zA-Z]+$/.test(a)).join('');
-      const symbolic = /s/.test(flags) || args.includes('--symbolic');
-      const relative = /r/.test(flags) || args.includes('--relative');
-      const intoDir = args.some((a) => a === '-t' || a.startsWith('--target-directory')) || sources.length > 1 || (dest || '').endsWith('/');
-      if (dest) out.add(dest);
-      for (const src of sources) {
-        if (dest && intoDir) out.add(`${dest.replace(/\/+$/, '')}/${path.posix.basename(src)}`);
-        if (!symbolic || relative || path.posix.isAbsolute(src) || !dest) { out.add(src); continue; }
-        const dirs = intoDir ? [dest] : [path.posix.dirname(dest), dest];
-        dirs.forEach((dir) => out.add(`${dir.replace(/\/+$/, '')}/${src}`));
-      }
-    } else if (cmd === 'dd') {
-      args.filter((a) => a.startsWith('of=')).forEach((a) => out.add(a.slice(3)));
-    } else {
-      args.filter(looksLikePath).forEach((a) => out.add(a));
+// Each comes with `certain`: whether the guard can name the file it lands on (G-031). An expansion
+// (`$S/x`, `~/x`, a glob) or any path after a `cd`/`pushd`/`popd` in the same command is not certain,
+// unless the command is linear (below) and the guard followed it there.
+const MOVES = new Set(['cd', 'pushd', 'popd']);
+const UNRESOLVED = /[$`*?[]|^~/;
+// A linear command: simple commands joined by `&&` alone, so each runs in this shell, in order, and only
+// if the one before succeeded. No subshell, group, compound, `!`, substitution, pipe, `;`, background,
+// newline, backslash or `$` in single quotes: none of the text holds what the parser flattens. In one,
+// a literal `cd`/`pushd` (`/abs`, `.`, `..`, `./x`; a bare name is CDPATH's) and a standalone `X=v` or
+// `export X=v` with a plain value are known; `$X`/`${X}` expand from them. Builtins that set variables
+// or run other text forget all; a target that still holds an expansion stays unresolved (G-032).
+// deferred: a function the user's shell defines over `cd`, or an IFS from its environment, is not seen;
+// a literal path through a link this same command creates is judged where it reads, as before. Revisit
+// if a session's shell is known to redefine either.
+const FORGETS = new Set(['read', 'printf', 'declare', 'typeset', 'local', 'readonly', 'unset', 'mapfile', 'readarray', 'getopts',
+  'let', 'set', 'shift', 'wait', 'shopt', 'export']);
+const LEAVES = new Set(['source', '.', 'builtin', 'enable', 'popd', 'eval']);   // may also change the directory
+const PLAIN = /^[^$`*?[\s~]+$/;
+const ASSIGN = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/s;
+const EXPAND = /\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))/g;
+const isLinear = (command, parsed) => !parsed.dynamic && !parsed.remote.length && !/'[^']*\$/.test(command)
+  && !/[(){}`;|&\n\\!#]/.test(command.replace(/\$\{[A-Za-z_][A-Za-z0-9_]*\}/g, '').replace(/&&|\d*>&\d*-?|&>>?/g, ''))
+  && parsed.commands.every((c, k) => k === 0 || c.op === '&&');
+// The protected files by name: the map and the ledger's. The ledger lives in .git, outside every diff the
+// Stop reads: an unresolved target whose last name is one of them blocks, ceiling or not.
+// An unresolved target still meets the ceiling (G-032 = a): only an exact reading (a linear command,
+// below) lifts a block.
+const PROTECTED_NAMES = new Set([rules.FILE, ...ledger.KINDS.map((k) => `${k}.jsonl`)]);
+const WHOLE = /\/\.$/;   // `dir/.`: a directory replaced whole, with all it holds (cp -T, a `src/.` copied)
+const lastName = (target) => String(target).replace(/\/+$/, '').split('/').pop();
+function writtenPaths(command, cwd) {
+  const out = new Map();
+  const put = (t, certain) => { if (!out.has(t) || !out.get(t)) out.set(t, certain); };
+  const parsed = rules.shellCommands(command);
+  if (!isLinear(command, parsed)) {
+    let moved = false;
+    for (const c of parsed.commands) {
+      for (const t of commandWrites(c)) put(t, !moved && !UNRESOLVED.test(t));
+      if (MOVES.has(path.posix.basename(String((c.words[c.at] || {}).value || '')))) moved = true;
     }
+    return [...out].map(([p, certain]) => ({ path: p, certain }));
   }
-  return [...out];
+  const vars = new Map();
+  let here = cwd; let moved = false; let split = true;   // here: null once the directory is unknown
+  const expand = (t) => String(t).replace(EXPAND, (m, a, b) => (split && vars.has(a || b) ? vars.get(a || b) : m));
+  const learn = (word) => {
+    const [, name, value] = ASSIGN.exec(word) || [];
+    if (name === 'IFS') split = false;   // words split otherwise from here on: no expansion is known again
+    else if (name && PLAIN.test(value)) vars.set(name, value);
+    else if (name) vars.delete(name);
+  };
+  for (const c of parsed.commands) {
+    const v = c.words.map((x) => x.value);
+    for (const t of commandWrites(c)) {
+      const e = expand(t);
+      if (UNRESOLVED.test(e)) put(t, false);
+      else if (path.isAbsolute(e)) put(e, true);
+      else if (!moved) put(e, true);
+      else if (here) put(`${here}${path.sep}${e}`, true);   // unnormalized: realish walks a `..` from where a link lands
+      else put(t, false);
+    }
+    const name = v[c.at];
+    if (c.at >= v.length) v.forEach(learn);
+    else if (name === 'export' && v.slice(c.at + 1).every((a) => ASSIGN.test(a))) v.slice(c.at + 1).forEach(learn);
+    else if (name === 'cd' || name === 'pushd') {
+      const to = v.length === c.at + 2 ? expand(v[c.at + 1]) : '';
+      moved = true;
+      if (!here || !/^(?:\/|\.\.?(?:\/|$))/.test(to) || UNRESOLVED.test(to)) here = null;
+      else { const next = path.resolve(here, to); try { here = fs.realpathSync(next); } catch (err) { here = next; } }
+    } else if (LEAVES.has(name)) { here = null; moved = true; vars.clear(); }
+    else if (FORGETS.has(name)) vars.clear();
+  }
+  return [...out].map(([p, certain]) => ({ path: p, certain }));
+}
+function commandWrites(c) {
+  const out = new Set();
+  c.writes.forEach((t) => out.add(t));
+  const toks = c.words.map((w) => w.value);
+  const k = c.at;
+  const cmd = toks[k];
+  if (!WRITERS.has(cmd)) return out;
+  const args = toks.slice(k + 1);
+  if (cmd === 'sed') {
+    if (!args.some((a) => /^-[a-zA-Z]*i|^--in-place/.test(a))) return out;
+    // The script (`s/a/b/`) contains slashes: skip it. It follows -e/--expression, or is the
+    // first non-flag argument when neither -e nor -f is given.
+    const files = [];
+    let scriptSeen = args.some((a) => /^-[a-zA-Z]*[ef]|^--(expression|file)/.test(a));
+    for (let j = 0; j < args.length; j++) {
+      const a = args[j];
+      if (/^-[a-zA-Z]*[ef]$|^--(expression|file)$/.test(a)) { j++; continue; }
+      if (a.startsWith('-')) continue;
+      if (!scriptSeen) { scriptSeen = true; continue; }
+      files.push(a);
+    }
+    files.filter(looksLikePath).forEach((a) => out.add(a));
+  } else if (cmd === 'git') {
+    const sub = args[0];
+    if (sub === 'checkout') { const d = args.indexOf('--'); if (d >= 0) args.slice(d + 1).filter(looksLikePath).forEach((a) => out.add(a)); }
+    else if (sub === 'restore') args.slice(1).filter((a) => looksLikePath(a) && !a.startsWith('--source')).forEach((a) => out.add(a));
+  } else if (cmd === 'cp' || cmd === 'install' || cmd === 'mv') {
+    // the destination is written, and mv also removes its sources. A destination may be a
+    // directory, named with or without its `/`: each source by its name in it.
+    const { sources, dest, whole } = rules.copyTargets(args);
+    if (cmd === 'mv') sources.filter(looksLikePath).forEach((a) => out.add(a));
+    // -T: the destination itself is replaced, a directory with all it holds (`dest/.`, see WHOLE)
+    if (dest && whole) out.add(`${dest.replace(/\/+$/, '')}/.`);
+    else if (dest) {
+      if (looksLikePath(dest)) out.add(dest);
+      const into = (src) => (path.posix.basename(src) === '.' ? `${dest.replace(/\/+$/, '')}/.` : path.posix.join(dest, path.posix.basename(src)));
+      if (args.some((a) => a === '-t' || a.startsWith('--target-directory')) || sources.length > 1 || !/\.[A-Za-z0-9]+$/.test(dest)) sources.forEach((src) => out.add(into(src)));
+    }
+  } else if (cmd === 'ln') {
+    // A link to a guarded path is write access to it: the link and what it points at are both
+    // judged. A symbolic target is relative to the link's directory (to here with -r); joined
+    // unnormalized, so checkPath walks a `..` from where a link in it lands. One source and no
+    // -t leaves the destination ambiguous (a directory, or the link's name): both are judged.
+    const { sources, dest, whole } = rules.copyTargets(args);
+    const flags = args.filter((a) => /^-[a-zA-Z]+$/.test(a)).join('');
+    const symbolic = /s/.test(flags) || args.includes('--symbolic');
+    const relative = /r/.test(flags) || args.includes('--relative');
+    const intoDir = !whole && (args.some((a) => a === '-t' || a.startsWith('--target-directory')) || sources.length > 1 || (dest || '').endsWith('/'));
+    if (dest) out.add(dest);
+    for (const src of sources) {
+      if (dest && intoDir) out.add(`${dest.replace(/\/+$/, '')}/${path.posix.basename(src)}`);
+      if (!symbolic || relative || path.posix.isAbsolute(src) || !dest) { out.add(src); continue; }
+      const dirs = intoDir ? [dest] : [path.posix.dirname(dest), dest];
+      dirs.forEach((dir) => out.add(`${dir.replace(/\/+$/, '')}/${src}`));
+    }
+  } else if (cmd === 'dd') {
+    args.filter((a) => a.startsWith('of=')).forEach((a) => out.add(a.slice(3)));
+  } else {
+    args.filter(looksLikePath).forEach((a) => out.add(a));
+  }
+  return out;
 }
 
 // ---- messages ---------------------------------------------------------------------------------
@@ -243,25 +319,6 @@ function roleMessage(tool, rel, role, via) {
   ].join('\n');
 }
 
-// The approved scope (A1.4): once a human decision with a path is tied to the open change, the
-// union of those paths and the change's declared scope is the write ceiling. An agent-declared
-// scope alone limits nothing: the authority is the human's `allow <glob>` (or `decide --path`).
-// Approved with `/devanity go`, the ceiling is the scope as the human saw it plus what they allowed
-// since: a scope declared afterwards widens nothing.
-function approvedScope(root, c) {
-  if (!c) return null;
-  const str = (g) => typeof g === 'string' && g !== '';
-  // Past a grant's 24 h the scope it approved still bounds the open change (G-013): the cap ends the
-  // permission, never the restriction.
-  const granted = ledger.inForce(root, { capped: false }).filter((d) => d.contract === c.id && (str(d.path) || Array.isArray(d.paths)));
-  if (!granted.length) return null;
-  const go = granted.some((d) => Array.isArray(d.paths));
-  const paths = granted.flatMap((d) => [d.path, ...(Array.isArray(d.paths) ? d.paths : [])]).filter(str);
-  return { contract: c.id, go, named: [...new Set(paths)], decisions: granted.map((d) => d.id), approved: [...new Set([...paths, ...(go ? [] : rules.scopeGlobs(c.scope))])] };
-}
-function inApproved(ceiling, rel) {
-  return ceiling.approved.some((g) => rules.globCovers(g, rel));
-}
 function scopeMessage(tool, rel, ceiling, via, launch) {
   return [
     header(tool, rel, via),
@@ -366,13 +423,8 @@ function evaluate(payload, env) {
   const role = rt.agentRole(payload.agent_type);
   const open = ledger.openContracts(root);   // read once: a command naming many paths asks for each
   const change = open[0] || null;   // ledger.openContract: the one a human decision is tied to
-  // The ceiling is every open change's that a human tied a decision to: declaring another change
-  // never lifts it.
-  // Once any of them was approved with `go`, only what humans named counts: no change's declared
-  // scope widens a ceiling a human approved as seen.
-  const parts = open.map((c) => approvedScope(root, c)).filter(Boolean);
-  const anyGo = parts.some((p) => p.go);
-  const ceiling = parts.length ? { contract: parts[0].contract, go: anyGo, decisions: parts.flatMap((p) => p.decisions), approved: [...new Set(parts.flatMap((p) => (anyGo ? p.named : p.approved)))] } : null;
+  // The ceiling every open change a human tied a decision to sets (oracle.writeCeiling).
+  const ceiling = oracle.writeCeiling(root, open);
   // What one `/devanity go` would cover: the scope the open change declares now, unless it is wider
   // than a high-risk area (refused whole).
   const declared = change ? rules.scopeGlobs(change.scope) : [];
@@ -391,7 +443,9 @@ function evaluate(payload, env) {
     const resolved = realish(raw);
     // The ledger lives in the common git dir, which a linked worktree or a link can name from
     // anywhere: judged by where the write lands, before any reading relative to the tree.
-    if ((ledgerReal && (resolved === ledgerReal || resolved.startsWith(ledgerReal + path.sep))) || sameFileAsProtected(resolved, protectedFiles)) {
+    // A directory replaced whole (`cp -rT x .`, `cp -r x/. .`) holding a protected file overwrites it too.
+    const whole = WHOLE.test(target) && protectedFiles.some((f) => f.startsWith(resolved.replace(/\/*$/, '/')));
+    if (whole || (ledgerReal && (resolved === ledgerReal || resolved.startsWith(ledgerReal + path.sep))) || sameFileAsProtected(resolved, protectedFiles)) {
       const rule = { tier: 'high-risk', glob: '.git/devanity/**', builtin: true };
       const shown = rules.relPath(root, abs) || abs;
       findings.push({ message: pathMessage(tool, shown, rule, via, null), event: { tool, path: shown, rule: { glob: rule.glob, tier: rule.tier } } });
@@ -422,7 +476,7 @@ function evaluate(payload, env) {
     const rule = ruleWithProtected(loaded, rel);
     const byOracle = rule.tier === 'high-risk' ? oracleGrant(root, rule, rel, memo, payload.session_id ? String(payload.session_id) : null) : null;
     if (byOracle && byOracle.glob) { granted.push({ path: rel, ...byOracle }); return; }
-    if (ceiling && !inApproved(ceiling, rel)) {
+    if (ceiling && !oracle.inCeiling(ceiling, rel)) {
       const l = launchFor(rel);
       findings.push({ message: scopeMessage(tool, rel, ceiling, via, l), event: { tool, path: rel, level: l && l.covers ? 'go' : 'allow', scope: { contract: ceiling.contract, approved: ceiling.approved } }, pending: queued });
     }
@@ -443,7 +497,20 @@ function evaluate(payload, env) {
     const command = String(input.command || '');
     // one guarded path blocks the command: past 50 found, the rest are only counted
     let more = 0;
-    for (const p of writtenPaths(command)) { if (findings.length >= 50) more++; else checkPath(p, command.slice(0, 120)); }
+    const written = writtenPaths(command, cwd);
+    // one trace per call, its list capped: a flood of targets never costs the hook budget or the ledger more
+    const unresolved = written.filter((w) => !w.certain).map((w) => w.path);
+    if (unresolved.length) ledger.append(root, 'events', { kind: 'unresolved_write', count: unresolved.length, paths: unresolved.slice(0, 20) }, sid);
+    for (const w of written) {
+      const name = lastName(w.path);
+      if (findings.length >= 50) { more++; continue; }
+      if (!w.certain && (PROTECTED_NAMES.has(name) || WHOLE.test(w.path))) {
+        const rule = { tier: 'high-risk', glob: name === rules.FILE ? rules.FILE : '.git/devanity/**', builtin: true };
+        const event = { tool, path: w.path, rule: { glob: rule.glob, tier: rule.tier } };
+        findings.push({ message: pathMessage(tool, w.path, rule, command.slice(0, 120), null), event });
+      }
+      checkPath(w.path, command.slice(0, 120));
+    }
     if (more) findings[findings.length - 1].message += `\n  (and ${more} more path(s) in this command not checked one by one)`;
     const need = rules.commandAuthority(loaded.rules, command);
     if (need && rules.authorityRank(need) > rules.authorityRank(auth.have)) {

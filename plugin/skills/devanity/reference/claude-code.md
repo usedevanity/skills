@@ -25,13 +25,6 @@ The guards block only with a valid `devanity.rules.json` (or `DEVANITY_GUARDS=on
 
 Held by the model alone: a read-only mode writes nothing unless the user asks for a record; a writing mode writes one approved unit; the adjudicator runs no command.
 
-## Subagents (measured on 2.1.296, headless `claude -p --plugin-dir`, 2026-10-14)
-
-- `SubagentStart`, `PreToolUse` and `SubagentStop` inside a subagent carry `agent_id` and `agent_type`; a plugin agent's type is namespaced `<plugin>:<agent>`, so a guard matches the suffix.
-- `isolation: worktree` holds for a plugin-distributed agent: its `cwd` and writes land in `<repo>/.claude/worktrees/agent-<id>` on branch `worktree-agent-<id>` from the default branch.
-- `SubagentStop` with `{"decision":"block","reason":…}` keeps the subagent running with the reason as its next instruction and fires again with `stop_hook_active: true`; the payload carries `last_assistant_message`, `agent_transcript_path`, and a `cwd` that is the agent's worktree.
-- A `PreToolUse` hook's `hookSpecificOutput.additionalContext` reaches the model before the tool runs (2.1.299, headless: the model quoted the injected token and principle id in its answer).
-
 ## Menus
 
 A menu is the `AskUserQuestion` tool. It is only ever the projection of an emitted decision block or the closing next-step chooser. The emitted text is the source of truth, and choosing an option is exactly typing that `/devanity …` command, so the stops are unchanged.
