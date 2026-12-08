@@ -325,7 +325,8 @@ if (base && rulesMod && !loaded.errors.length) {
   }
 
   // proof block in the PR body for rung 3+
-  const needsProof = touched.some((t) => t.rule.tier !== 'trivial');
+  // A path a rename left is still a path the change touched: where it lands does not lower its tier.
+  const needsProof = touched.some((t) => t.rule.tier !== 'trivial' || (t.from && rulesMod.ruleFor(rules, t.from).tier !== 'trivial'));
   if (needsProof && !selfCheck && !flag('--no-proof-required')) {
     const body = prBody();
     if (body === null) note('no pull request body available (not a pull_request event and no --pr-body-file): proof requirement not checked');

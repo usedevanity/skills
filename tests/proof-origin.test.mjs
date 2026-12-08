@@ -94,12 +94,18 @@ describe('C1, CI job: an author cannot certify a high-risk change alone', () => 
     }
   });
 
-  test('a file renamed out of a high-risk glob is still a high-risk change', () => {
-    const d = ciRepo(HIGH, 'lib/other.js');
-    git(d, 'mv', 'billing/charge.js', 'lib/charge.js'); commitAll(d, 'move');
-    const r = runCi(d, verified('0/0'));
-    assert.equal(r.code, 1, r.out);
-    assert.match(r.out, /billing\/charge\.js/, r.out);
+  test('a file renamed out of a high-risk glob is still a high-risk change, wherever it lands', () => {
+    for (const to of ['lib/charge.js', 'docs/charge.js']) {
+      const d = fresh(); git(d, 'init', '-q', '-b', 'main');
+      write(d, 'devanity.rules.json', JSON.stringify({ version: 1, paths: { 'billing/**': HIGH, 'lib/**': { tier: 'normal' }, 'docs/**': { tier: 'trivial' } } }));
+      for (const f of ['billing/charge.js', 'billing/keep.js', 'lib/util.js', 'docs/readme.js']) write(d, f, 'module.exports = 1;\n');
+      commitAll(d); git(d, 'checkout', '-qb', 'feature');
+      git(d, 'mv', 'billing/charge.js', to); commitAll(d, 'move');
+      const r = runCi(d, verified('0/0'));
+      assert.equal(r.code, 1, `${to}\n${r.out}`);
+      assert.match(r.out, /no probe run.*billing\/charge\.js/, r.out);
+      assert.equal(runCi(d, verified('3/3')).code, 0);
+    }
   });
 
   test('a change that grants itself `write: oracle` edits a verifier', () => {
