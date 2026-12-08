@@ -218,9 +218,15 @@ const answerToken = (labels, k) => {
 const PLAIN_PATH = /^(?!-)[A-Za-z0-9_@+.\/-]+$/;
 const MAP_GLOB = /^(?!-)[A-Za-z0-9_@+.\/*?{},[\]!-]+$/;
 const allowLine = (area, mapGlobs) => (PLAIN_PATH.test(area) || (mapGlobs.has(area) && MAP_GLOB.test(area)) ? `/devanity allow ${area}` : null);
+// The map as committed at HEAD, the version a human reviewed: a working-tree edit declares nothing
+// (the oracle reads its checks the same way). Before the first commit, the working tree's.
 function mapGlobs(cwd) {
-  const loaded = rulesMod.loadRules(rt.gitToplevel(cwd) || cwd);
-  return new Set(loaded.errors.length ? [] : loaded.rules.paths.map((p) => p.glob));
+  const root = rt.gitToplevel(cwd) || cwd;
+  const git = (args) => spawnSync('git', args, { cwd: root, encoding: 'utf8', timeout: 3000 });
+  const born = git(['rev-parse', '--verify', '-q', 'HEAD']).status === 0;
+  const shown = born ? git(['show', `HEAD:${rulesMod.FILE}`]) : null;
+  const loaded = !born ? rulesMod.loadRules(root) : shown.status === 0 ? rulesMod.parseRules(shown.stdout) : null;
+  return new Set(!loaded || loaded.errors.length ? [] : loaded.rules.paths.map((p) => p.glob));
 }
 
 // The recommended option as the one-line listings print it: its label, or its token when the label carries a flag.

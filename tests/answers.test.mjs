@@ -356,4 +356,13 @@ describe('what the fresh-context verifier broke (1.1.0)', () => {
     const shown = [(await say(d, '/devanity pending')).stdout, (await say(d, '/devanity status')).stdout, JSON.stringify(band(d))].join('\n');
     assert.doesNotMatch(shown, /decide G-1 [^`"\n]*--path/);
   });
+
+  test('a glob is declared only by the committed map: a working-tree edit declares nothing', async () => {
+    const d = repo();
+    writeFileSync(join(d, 'devanity.rules.json'), JSON.stringify({ version: 1, paths: { 'billing/**': { tier: 'high-risk' } } }));
+    commit(d);
+    writeFileSync(join(d, 'devanity.rules.json'), JSON.stringify({ version: 1, paths: { 'billing/**': { tier: 'high-risk' }, '**': { tier: 'normal' } } }));
+    for (const [id, area] of [['D-1', '**'], ['D-2', 'billing/**']]) ledger.append(d, 'decisions', { id, path: area, scope: area, act: 'grant', kind: 'human', status: 'pending', by: 'agent' }, 's1');
+    assert.deepEqual(band(d).areas.map((a) => a.line), ['/devanity allow billing/**']);
+  });
 });
