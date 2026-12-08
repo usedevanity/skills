@@ -124,7 +124,7 @@ function pendingList(cwd) {
     const entries = ledger.optionEntries(d.options);
     const recommended = ledger.labelOf(d.options, d.recommendation);
     const picks = entries.map((o, k) => `    ${k + 1}. ${rt.clip(o, 200)}${recommended && ledger.optionLabels(o)[0] === recommended ? '   (recommended)' : ''}`);
-    if (picks.length) picks.push(`    answer: \`/devanity decide ${rt.clip(d.id, 5000)} ${recommended ? ledger.optionLabels(d.options).indexOf(recommended) + 1 : '<n>'}\``);
+    if (picks.length) picks.push(`    answer: \`/devanity decide ${rt.clip(d.id, 5000)} ${recommended ? answerToken(ledger.optionLabels(d.options), ledger.optionLabels(d.options).indexOf(recommended)) : '<n>'}\``);
     // A changed test, as a reviewer reads it: how much, and what was taken out (what a weakening removes).
     const changed = str(d.diff).split(' ⏎ ');
     const side = (sign, name) => { const ls = changed.filter((l) => l.startsWith(sign)).map((l) => l.slice(1).trim()).filter(Boolean); return [...ls.slice(0, 5).map((l) => `    ${name}: ${rt.clip(l, 160)}`), ls.length > 5 && `    ${name}: … ${ls.length - 5} more`]; };
@@ -187,6 +187,10 @@ function decideAll(args, cwd, sessionId, opts = {}) {
   }
   return parts.map((part) => decide(part, pathGlob, cwd, sessionId, opts)).join('\n');
 }
+
+// What a human types for option k: its number, unless some label is itself a number (a label wins
+// over a position, so there the label is the only unambiguous answer).
+const answerToken = (labels, k) => (labels.some((l) => /^\d+$/.test(l)) ? labels[k] : String(k + 1));
 
 // `<option>` is a placeholder a line prints when it has no label to offer: given as an answer, typed
 // or carried by an `accept`ed recommendation, it answers nothing (as `allow <glob>` grants nothing).
@@ -566,6 +570,30 @@ function status(cwd) {
   return `DEVANITY STATUS: state ${state}; open change: ${change}; pending decisions: ${questions.length}; permissions asked: ${areas.length}.${owedLines.length ? `\n${owedLines.join('\n')}` : ''}${scope}${receipt(cwd)}`;
 }
 
+// `--band`: the same reading as JSON, for the band (hooks/band/register.tsx). Each option carries the
+// line that answers it: the band only fills the prompt box, and the human sends it. Read-only.
+function band(cwd) {
+  const empty = { state: rt.readState(), change: null, owed: [], areas: [], go: false, receipt: '' };
+  if (empty.state === 'off' || !ledger.ledgerDir(cwd)) return empty;
+  const { questions, areas, l, waiting } = owedNow(cwd);
+  const c = l && l.change;
+  return {
+    ...empty,
+    change: c ? { id: rt.clip(c.id, 40), phase: rt.clip(c.phase, 20) } : null,
+    owed: questions.slice(0, 5).map((q) => {
+      const recommended = ledger.labelOf(q.options, q.recommendation);
+      return {
+        id: rt.clip(q.id, 200),
+        question: rt.clip(typeof q.question === 'string' ? q.question : '', 120),
+        options: ledger.optionLabels(q.options).slice(0, 6).map((label, k, all) => ({ n: k + 1, label: rt.clip(label, 40), recommended: label === recommended, line: `/devanity decide ${rt.clip(q.id, 200)} ${answerToken(all, k)}` })),
+      };
+    }),
+    areas: areas.slice(0, 5).map((a) => ({ area: rt.clip(a.area, 80), line: `/devanity allow ${rt.clip(a.area, 200)}` })),
+    go: Boolean(waiting),
+    receipt: receipt(cwd).trim(),
+  };
+}
+
 // Every human prompt is one attention event (A0.1): its type, its size and the change it lands in.
 // The text itself never enters the ledger. Best effort, like every ledger write.
 function recordTurn(cwd, raw, type, sessionId, decisionId, act, actPath) {
@@ -616,7 +644,8 @@ module.exports = { launch, launchLine };
 
 if (require.main === module) {
   try {
-    main();
+    if (process.argv[2] === '--band') { let v; try { v = band(process.cwd()); } catch (e) { v = { state: 'on', change: null, owed: [], areas: [], go: false, receipt: '' }; } process.stdout.write(JSON.stringify(v), () => rt.exitSoon(0)); }
+    else main();
   } catch (e) {
     rt.exitSoon(0);
   }

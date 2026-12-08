@@ -10,5 +10,6 @@
   "repository": "https://github.com/usedevanity/skills",
   "license": "CC-BY-NC-4.0",
   "keywords": ["engineering", "code-review", "planning", "architecture", "verification"],
-  "hooks": "./hooks/hooks.json"
+  "hooks": ["./hooks/hooks.json", "./hooks/band.json"],
+  "types": "./hooks/band/types.d.ts"
 }

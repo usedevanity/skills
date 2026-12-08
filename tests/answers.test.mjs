@@ -166,3 +166,32 @@ describe('what a human reads', () => {
     assert.match(out.systemMessage, /devanity caught a "ready"/);
   });
 });
+
+describe('the band reads one JSON view of what is owed', () => {
+  const band = (cwd) => JSON.parse(spawnSync(process.execPath, [MODE, '--band'], { cwd, env: baseEnv(), encoding: 'utf8' }).stdout);
+
+  test('nothing owed, nothing open: an empty view', () => {
+    const v = band(repo());
+    assert.deepEqual([v.change, v.owed, v.areas, v.go], [null, [], [], false]);
+  });
+
+  test('a question carries its numbered options and the line each one types', async () => {
+    const d = repo();
+    await stop(d, ['- **[DECIDE][blocking][G-1][rule] How is a plan change charged?**', '  - axis: billing × proration', '  - options: prorate → by the day · full → the whole cycle', '  - recommendation: full, p=0.8'].join('\n'));
+    const v = band(d);
+    assert.equal(v.owed[0].id, 'G-1');
+    assert.deepEqual(v.owed[0].options, [
+      { n: 1, label: 'prorate', recommended: false, line: '/devanity decide G-1 1' },
+      { n: 2, label: 'full', recommended: true, line: '/devanity decide G-1 2' },
+    ]);
+  });
+
+  test('an open change waiting for its launch offers `go`; outside git the view is empty, never an error', async () => {
+    const d = repo();
+    writeFileSync(join(d, 'devanity.rules.json'), JSON.stringify({ version: 1, paths: { 'src/**': { tier: 'high-risk' } } }));
+    await stop(d, 'Plan.\n\ndevanity-contract:\n  id: C-1\n  phase: EXECUTE\n  intent: x\n  scope: src/**\n  proof: node -e 0\n');
+    const v = band(d);
+    assert.equal(v.change.id, 'C-1'); assert.equal(v.go, true);
+    assert.deepEqual(band(fresh('nogit')).owed, []);
+  });
+});

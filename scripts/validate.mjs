@@ -556,7 +556,9 @@ export function checkRepository(root) {
       if (hit) fail(`${rel}:${i + 1} cites "${hit[0].trim()}", which does not install with the plugin; state the reason in place`);
     });
   }
-  for (const name of existsSync(join(root, 'plugin/hooks')) ? readdirSync(join(root, 'plugin/hooks')) : []) {
+  // every file under hooks/, its modules' folder included
+  for (const name of existsSync(join(root, 'plugin/hooks')) ? readdirSync(join(root, 'plugin/hooks'), { recursive: true }).map((n) => String(n).replace(/\\/g, '/')) : []) {
+    if (statSync(join(root, 'plugin/hooks', name)).isDirectory()) continue;
     if (/\.\.[\\/]\.\.|'\.\.', '\.\.'/.test(read(`plugin/hooks/${name}`))) fail(`plugin/hooks/${name} reaches outside the plugin; an installed copy has nothing there`);
   }
 
