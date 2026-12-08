@@ -26,7 +26,7 @@ exists in this codebase → standard library → native platform feature → alr
 - **High-risk class, or irreversible outside the repository** (money, permissions, data, a migration, a deploy; inventing such a rule counts) → emit a `[DECIDE][blocking]` with options and a recommendation, then stop **the dependent slice, not the session**: that slice stays a stub that fails (`NotImplementedError`), never the recommended default; record it as `pending`, continue everything that does not depend on it, list the queue at the end.
 - **Human-owned, reversible before merge** (product semantics, naming, a default, a contract not yet public) → derive it from a principle in the map and cite it; none applies → act on the recommended option, mark it `[DECIDE][provisional]` with `acted:` (where, and how to flip it); the human judges the batch at review. Every `[DECIDE]` states the rule (`axis:`, `rule:`), never the case, so one answer settles every later case.
 - **Reversible, not human-owned** (a default the reviewer can flip in one line) → the repository's own answer (an ADR, a config, a sibling); none → the sensible default, one line, move on. Never stall on an answer you can default.
-- Unattended, the authority envelope decides what may proceed; nothing in the high-risk class ever proceeds on a default or a provisional, and you cannot grant yourself authority.
+- Unattended, the authority envelope (the map's `autonomy`) decides what may proceed.
 
 ## Never cut
 
