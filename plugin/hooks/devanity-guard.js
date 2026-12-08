@@ -130,18 +130,20 @@ function looksLikePath(tok) {
 const MOVES = new Set(['cd', 'pushd', 'popd']);
 const UNRESOLVED = /[$`*?[]|^~/;
 // The protected files by name: the map and the ledger's. The ledger lives in .git, outside every diff the
-// Stop reads, so a target that may land on one is judged before the write, whatever else is unknown.
-const PROTECTED_NAMES = [rules.FILE, ...ledger.KINDS.map((k) => `${k}.jsonl`)];
-// Whether an unresolved target may be a protected file: by its last name, read as a glob when it has one.
-// Null when it may not; 'unknown' when its last name is itself unknown (`$F`), which keeps the ceiling.
-function mayBeProtected(target) {
-  const name = String(target).replace(/\/+$/, '').split('/').pop();
-  if (/[$`]/.test(name) || name === '~') return 'unknown';
-  if (!/[*?[]/.test(name)) return PROTECTED_NAMES.includes(name) ? name : null;
-  const re = new RegExp(`^${name.replace(/[.+^(){}|\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.')}$`);
-  let hit = null;
-  try { hit = PROTECTED_NAMES.find((n) => re.test(n)) || null; } catch (e) { hit = 'unknown'; }
-  return hit;
+// Stop reads, so an unresolved target is never trusted near it. Bash patterns are not modeled (no glob is
+// compiled from the input): an unresolved target leaves the ceiling only when its last name is plainly
+// harmless, a literal that is neither a protected file nor a directory on the way to one; anything else is
+// held as before. A last name that is a protected file blocks, ceiling or not.
+const PROTECTED_NAMES = new Set([rules.FILE, ...ledger.KINDS.map((k) => `${k}.jsonl`)]);
+const ON_THE_WAY = new Set(['.git', 'devanity', '.', '..']);
+const lastName = (target) => String(target).replace(/\/+$/, '').split('/').pop();
+// Every literal segment counts, not only the last: `cd .git && mv x devanity` is read as `devanity/x`.
+function plainlyHarmless(target) {
+  const segs = String(target).split('/').filter(Boolean);
+  if (segs[0] === '.') segs.shift();
+  const name = segs.pop() || '';
+  const near = (seg) => PROTECTED_NAMES.has(seg) || ON_THE_WAY.has(seg);
+  return /^[A-Za-z0-9_.+@-]+$/.test(name) && !near(name) && !segs.some(near);
 }
 function writtenPaths(command) {
   const out = new Map();
@@ -447,15 +449,15 @@ function evaluate(payload, env) {
     // one guarded path blocks the command: past 50 found, the rest are only counted
     let more = 0;
     for (const w of writtenPaths(command)) {
-      const may = w.certain ? null : mayBeProtected(w.path);
+      const name = lastName(w.path);
       if (!w.certain) ledger.append(root, 'events', { kind: 'unresolved_write', path: w.path }, sid);
       if (findings.length >= 50) { more++; continue; }
-      if (may && may !== 'unknown') {
-        const rule = { tier: 'high-risk', glob: may === rules.FILE ? rules.FILE : '.git/devanity/**', builtin: true };
+      if (!w.certain && PROTECTED_NAMES.has(name)) {
+        const rule = { tier: 'high-risk', glob: name === rules.FILE ? rules.FILE : '.git/devanity/**', builtin: true };
         const event = { tool, path: w.path, rule: { glob: rule.glob, tier: rule.tier } };
         findings.push({ message: pathMessage(tool, w.path, rule, command.slice(0, 120), null), event });
       }
-      checkPath(w.path, command.slice(0, 120), false, w.certain || may === 'unknown');
+      checkPath(w.path, command.slice(0, 120), false, w.certain || !plainlyHarmless(w.path));
     }
     if (more) findings[findings.length - 1].message += `\n  (and ${more} more path(s) in this command not checked one by one)`;
     const need = rules.commandAuthority(loaded.rules, command);
