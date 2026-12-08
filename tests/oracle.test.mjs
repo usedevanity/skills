@@ -769,12 +769,11 @@ describe('oracle: the Stop judges the diff a guard could not name (G-031)', () =
   test('a path as the remote main holds it is no unpermitted write; one that differs still is', async () => {
     const d = started();
     const origin = fresh('origin'); git(origin, 'init', '-q', '--bare'); git(d, 'remote', 'add', 'origin', origin);
-    const branch = git(d, 'rev-parse', '--abbrev-ref', 'HEAD').stdout.trim();
-    git(d, 'stash', '-q', '-u');
-    git(d, 'checkout', '-q', '-b', 'merged');
-    writeFileSync(join(d, 'billing', 'm.py'), 'merged\n'); git(d, 'add', '-A');
-    git(d, '-c', 'user.email=a@b', '-c', 'user.name=a', 'commit', '-qm', 'merged by a human');
-    git(d, 'push', '-q', 'origin', 'merged:main'); git(d, 'checkout', '-q', branch); git(d, 'stash', 'pop', '-q');
+    const wt = join(fresh('wt'), 'w');   // a human's commit, made beside the session's tree: its files untouched
+    git(d, 'worktree', 'add', '-q', '-b', 'merged', wt);
+    writeFileSync(join(wt, 'billing', 'm.py'), 'merged\n'); git(wt, 'add', '-A');
+    git(wt, '-c', 'user.email=a@b', '-c', 'user.name=a', 'commit', '-qm', 'merged by a human');
+    git(wt, 'push', '-q', 'origin', 'merged:main');
     writeFileSync(join(d, 'billing', 'm.py'), 'merged\n');   // the merge brings it in, with a fresh mtime
     assert.equal((await stop(d)).stdout, '', 'what main holds is no write of this session');
     writeFileSync(join(d, 'billing', 'm.py'), 'changed after\n');
