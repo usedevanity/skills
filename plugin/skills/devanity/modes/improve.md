@@ -92,7 +92,7 @@ devanity-proof:
   check: pnpm test --filter payments
   failed_before: yes
   passed_after: yes
-  probes: 3/3
+  probes: 0/0
   status: VERIFIED
   pending: 0
 ```

@@ -25,9 +25,9 @@ Devanity makes a repository able to **accept more AI-generated change without gr
 
 ## The first five minutes
 
-1. Install the plugin (below) and open a repository. Nothing to configure: the kernel is already in the session.
+1. Install the plugin in Claude Code with `/plugin marketplace add usedevanity/skills`, then `/plugin install devanity@devanity` (other hosts: [Install](#install-for-claude-code)). Open a repository. Nothing to configure: the kernel is already in the session.
 2. `/devanity help` lists the commands a human types. `/devanity <goal>` starts work.
-3. When the agent needs a choice that is yours, it stops that slice and asks. `/devanity pending` shows the question with its options numbered and the recommended one marked; you answer with the number: `/devanity decide G-1 2`. Several at once: `/devanity decide G-1 1, G-2 2`.
+3. When the agent needs a choice that is yours, it stops that slice and asks. `/devanity pending` shows the question with its options numbered and the recommended one marked; you answer with the number: `/devanity decide G-001 2`. Several at once: `/devanity decide G-1 1, G-2 2`.
 4. A change that plans to write a high-risk area shows what it would touch and waits for `/devanity go`: one word approves that scope, and nothing wider.
 5. Where the host draws plugin UI, a band above the prompt shows what is waiting, with one button per option. A press fills the prompt with the line; you send it.
 6. `/devanity status` ends with a receipt: how many "ready" claims the check did not back, how many writes were held for you, how many of those you then allowed, how many write targets the guard could not read, how many proofs were measured. When the Stop hook catches a false "ready", it sends the host a line for you as well as the correction for the model (`systemMessage`; how it is drawn is the host's).

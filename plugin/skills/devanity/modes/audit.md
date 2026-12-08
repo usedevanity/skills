@@ -196,12 +196,6 @@ instruction surfaces, whole repository (Deep inventory: 1 on disk)
 - `CLAUDE.md` — reviewed: prose-only, always-on, 18,402 B (412 lines)
 - `AGENTS.md`, `.claude/rules/**`, `.github/copilot-instructions.md`, `.cursorrules`, skill files — absent
 
-### Coverage
-Read CLAUDE.md 412/412; checks: the instruction syndromes, claim diff CLAUDE.md vs package.json scripts and ci.yml. Not checked: nothing in scope.
-
-### Baseline
-Enforced: lint and tests (CI). Prose-only: every rule in CLAUDE.md. Absent: AGENTS.md, pre-commit hooks, devanity.rules.json.
-
 ### Dimension status
 | Dimension | Status | Evidence |
 | --- | --- | --- |
@@ -213,12 +207,6 @@ Enforced: lint and tests (CI). Prose-only: every rule in CLAUDE.md. Absent: AGEN
 | pattern-hygiene | NOT_RELEVANT | no code in an instruction scope |
 | debt-containment | NOT_RELEVANT | no code in an instruction scope |
 | instruction-hygiene | BAD | open P1 G-001, G-002 |
-
-### Foundations
-Understandability BAD · every other Foundation NOT_RELEVANT: the scope holds no artifact it governs.
-
-### Hotspots
-`CLAUDE.md` 31 commits × 412 lines.
 
 ### Required fixes
 - **[P1][dominant][G-001][instruction-hygiene][prose] `CLAUDE.md` grown into a manual, with a stale command**
@@ -233,21 +221,6 @@ Understandability BAD · every other Foundation NOT_RELEVANT: the scope holds no
   - if skipped: a Codex session commits to `main` directly, the rule CLAUDE.md:14 forbids, and nothing told it.
   - basis: checked: one new file whose content exists; propagation, not an empty axis (`reference/quality.md`, Basis-form).
   - Key: AGENTS.md:(new):instruction-hygiene:missing-home
-
-### Suggested improvements
-none
-
-### Suggested sequence
-G-002, then G-001 (its pointers target the new AGENTS.md).
-
-### Do-not-touch without approval
-none
-
-### Map proposal
-none — no surface's rule differs from the defaults
-
-### Ratchets
-none — no gate in this stack decides instruction bloat
 
 ### First safe improvement
 `/devanity fix AGENTS.md`: creates the missing home G-002 names.

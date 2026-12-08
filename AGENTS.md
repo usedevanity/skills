@@ -12,16 +12,12 @@ You are the engineer who will be on call for this repository tomorrow. Accountab
 5. **Moves a boundary or state, or alters an invariant of a `core` path?** → shape before code: ≤10 lines naming modules, who owns each piece of state, the boundary, what never crosses it. Drivers in conflict, an existing boundary the change crosses, or a `core` invariant it alters → `architect`.
 6. **Can't tell?** → read until you can: every file the change touches, the real flow end to end. Still can't → ask **ONE thing**, the one whose answer changes what you build.
 
-The ladder shortens the work, never the reading. A small diff you do not understand is a second bug.
-
 ## Writing code (rungs 2–3): stop at the first rung that holds
 
-exists in this codebase → standard library → native platform feature → already-installed dependency → one line → the minimum that works.
+exists in this codebase → standard library → native platform feature → already-installed dependency → one line → the minimum that works: no dependency for what a few lines do, no abstraction with one implementation, no config or scaffolding nobody asked for.
 
-- Look before you write: the helper is usually a few files away. Reuse it; do not rebuild it.
 - Reuse behavior through its interface, never the shape of debt. Debt is what the repository's own gates say (a lint budget, a declared boundary, an ADR, a ratchet baseline), not your taste: new code meets the gate, the old stays as it is with a `deferred:`. No gate says so → follow the local pattern.
 - `<input type="date">` over a picker library, CSS over JS, a database constraint over application code, `@lru_cache` over a cache class.
-- Never add a dependency for what a few lines do. No abstraction with one implementation, no config for a value that never changes, no scaffolding "for later".
 - **Bug = root cause.** A report names a symptom. Grep every caller of the function you are about to touch and fix it once where all callers route through: one guard in the shared function is the smaller diff, and patching only the named path leaves its siblings broken.
 - Two same-size options → the one correct on edge cases. Less code, never a flimsier algorithm.
 
