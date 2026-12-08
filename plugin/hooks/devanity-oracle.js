@@ -102,7 +102,8 @@ const DECIDE_FIELD = /^\s+-\s+(axis|rule|decision|derivation|context|options|rec
 // A decision with a real id written where the form is not read (a code fence, a heading, a quote, a
 // table, another kind of list item, mid-sentence): a
 // template (`[<id>]`) is an example; an id is a question somebody meant to ask.
-const DECIDE_MEANT = /\[DECIDE\]\[(?:blocking|provisional)\]\[([A-Z]{1,2}-[A-Za-z0-9_.-]{1,40})\]/;
+const DECIDE_MEANT = /\[DECIDE\]\[(?:blocking|provisional)\]\[([A-Z]{1,2}-[A-Za-z0-9_.-]{1,40})\]/g;
+const meantIds = (line) => [...line.matchAll(DECIDE_MEANT)].map((m) => m[1]);   // every marker on the line
 const DECIDE_LINE_MAX = 2000;
 const DECIDE_FIELDS_MAX = 20;   // lines read under a headline: 10 until options could be nested items (one per line)
 const DECIDE_PER_MESSAGE = 20;   // pending records one message may add; the rest are a flood, not questions
@@ -117,7 +118,7 @@ function findDecideBlocks(text, onUnparsed) {
     if (fence) {
       const c = FENCE_CLOSE.exec(lines[i]);
       if (c && c[1][0] === fence[0] && c[1].length >= fence.length) fence = null;
-      else if (onUnparsed && lines[i].length <= DECIDE_LINE_MAX && DECIDE_MEANT.test(lines[i])) onUnparsed(lines[i], DECIDE_MEANT.exec(lines[i])[1]);
+      else if (onUnparsed && lines[i].length <= DECIDE_LINE_MAX) for (const id of meantIds(lines[i])) onUnparsed(lines[i], id);
       continue;
     }
     const o = FENCE_OPEN.exec(lines[i]);
@@ -126,8 +127,9 @@ function findDecideBlocks(text, onUnparsed) {
     const h = DECIDE_HEAD.exec(lines[i]);
     const rest = h ? lines[i].slice(h[0].length).trim() : '';
     if (!h || !rest.endsWith('**')) {
-      const meant = DECIDE_MEANT.exec(lines[i]);
-      if (onUnparsed && (DECIDE_ANY.test(lines[i]) || meant)) onUnparsed(lines[i], meant ? meant[1] : null);
+      const meant = onUnparsed ? meantIds(lines[i]) : [];
+      for (const id of meant) onUnparsed(lines[i], id);
+      if (onUnparsed && !meant.length && DECIDE_ANY.test(lines[i])) onUnparsed(lines[i], null);
       continue;
     }
     const b = { status: h[1], id: h[2], kind: h[3], question: rt.clip(rest.slice(0, -2), 300) };
@@ -429,9 +431,13 @@ function changedOldTests(root, rules, head = 'HEAD') {
 function testDiff(root, rel, base = 'HEAD') {
   const r = git(root, ['diff', '--no-color', '--no-renames', '-U0', base, '--', rel]);
   if (r.status !== 0) return { text: '' };
-  // the hunks only: a removed line that itself starts with `-- ` is a line, the file headers above the first hunk are not
-  const all = r.stdout.split('\n');
-  const lines = all.slice(Math.max(0, all.findIndex((l) => l.startsWith('@@')))).filter((l) => /^[-+]/.test(l));
+  // The hunks only: a removed line that itself starts with `-- ` is a line; the headers of each
+  // section (a type change has two) are not.
+  let inHunk = false;
+  const lines = r.stdout.split('\n').filter((l) => {
+    if (l.startsWith('diff --git ')) inHunk = false; else if (l.startsWith('@@')) inHunk = true;
+    return inHunk && /^[-+]/.test(l);
+  });
   // The counts are of the whole diff; the text is a clip of it.
   const count = (sign) => lines.filter((l) => l.startsWith(sign)).length;
   return { text: rt.clip(lines.join(' ⏎ '), 600), added: count('+'), removed: count('-') };

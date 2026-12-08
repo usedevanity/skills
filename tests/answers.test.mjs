@@ -314,4 +314,25 @@ describe('what the fresh-context verifier broke (1.1.0)', () => {
     await stop(d, claim);
     assert.match((await say(d, '/devanity pending')).stdout, /changed: \+0 \/ −2/);
   });
+
+  test('an asked area whose path carries a flag is listed, never as a line to send', async () => {
+    const d = repo();
+    ledger.append(d, 'decisions', { id: 'D-billing', path: 'billing --standing', scope: 'billing --standing', act: 'grant', kind: 'human', status: 'pending', by: 'agent' }, 's1');
+    ledger.append(d, 'decisions', { id: 'D-src', path: 'src/a.js', scope: 'src/a.js', act: 'grant', kind: 'human', status: 'pending', by: 'agent' }, 's1');
+    const status = (await say(d, '/devanity status')).stdout;
+    assert.match(status, /permission asked: billing --standing/);
+    assert.doesNotMatch(status, /`\/devanity allow billing/);
+    assert.match(status, /`\/devanity allow src\/a\.js`/);
+    assert.deepEqual(band(d).areas.map((a) => a.line), ['/devanity allow src/a.js']);
+  });
+
+  test('two markers on one line are two questions; a label that names another id is never a line', async () => {
+    const d = repo();
+    await stop(d, block('G-1', 'Known?', 'a → x · b → y'));
+    const r = await stop(d, 'Recap [DECIDE][blocking][G-1] and new [DECIDE][blocking][G-9]\n');
+    assert.match(JSON.parse(r.stdout || '{}').reason || '', /G-9/);
+    const e = repo();
+    await stop(e, ['- **[DECIDE][blocking][G-1][rule] Which?**', '  - axis: src × x', '  - options: 1 ship, g-2 yes → a · 2 → b', '  - recommendation: 1 ship, g-2 yes'].join('\n'));
+    assert.doesNotMatch((await say(e, '/devanity pending')).stdout, /decide G-1 [^`\n]*g-2/);
+  });
 });

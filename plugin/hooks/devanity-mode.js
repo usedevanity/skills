@@ -204,15 +204,19 @@ function decideAll(args, cwd, sessionId, opts = {}) {
 // number names wins over a position, so there the label is the only unambiguous answer).
 // A label is text an agent wrote: one that carries a flag (`--path <glob>`) is never printed in a line
 // a human is asked to send, where it would be read as the human's own. Null: no line names that option.
-const FLAG = /(?:^|\s)--/;
+// The same holds for a tail that reads as another answer (`, <id> …`) and for a path the guard queued.
+const FLAG = /(?:^|\s)--|,\s*[A-Za-z]{1,2}-\S/;
 const answerToken = (labels, k) => {
   if (!labels.some((l) => /^\d/.test(l))) return String(k + 1);
   return FLAG.test(labels[k]) ? null : labels[k];
 };
+// The line that allows an asked area, or null when its path (the file an agent tried to write) would
+// be read as more than a path: a human then types the glob they mean.
+const allowLine = (area) => (FLAG.test(area) || /^<glob>/.test(area) ? null : `/devanity allow ${rt.clip(area, 5000)}`);
 // The recommended option as the one-line listings print it: its label, or its token when the label carries a flag.
 function recommendedToken(q) {
   const label = ledger.labelOf(q.options, q.recommendation);
-  if (!label || !FLAG.test(label)) return label;
+  if (!label || !FLAG.test(label)) return label;   // a plain label reads best
   const labels = ledger.optionLabels(q.options);
   return answerToken(labels, labels.indexOf(label));
 }
@@ -491,7 +495,11 @@ function owedNow(cwd) {
   const unlabeled = answerable.filter((q) => !recommendedToken(q)).map((q) => rt.clip(q.id, 5000));
   const oneLine = batch.length > 1 ? `\`/devanity decide ${batch.map(([id, label]) => `${id} ${label}`).join(', ')}\`` : null;
   if (oneLine) owedLines.push(`- all at once, each with its recommendation: ${oneLine}${unlabeled.length ? ` (on their own, no option to recommend: ${unlabeled.join(', ')})` : ''}`);
-  for (const a of areas.slice(0, 5)) owedLines.push(`- permission asked: ${rt.clip(a.area, 80)} → \`/devanity allow ${rt.clip(a.area, 5000)}\``);
+  for (const a of areas.slice(0, 5)) {
+    const line = allowLine(a.area);
+    const how = line ? ` → \`${line}\`` : ' (its path reads as more than a path: type `/devanity allow <glob>` with the glob you mean)';
+    owedLines.push(`- permission asked: ${rt.clip(a.area, 80)}${how}`);
+  }
   const l = launch(cwd);
   const waiting = launchLine(l);
   if (waiting) owedLines.push(`- launch: ${waiting}`);
@@ -632,7 +640,7 @@ function band(cwd) {
         })).filter((o) => o.line).slice(0, 6),   // the token is read against every option, as `decide` reads them
       };
     }),
-    areas: areas.slice(0, 5).map((a) => ({ area: rt.clip(a.area, 80), line: `/devanity allow ${rt.clip(a.area, 200)}` })),
+    areas: areas.map((a) => ({ area: rt.clip(a.area, 80), line: allowLine(a.area) })).filter((a) => a.line).slice(0, 5),
     go: Boolean(waiting),
     receipt: receipt(cwd).trim(),
   };
