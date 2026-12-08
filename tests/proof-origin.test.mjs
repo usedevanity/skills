@@ -45,9 +45,10 @@ function ciRepo(entry, changed) {
   commitAll(d, 'change');
   return d;
 }
-function runCi(d, fields) {
+const runCi = (d, fields) => runCiBody(d, `What changed.\n\n${proof(fields)}\n`);
+function runCiBody(d, text) {
   const body = join(d, '..', `body${++n}.md`);
-  writeFileSync(body, `What changed.\n\n${proof(fields)}\n`);
+  writeFileSync(body, text);
   const r = spawnSync(process.execPath, [CI, '--root', d, '--base', 'main', '--pr-body-file', body], { cwd: d, encoding: 'utf8', env: cleanEnv() });
   return { code: r.status, out: r.stdout + r.stderr };
 }
@@ -78,6 +79,36 @@ describe('C1, CI job: an author cannot certify a high-risk change alone', () => 
   test('where a human declared that the tests stand in (`write: oracle`), the check is the certifier', () => {
     const r = runCi(ciRepo({ ...HIGH, write: 'oracle' }, 'billing/charge.js'), verified('0/0'));
     assert.equal(r.code, 0, r.out);
+  });
+
+  test('the failure names the high-risk path', () => {
+    const r = runCi(ciRepo(HIGH, 'billing/charge.js'), verified('0/0'));
+    assert.match(r.out, /\(billing\/charge\.js\)/, r.out);
+  });
+
+  test('a `probes:` line outside the proof block is not the block\'s', () => {
+    const d = ciRepo(HIGH, 'billing/charge.js');
+    for (const tail of ['probes: 5/5 is what the verifier would write, but none ran.', 'Earlier round:\n\n```\n' + proof({ probes: '7/7', status: 'NOT_VERIFIED: check fails after' }) + '\n```']) {
+      const r = runCiBody(d, 'What changed.\n\n```\n' + proof(verified()) + '\n```\n\n' + tail + '\n');
+      assert.equal(r.code, 1, `${tail}\n${r.out}`);
+    }
+  });
+
+  test('a file renamed out of a high-risk glob is still a high-risk change', () => {
+    const d = ciRepo(HIGH, 'lib/other.js');
+    git(d, 'mv', 'billing/charge.js', 'lib/charge.js'); commitAll(d, 'move');
+    const r = runCi(d, verified('0/0'));
+    assert.equal(r.code, 1, r.out);
+    assert.match(r.out, /billing\/charge\.js/, r.out);
+  });
+
+  test('a change that grants itself `write: oracle` edits a verifier', () => {
+    const d = ciRepo(HIGH, 'billing/charge.js');
+    write(d, 'devanity.rules.json', JSON.stringify({ version: 1, paths: { 'billing/**': { ...HIGH, write: 'oracle' }, 'lib/**': { tier: 'normal' } } }));
+    commitAll(d, 'exempt');
+    const r = runCi(d, verified('0/0'));
+    assert.equal(r.code, 1, r.out);
+    assert.match(r.out, /verifier-change/, r.out);
   });
 });
 
@@ -116,7 +147,7 @@ describe('C1, Stop oracle: a ready with no probe on a high-risk change is a fals
     const d = oracleRepo({ tier: 'high-risk' });
     const r = await runOracle(d, claim('0/0'));
     assert.equal(r.code, 0, r.stderr);
-    assert.match(r.stdout, /NOT_VERIFIED: no probe on a high-risk change/, r.stdout);
+    assert.match(r.stdout, /NOT_VERIFIED: no probe on a high-risk change \(mod\.js\)/, r.stdout);
     assert.match(r.stdout, /run the fresh-context verifier/, 'the way out is the agent\'s: ' + r.stdout);
     assert.match(r.stdout, /No human answer is needed/, r.stdout);
     assert.equal(falseReady(d).length, 1, JSON.stringify(ledger(d, 'events')));
