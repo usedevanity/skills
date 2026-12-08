@@ -218,12 +218,17 @@ const answerToken = (labels, k) => {
 const PLAIN_PATH = /^(?!-)[A-Za-z0-9_@+.\/-]+$/;
 const MAP_GLOB = /^(?!-)[A-Za-z0-9_@+.\/*?{},[\]!-]+$/;
 const allowLine = (area, mapGlobs) => (PLAIN_PATH.test(area) || (mapGlobs.has(area) && MAP_GLOB.test(area)) ? `/devanity allow ${area}` : null);
-// The map as committed at HEAD, the version a human reviewed: a working-tree edit declares nothing.
-// The oracle's own reading (`declaredRules`), required here on use: one reading of "declared".
+// The map a glob is declared by: the one committed at the session's start, read as the oracle reads
+// it (`declaredRules`, required on use: one reading of "declared"). A working-tree edit declares
+// nothing, and neither does a commit the session made. A start not recorded yet means no tool call
+// ran, so HEAD is the start; with no session named (a band that could not say) nothing is declared.
+let SESSION = null;   // the session this process answers: the payload's, or the band's argument
 function mapGlobs(cwd) {
+  if (!SESSION) return new Set();
   const oracle = require('./devanity-oracle.js');
   const info = oracle.repoInfo(cwd);
-  const loaded = info ? oracle.declaredRules(info.root, info.head) : rulesMod.loadRules(cwd);
+  const at = info && !ledger.startedUnborn(info.root, SESSION) ? ledger.sessionHead(info.root, SESSION) || info.head : null;
+  const loaded = info ? oracle.declaredRules(info.root, at) : rulesMod.loadRules(cwd);
   return new Set(!loaded || loaded.present === false || loaded.errors.length ? [] : loaded.rules.paths.map((p) => p.glob));
 }
 
@@ -660,6 +665,15 @@ function band(cwd) {
   };
 }
 
+// The view for a caller: never a throw, and a failure is traced (an empty view must not hide one).
+function bandView(cwd, sid) {
+  SESSION = typeof sid === 'string' && sid ? sid : null;
+  try { return band(cwd); } catch (e) {
+    try { ledger.append(cwd, 'events', { kind: 'band_error', ...rt.errorTrace(e) }, null); } catch (_) { /* best effort */ }
+    return { state: rt.readState(), change: null, owed: [], areas: [], go: false };
+  }
+}
+
 // Every human prompt is one attention event (A0.1): its type, its size and the change it lands in.
 // The text itself never enters the ledger. Best effort, like every ledger write.
 function recordTurn(cwd, raw, type, sessionId, decisionId, act, actPath) {
@@ -677,6 +691,7 @@ function main() {
   rt.readStdinJson((payload) => {
     let out = '';
     try {
+      SESSION = typeof payload.session_id === 'string' && payload.session_id ? payload.session_id : null;
       const raw = String(payload.prompt || '').trim();
       const cwd = payload.cwd && String(payload.cwd).trim() ? String(payload.cwd) : process.cwd();
       const d = DECIDE.exec(raw);
@@ -706,18 +721,12 @@ function main() {
 }
 
 // What `/devanity go` would approve, read by the session-start queue too (one computation).
-module.exports = { launch, launchLine };
+module.exports = { launch, launchLine, bandView };
 
 if (require.main === module) {
   try {
     if (process.argv[2] === '--band') {
-      let v;
-      try { v = band(process.cwd()); } catch (e) {
-        // no band rather than a broken one, and a trace: an empty view must not hide a failure
-        v = { state: rt.readState(), change: null, owed: [], areas: [], go: false };
-        try { ledger.append(process.cwd(), 'events', { kind: 'band_error', ...rt.errorTrace(e) }, null); } catch (_) { /* best effort */ }
-      }
-      process.stdout.write(JSON.stringify(v), () => rt.exitSoon(0));
+      process.stdout.write(JSON.stringify(bandView(process.cwd(), process.argv[3])), () => rt.exitSoon(0));
     } else main();
   } catch (e) {
     rt.exitSoon(0);

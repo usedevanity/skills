@@ -652,4 +652,21 @@ describe('oracle: every touched area is measured (G-030)', () => {
     const p = readLedger(d, 'proofs')[0];
     for (const c of ['node -e 1', 'node -e 2', 'node -e 3']) assert.ok(p.check.includes(c), `${c} in ${p.check}`);
   });
+
+  test('an area is owed only to a path the map itself reads as high-risk or core; the rest is as before', async () => {
+    const measured = async (paths, file) => {
+      const d = fresh(); initRepo(d);
+      mkdirSync(join(d, 'docs', 'api'), { recursive: true });
+      writeFileSync(join(d, file), 'v1\n');
+      writeFileSync(join(d, 'devanity.rules.json'), JSON.stringify({ version: 1, paths }));
+      commitAll(d);
+      writeFileSync(join(d, file), 'v2\n');
+      await runHook(ORACLE, { input: stopPayload(d, claimVerified(null)), env: baseEnv(), cwd: d });
+      return readLedger(d, 'proofs')[0].check;
+    };
+    assert.equal(await measured({ '**': { tier: 'normal', check: 'echo N' }, 'docs/**': { tier: 'trivial' } }, 'docs/v.md'), null, 'a trivial carve-out owes nothing');
+    assert.equal(await measured({ '**': { tier: 'normal', check: 'echo N' }, 'docs/**': { tier: 'normal' } }, 'docs/v.md'), null, 'a child with no check does not inherit a normal parent\'s');
+    assert.equal(await measured({ 'docs/**': { tier: 'high-risk', check: 'echo H' }, 'docs/api/**': { tier: 'trivial' } }, 'docs/api/v.md'), null, 'a trivial carve-out of a high-risk area owes nothing');
+    assert.equal(await measured({ 'docs/**': { tier: 'high-risk', check: 'echo H' }, 'docs/api/**': { tier: 'normal', check: 'echo C' } }, 'docs/api/v.md'), 'echo C', 'a normal carve-out answers to its own check');
+  });
 });

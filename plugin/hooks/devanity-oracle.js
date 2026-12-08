@@ -361,8 +361,14 @@ function ruleChecksFor(rules, paths) {
   for (const rel of paths) {
     const r = rulesMod.ruleFor(rules, rel);
     add(r, r.glob);
-    // every area the path falls in, nested ones too: `billing/tax/x` answers to `billing/**` as well
-    for (const p of rules.paths) if (p.re.test(rel)) add({ tier: rules.defaults.tier, ...p.rule }, p.glob);
+    // A path the map itself reads as high-risk or core answers to every such area it falls in,
+    // nested ones too (`billing/tax/x` to `billing/**` as well). A carve-out (a trivial or normal
+    // entry inside one) is what its own entry says: it inherits no check.
+    if (r.tier === 'trivial' || !(r.tier === 'high-risk' || r.core === true)) continue;
+    for (const p of rules.paths) {
+      const area = { tier: rules.defaults.tier, ...p.rule };
+      if (p.re.test(rel) && (area.tier === 'high-risk' || area.core === true)) add(area, p.glob);
+    }
   }
   const byRank = [...found.values()].sort((x, y) => y.rank - x.rank || (x.check < y.check ? -1 : 1));
   const owed = byRank.filter((c) => c.owed);

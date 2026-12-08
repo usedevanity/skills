@@ -13,10 +13,17 @@ const view = atom({ plugin: 'devanity', key: 'view' } as const, null)
 async function refresh($: EngineInterface) {
   try {
     const cwd = await $.session.cwd()
-    const r = await $.process.run(['node', `${$.plugin.root}/hooks/devanity-mode.js`, '--band'], { cwd })
+    const sid = await $.session.id()
+    const r = await $.process.run(['node', `${$.plugin.root}/hooks/devanity-mode.js`, '--band', sid], { cwd })
     const read = r.exitCode === 0 ? JSON.parse(r.stdout) : null
     // an older devanity-mode.js prints nothing here, and another shape is not a view
-    const next: View | null = read && Array.isArray(read.owed) && Array.isArray(read.areas) ? read : null
+    const ok =
+      read &&
+      Array.isArray(read.owed) &&
+      Array.isArray(read.areas) &&
+      read.owed.every((q: any) => q && typeof q.id === 'string' && Array.isArray(q.options)) &&
+      read.areas.every((a: any) => a && typeof a.area === 'string' && typeof a.line === 'string')
+    const next: View | null = ok ? read : null
     await update($, view, () => next)
   } catch {
     await update($, view, () => null) // no node, no repository: no band, never an error on screen
