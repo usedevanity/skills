@@ -1,0 +1,157 @@
+// Phase C, slice C2 (docs/evolution/FASE-C.md): the sensor picks the rung. When Balance's `compare`
+// is built, the surface a change opens (a new dependency) is read from it: the Stop oracle makes the
+// change owe a probe, the situation names it, and with no sensor, or a broken one, nothing changes
+// and nothing stops. node:test, no dependencies; the compare is a stand-in script.
+import { test, describe, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const ORACLE = join(root, 'plugin', 'hooks', 'devanity-oracle.js');
+const MODE = join(root, 'plugin', 'hooks', 'devanity-mode.js');
+
+let temp;
+before(() => { temp = mkdtempSync(join(tmpdir(), 'devanity-sensor-')); });
+after(() => { rmSync(temp, { recursive: true, force: true }); });
+let n = 0;
+const fresh = (name = 'r') => { const d = join(temp, `${name}${++n}`); mkdirSync(d, { recursive: true }); return d; };
+const git = (cwd, ...a) => spawnSync('git', a, { cwd, encoding: 'utf8' });
+const commitAll = (cwd) => { git(cwd, 'add', '-A'); git(cwd, '-c', 'user.email=a@b', '-c', 'user.name=a', 'commit', '-qm', 'base'); };
+const write = (cwd, rel, text) => { mkdirSync(dirname(join(cwd, rel)), { recursive: true }); writeFileSync(join(cwd, rel), text); };
+const proof = (fields) => ['devanity-proof:', ...Object.entries(fields).map(([k, v]) => `  ${k}: ${v}`)].join('\n');
+
+// A stand-in for Balance's compare command: prints what it is given, exits as told, and records the
+// arguments it was called with beside itself.
+function compare(body, code = 0) {
+  const file = join(fresh('cli'), 'compareCli.mjs');
+  writeFileSync(file, `import { writeFileSync } from 'node:fs';\nwriteFileSync(new URL('./args.json', import.meta.url), JSON.stringify(process.argv.slice(2)));\nprocess.stdout.write(${JSON.stringify(body)});\nprocess.exit(${code});\n`);
+  return file;
+}
+const delta = (indicator, added) => ({ indicator, version: 1, scope: { kind: 'repository' }, moved: added.length > 0, added, removed: [], omitted: { added: 0, removed: 0 } });
+const dependency = (name, path = 'package.json') => ({ label: 'dependency', path, name });
+const comparison = (added) => JSON.stringify({ deltas: [delta('software.testing.tests-configured', [{ label: 'test', path: 'mod.test.js' }]), delta('software.surface.dependencies', added)], judgement: { verdicts: [] } });
+
+const cleanEnv = (extra = {}) => {
+  const env = { ...process.env };
+  for (const k of ['GITHUB_EVENT_PATH', 'NODE_TEST_CONTEXT', 'DEVANITY_AUTONOMOUS', 'CI', 'DEVANITY_GUARDS', 'CLAUDE_CODE_ENTRYPOINT', 'DEVANITY_BALANCE_COMPARE']) delete env[k];
+  env.HOME = temp; env.USERPROFILE = temp; env.CLAUDE_CONFIG_DIR = fresh('cfg');
+  return { ...env, ...extra };
+};
+const run = (file, env, cwd, input) => new Promise((done) => {
+  const child = spawn(process.execPath, [file], { env, cwd, stdio: ['pipe', 'pipe', 'pipe'] });
+  let stdout = ''; let stderr = '';
+  child.stdout.on('data', (c) => { stdout += c; });
+  child.stderr.on('data', (c) => { stderr += c; });
+  child.on('close', (code) => done({ code, stdout, stderr }));
+  child.stdin.end(JSON.stringify(input));
+});
+const ledger = (d, kind) => (existsSync(join(d, '.git', 'devanity', `${kind}.jsonl`)) ? readFileSync(join(d, '.git', 'devanity', `${kind}.jsonl`), 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
+const events = (d, kind) => ledger(d, 'events').filter((e) => e.kind === kind);
+const TEST_FILE = "const t=require('node:test');const a=require('node:assert');t('add',()=>a.equal(require('./mod.js')(1,2),3));\n";
+
+// HEAD holds a buggy module on a normal path; the working tree holds the fix and its test, so the
+// declared check measures VERIFIED and C1 has nothing to say: only the sensor can.
+function repo() {
+  const d = fresh(); git(d, 'init', '-q');
+  write(d, 'mod.js', 'module.exports = (a, b) => a - b;\n');
+  write(d, 'package.json', '{}\n');
+  write(d, 'devanity.rules.json', JSON.stringify({ version: 1, paths: { 'mod.js': { tier: 'normal', check: 'node --test mod.test.js' }, 'vault/**': { tier: 'high-risk' } } }));
+  commitAll(d);
+  write(d, 'mod.js', 'module.exports = (a, b) => a + b;\n');
+  write(d, 'mod.test.js', TEST_FILE);
+  return d;
+}
+const claim = (probes) => 'Done.\n\n```\n' + proof({ failed_before: 'yes', passed_after: 'yes', ...(probes === undefined ? {} : { probes }), status: 'VERIFIED', pending: 0 }) + '\n```\n';
+const stop = (d, env, probes) => run(ORACLE, env, d, { hook_event_name: 'Stop', session_id: 's1', cwd: d, transcript_path: join(d, 'nope.jsonl'), stop_hook_active: false, last_assistant_message: claim(probes) });
+const sensed = (cli) => cleanEnv({ DEVANITY_BALANCE_COMPARE: cli });
+
+describe('C2, Stop oracle: a surface the sensor names owes a probe', () => {
+  test('a new dependency with no probe run is corrected, counted, and paid by the agent', async () => {
+    const d = repo();
+    const cli = compare(comparison([dependency('koa')]));
+    const r = await stop(d, sensed(cli), '0/0');
+    assert.equal(r.code, 0, r.stderr);
+    assert.match(r.stdout, /NOT_VERIFIED: no probe on a new surface \(dependency koa in package\.json\)/, r.stdout);
+    assert.match(r.stdout, /run the fresh-context verifier/, r.stdout);
+    assert.match(r.stdout, /\/devanity review/, r.stdout);
+    assert.match(r.stdout, /No human answer is needed/, r.stdout);
+    assert.equal(events(d, 'false_ready').length, 1);
+    const [dir, base] = JSON.parse(readFileSync(join(dirname(cli), 'args.json'), 'utf8'));
+    assert.equal(dir, d);
+    assert.equal(base, git(d, 'rev-parse', 'HEAD').stdout.trim(), 'compared with where the session started');
+  });
+
+  test('with probes run, the same change ends as before', async () => {
+    const d = repo();
+    const r = await stop(d, sensed(compare(comparison([dependency('koa')]))), '4/4');
+    assert.doesNotMatch(r.stdout, /new surface/, r.stdout);
+    assert.equal(ledger(d, 'proofs').at(-1).status, 'VERIFIED');
+    assert.equal(events(d, 'false_ready').length, 0);
+  });
+
+  test('nothing the sensor reads but a surface counts, and a surface under a high-risk entry is the map\'s', async () => {
+    for (const added of [[], [dependency('koa', 'vault/package.json')]]) {
+      const d = repo();
+      const r = await stop(d, sensed(compare(comparison(added))), '0/0');
+      assert.doesNotMatch(r.stdout, /new surface/, `${JSON.stringify(added)}: ${r.stdout}`);
+      assert.equal(ledger(d, 'proofs').at(-1).status, 'VERIFIED');
+    }
+  });
+
+  test('a failed verdict of Balance (exit 1) still carries the facts', async () => {
+    const d = repo();
+    const r = await stop(d, sensed(compare(comparison([dependency('koa')]), 1)), undefined);
+    assert.match(r.stdout, /no probe on a new surface/, r.stdout);
+  });
+
+  test('no sensor: the turn ends as it did', async () => {
+    const d = repo();
+    const r = await stop(d, cleanEnv(), '0/0');
+    assert.equal(r.code, 0, r.stderr);
+    assert.equal(ledger(d, 'proofs').at(-1).status, 'VERIFIED');
+    assert.equal(events(d, 'sensor_error').length, 0);
+  });
+
+  test('Balance announces its compare in the config directory, with the node that runs it', async () => {
+    const d = repo();
+    const env = cleanEnv();
+    write(env.CLAUDE_CONFIG_DIR, 'balance/compare.json', JSON.stringify({ compare: compare(comparison([dependency('koa')])), node: process.execPath }));
+    assert.match((await stop(d, env, '0/0')).stdout, /no probe on a new surface \(dependency koa in package\.json\)/);
+    const e = cleanEnv();
+    write(e.CLAUDE_CONFIG_DIR, 'balance/compare.json', '{ "compare": 7 }');
+    const quiet = repo();
+    await stop(quiet, e, '0/0');
+    assert.equal(ledger(quiet, 'proofs').at(-1).status, 'VERIFIED', 'an announcement that does not read is no sensor');
+  });
+
+  test('a broken sensor stops nothing and leaves a trace', async () => {
+    for (const cli of [compare('not json'), compare('', 2), compare(JSON.stringify({ deltas: 'x' })), join(temp, 'missing', 'compareCli.mjs')]) {
+      const d = repo();
+      const r = await stop(d, sensed(cli), '0/0');
+      assert.equal(r.code, 0, r.stderr);
+      assert.equal(ledger(d, 'proofs').at(-1).status, 'VERIFIED', cli);
+      assert.equal(events(d, 'sensor_error').length, 1, `${cli}: ${JSON.stringify(ledger(d, 'events'))}`);
+    }
+  });
+});
+
+describe('C2, situation: the sensor is named, with what the working tree opens', () => {
+  const say = async (d, env) => (await run(MODE, env, d, { hook_event_name: 'UserPromptSubmit', session_id: 's1', cwd: d, prompt: '/devanity' })).stdout;
+
+  test('with the sensor, each new surface is a line', async () => {
+    const out = await say(repo(), sensed(compare(comparison([dependency('koa'), dependency('ws', 'api/package.json')]))));
+    assert.match(out, /- sensor: balance; new surface: dependency koa in package\.json, dependency ws in api\/package\.json \(owes a probe and a review\)/, out);
+  });
+
+  test('with the sensor and nothing new, it says so; without it, `sensor: none`; broken, `sensor: unavailable`', async () => {
+    assert.match(await say(repo(), sensed(compare(comparison([])))), /- sensor: balance; no new surface/);
+    assert.match(await say(repo(), cleanEnv()), /- sensor: none/);
+    const d = repo();
+    assert.match(await say(d, sensed(compare('not json'))), /- sensor: unavailable/);
+    assert.equal(events(d, 'sensor_error').length, 1);
+  });
+});

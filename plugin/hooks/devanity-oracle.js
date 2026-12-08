@@ -28,6 +28,7 @@ const { spawnSync } = require('child_process');
 const rt = require('./devanity-runtime');
 const rulesMod = require('./devanity-rules');
 const ledger = require('./devanity-ledger');
+const sensor = require('./devanity-sensor');
 
 const DEFAULT_TIMEOUT_MS = 120000;
 const BLOCK_KEYS = ['contract', 'check', 'baseline', 'failed_before', 'passed_after', 'probes', 'status', 'pending', 'pending_decisions'];
@@ -42,6 +43,7 @@ const REASONS = {
   timeout: 'timeout',
   oldTestChanged: 'old test changed',
   noProbe: 'no probe on a high-risk change',
+  noSurfaceProbe: 'no probe on a new surface',
 };
 
 // ---------------------------------------------------------------- the block
@@ -689,6 +691,13 @@ function decide(payload, env = process.env) {
   return { ...d, ...(out.form && out.form.length ? { form: out.form } : {}), ...(unpermitted.length ? { unpermitted } : {}) };
 }
 
+// The surface facts the sensor reads that no high-risk entry of the map already covers.
+function openedSurface(root, base, rules, env, timeoutMs, sid) {
+  const read = sensor.surface(root, base, env, timeoutMs);
+  if (read.sensor === 'unavailable') ledger.append(root, 'events', { kind: 'sensor_error', why: read.why }, sid);
+  return read.sensor === 'balance' ? read.added.filter((f) => rulesMod.ruleFor(rules, f.path).tier !== 'high-risk') : [];
+}
+
 function judge(payload, env, out) {
   if (rt.readState() === 'off') return { action: 'exit' };
   // A node's stop (A4.2): a read-only role never owes a proof, a malformed agent id names no node,
@@ -832,11 +841,20 @@ function judge(payload, env, out) {
   const noProbes = m.status === 'VERIFIED' && claimed && !rulesMod.probesRun(agent.probes);
   const unprobed = noProbes ? rulesMod.unprobedPaths(loaded.rules, paths) : [];
   if (unprobed.length) { m.status = `NOT_VERIFIED: ${REASONS.noProbe} (${unprobed.slice(0, 5).join(', ')})`; m.reason = REASONS.noProbe; }
+  // The sensor picks the rung (FASE-C, C2): a surface the change opens outside the map's high-risk
+  // entries owes what such an entry owes. Asked only where the answer can change the verdict; a
+  // sensor that is absent or fails changes nothing, and a failure leaves a trace.
+  const opened = noProbes && !unprobed.length && from ? openedSurface(root, from, loaded.rules, env, timeoutMs, sid) : [];
+  if (opened.length) {
+    m.status = `NOT_VERIFIED: ${REASONS.noSurfaceProbe} (${opened.slice(0, 5).map(sensor.describe).join(', ')})`;
+    m.reason = REASONS.noSurfaceProbe;
+  }
   // The way out is the agent's own, never a human act: it runs the verifier and writes what it counted.
-  const probeNote = !unprobed.length ? '' : [
-    'The declared check passes. On a high-risk path your own `VERIFIED` also needs probes somebody ran:',
+  const owes = unprobed.length ? 'On a high-risk path' : 'A change that opens a new surface is in the high-risk class: there';
+  const probeNote = !unprobed.length && !opened.length ? '' : [
+    `The declared check passes. ${owes} your own \`VERIFIED\` also needs probes somebody ran:`,
     'run the fresh-context verifier on this change now and write its `probes: <run>/<survived>`,',
-    'then `status: VERIFIED` stands. No human answer is needed for this.',
+    `then \`status: VERIFIED\` stands.${opened.length ? ' Then run `/devanity review` on the change.' : ''} No human answer is needed for this.`,
   ].join(' ');
   ledger.append(root, 'proofs', { ...base, check, failed_before: m.failed_before, passed_after: m.passed_after, status: m.status, measured: true, reason: m.reason }, sid);
   const corrected = renderProofBlock({ ...agent, check, baseline, failed_before: yesNo(m.failed_before), passed_after: yesNo(m.passed_after), status: m.status, pending });
