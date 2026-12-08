@@ -90,6 +90,14 @@
           "from": [
             "G-004"
           ]
+        },
+        {
+          "id": "P-009",
+          "rule": "o oracle roda só um check declarado num commit que existia antes da sessão: o de início dela, ou a base revisada de onde veio uma permissão `write: oracle`. Nunca roda um texto que o ledger carrega.",
+          "kind": "rule",
+          "from": [
+            "G-004-2"
+          ]
         }
       ]
     },

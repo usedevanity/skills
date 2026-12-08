@@ -280,6 +280,14 @@ function git(cwd, args, opts = {}) {
 function reviewedBase(root, start) {
   const declared = declaredRules(root, start);
   if (!declared.rules.paths.some((p) => p.rule && p.rule.write === 'oracle')) return null;
+  const main = remoteMain(root);
+  if (!main) return null;
+  const base = git(root, ['merge-base', start, main]);
+  return base.status === 0 && base.stdout.trim() ? base.stdout.trim() : null;
+}
+// The commit main is at, asked of the remote (reviewedBase): null when it cannot be known. `local`:
+// with no remote, the local main|master; a session can commit there, so it never stands for a review.
+function remoteMain(root, local = true) {
   const remotes = git(root, ['remote']).stdout.split('\n').filter(Boolean);
   const remote = remotes.includes('origin') ? 'origin' : remotes.length === 1 ? remotes[0] : null;
   let main = null;
@@ -289,12 +297,35 @@ function reviewedBase(root, start) {
     if (r.status !== 0) return null;
     const at = new Map(r.stdout.split('\n').map((l) => l.split('\t')).filter((x) => x.length === 2).map(([sha, ref]) => [ref, sha]));
     main = at.get('HEAD') || at.get('refs/heads/main') || at.get('refs/heads/master') || null;
-  } else if (remotes.length === 0) {
+  } else if (remotes.length === 0 && local) {
     main = ['refs/heads/main', 'refs/heads/master'].find((ref) => git(root, ['show-ref', '--verify', '--quiet', ref]).status === 0) || null;
   }
-  if (!main) return null;
-  const base = git(root, ['merge-base', start, main]);
-  return base.status === 0 && base.stdout.trim() ? base.stdout.trim() : null;
+  return main;
+}
+// Whether the working tree's `rel` is the very file `commit` holds. A commit or object this clone
+// lacks, or a file gone from the tree, is not.
+function sameAs(root, commit, rel) {
+  if (!commit) return false;
+  const at = git(root, ['rev-parse', '--verify', '-q', `${commit}:${rel}`]);
+  const now = git(root, ['hash-object', '--', rel]);
+  return at.status === 0 && now.status === 0 && Boolean(at.stdout.trim()) && at.stdout.trim() === now.stdout.trim();
+}
+
+// G-033 = a: a test question closes when its premise is measured gone: the test is back as at the start
+// of the session that asked, or is what main holds (a human merged it). The reason is recorded; the
+// question's records stay. Main is asked only when some question is left open by the first reading.
+function expireTestQuestions(root, sid, main) {
+  const expire = (d, reason) => ledger.append(root, 'decisions', { id: d.id, status: 'expired', reason }, sid);
+  const left = [];
+  for (const d of ledger.pendingDecisions(root).filter(ledger.isTestQuestion)) {
+    const start = d.base || (d.session_id ? ledger.sessionHead(root, d.session_id) : null);
+    if (sameAs(root, start, d.path)) expire(d, 'the test is back as at the session start that asked');
+    else left.push(d);
+  }
+  if (!left.length) return main;
+  const m = main === undefined ? remoteMain(root, false) : main;
+  for (const d of left) if (sameAs(root, m, d.path)) expire(d, `the test is what main holds (${String(m).slice(0, 12)})`);
+  return m;
 }
 function repoInfo(cwd) {
   const top = git(cwd, ['rev-parse', '--show-toplevel']);
@@ -480,11 +511,13 @@ function owe(cwd, owed, sid) {
 function queueTestDecisions(root, frozen, sid, from = 'HEAD') {
   const all = ledger.decisions(root);
   for (const rel of frozen) {
-    if (all.some((d) => d.path === rel)) continue;   // queued, answered or rejected before: not asked again
+    if (all.some((d) => d.path === rel && d.status !== 'expired')) continue;   // queued, answered or rejected before: not asked again
     const base = `T-${rel.replace(/[^A-Za-z0-9_-]+/g, '-')}`;
     let id = base;
     for (let k = 2; all.some((d) => d.id === id); k++) id = `${base}-${k}`;
-    const rec = { id, path: rel, kind: 'human', status: 'pending', by: 'agent', decide_kind: 'scope', question: `A test that existed at the session's start changed: ${rel}. A contract change, or a regression to restore?` };
+    const at = git(root, ['rev-parse', '--verify', '-q', `${from}^{commit}`]).stdout.trim();   // the start it was asked against (G-033)
+    const rec = { id, path: rel, kind: 'human', status: 'pending', by: 'agent', decide_kind: 'scope', ...(at ? { base: at } : {}),
+      question: `A test that existed at the session's start changed: ${rel}. A contract change, or a regression to restore?` };
     const diff = testDiff(root, rel, from);
     if (diff.text) Object.assign(rec, { diff: diff.text, added: diff.added, removed: diff.removed });
     if (ledger.append(root, 'decisions', rec, sid)) all.push(rec);
@@ -566,10 +599,93 @@ function block(reason, systemMessage) {
 
 // The judgment, and beside it the decisions the form did not carry (`form`): both reach the agent in
 // the one block a Stop gets, so a question nobody could answer never costs a false "ready" its correction.
+// The approved scope (A1.4): once a human decision with a path is tied to the open change, the
+// union of those paths and the change's declared scope is the write ceiling. An agent-declared
+// scope alone limits nothing: the authority is the human's `allow <glob>` (or `decide --path`).
+// Approved with `/devanity go`, the ceiling is the scope as the human saw it plus what they allowed
+// since: a scope declared afterwards widens nothing.
+function approvedScope(root, c) {
+  if (!c) return null;
+  const str = (g) => typeof g === 'string' && g !== '';
+  // Past a grant's 24 h the scope it approved still bounds the open change (G-013): the cap ends the
+  // permission, never the restriction.
+  const granted = ledger.inForce(root, { capped: false }).filter((d) => d.contract === c.id && (str(d.path) || Array.isArray(d.paths)));
+  if (!granted.length) return null;
+  const go = granted.some((d) => Array.isArray(d.paths));
+  const paths = granted.flatMap((d) => [d.path, ...(Array.isArray(d.paths) ? d.paths : [])]).filter(str);
+  const approved = [...new Set([...paths, ...(go ? [] : rulesMod.scopeGlobs(c.scope))])];
+  return { contract: c.id, go, named: [...new Set(paths)], decisions: granted.map((d) => d.id), approved };
+}
+function inCeiling(ceiling, rel) {
+  return ceiling.approved.some((g) => rulesMod.globCovers(g, rel));
+}
+// The ceiling every open change sets once a human tied a decision to it: declaring another change
+// never lifts it. Once any of them was approved with `go`, only what humans named counts: no
+// change's declared scope widens a ceiling a human approved as seen. Null: no ceiling.
+function writeCeiling(root, open = ledger.openContracts(root)) {
+  const parts = open.map((c) => approvedScope(root, c)).filter(Boolean);
+  if (!parts.length) return null;
+  const anyGo = parts.some((p) => p.go);
+  const approved = [...new Set(parts.flatMap((p) => (anyGo ? p.named : p.approved)))];
+  return { contract: parts[0].contract, go: anyGo, decisions: parts.flatMap((p) => p.decisions), approved };
+}
+
+// What the guard could not name before the write (G-031) is judged here on the exact diff: a path this
+// session changed that the map at its start reads as high-risk (or a protected file), or that lies
+// outside the approved ceiling, with no human permission and no `write: oracle` grant. A file whose
+// mtime predates the session's start is not its write. Told once per set of paths per session.
+// The filesystem stamps mtime from a coarse clock, a few ms behind the ledger's: a write right after
+// the start can read as older than it.
+const MTIME_SLACK_MS = 2000;
+function unpermittedWrites(cwd, sid, env) {
+  const info = repoInfo(cwd);
+  if (!info || !sid) return [];
+  const root = info.root;
+  const anchor = ledger.sessionHead(root, sid);
+  if (!anchor) return [];   // deferred: a session begun unborn is not judged here; the guard and CI still are
+  const loaded = declaredRules(root, anchor);
+  if (loaded.errors.length || !rt.guardsEnforcing(loaded, env)) return [];
+  const events = ledger.read(root, 'events');
+  const start = Date.parse((events.find((e) => e.kind === 'session_start' && e.session_id === sid) || {}).ts);
+  if (!Number.isFinite(start)) return [];
+  const granted = new Set(events.filter((e) => e.kind === 'oracle_write' && typeof e.path === 'string').map((e) => e.path));
+  const ceiling = writeCeiling(root);
+  const out = [];
+  for (const rel of changedPaths(root, anchor)) {
+    let mtime = Infinity;   // gone: deleted by this session
+    try { mtime = fs.statSync(path.join(root, rel)).mtimeMs; } catch (e) { /* deleted */ }
+    if (mtime < start - MTIME_SLACK_MS || granted.has(rel) || ledger.humanDecisionFor(root, rel, rulesMod.globToRegExp)) continue;
+    const prot = rulesMod.PROTECTED.find((p) => p.re.test(rel));
+    const rule = prot ? { tier: 'high-risk', glob: prot.glob } : rulesMod.ruleFor(loaded.rules, rel);
+    if (rule.tier === 'high-risk') out.push({ path: rel, glob: rule.glob || rel });
+    else if (ceiling && !inCeiling(ceiling, rel)) out.push({ path: rel, glob: rel, contract: ceiling.contract });
+  }
+  const key = (ps) => ps.slice().sort().join('\0');
+  const told = new Set(events.filter((e) => e.kind === 'unpermitted_write' && e.session_id === sid && Array.isArray(e.paths)).map((e) => key(e.paths)));
+  if (!out.length || told.has(key(out.map((w) => w.path)))) return [];
+  ledger.append(root, 'events', { kind: 'unpermitted_write', paths: out.map((w) => w.path) }, sid);
+  return out;
+}
+const unpermittedNote = (ws) => [
+  'devanity: this session changed what needs a human\'s permission, and none is recorded:',
+  ...ws.slice(0, 10).map((w) => {
+    const why = w.contract ? `outside the scope approved for change ${w.contract}` : `high-risk (${w.glob})`;
+    return `  ${w.path}: ${why}; a human allows it with: /devanity allow ${w.glob}`;
+  }),
+  ...(ws.length > 10 ? [`  … and ${ws.length - 10} more`] : []),
+  'Revert what was not meant (`git restore <path>`, or remove a new file), or stop and ask for the permission: the agent does not record it.',
+];
+
 function decide(payload, env = process.env) {
   const out = {};
+  const here = payload.cwd && String(payload.cwd).trim() ? String(payload.cwd) : process.cwd();
+  const top = !nodeId(payload) && rt.readState() !== 'off' ? rt.gitToplevel(here) : null;
+  if (top) out.main = expireTestQuestions(top, payload.session_id || null);
   const d = judge(payload, env, out);
-  return out.form && out.form.length ? { ...d, form: out.form } : d;
+  // judged only on a first stop: with stop_hook_active the host is already re-running the turn
+  const unpermitted = payload.stop_hook_active !== true && rt.readState() !== 'off' && !nodeId(payload)
+    ? unpermittedWrites(payload.cwd && String(payload.cwd).trim() ? String(payload.cwd) : process.cwd(), payload.session_id || null, env) : [];
+  return { ...d, ...(out.form && out.form.length ? { form: out.form } : {}), ...(unpermitted.length ? { unpermitted } : {}) };
 }
 
 function judge(payload, env, out) {
@@ -695,7 +811,9 @@ function judge(payload, env, out) {
   }
 
   const baseline = from ? `${from === info.head ? 'HEAD' : 'session start'}@${from.slice(0, 12)} + tests overlay` : 'empty tree + tests overlay';
-  const frozen = info.head && !unborn ? changedOldTests(root, loaded.rules, anchor || 'HEAD') : [];
+  // A test that is what main holds is no question: a human merged it (G-033).
+  let frozen = info.head && !unborn ? changedOldTests(root, loaded.rules, anchor || 'HEAD') : [];
+  if (frozen.length) { const main = out.main !== undefined ? out.main : remoteMain(root, false); frozen = frozen.filter((rel) => !sameAs(root, main, rel)); }
   if (frozen.length) {
     const status = `NOT_VERIFIED: ${REASONS.oldTestChanged} (${frozen.join(', ')})`;
     ledger.append(root, 'proofs', { ...base, check, failed_before: null, passed_after: null, status, measured: true, reason: REASONS.oldTestChanged, paths: frozen }, sid);
@@ -736,7 +854,7 @@ function main() {
       d = { action: 'exit' };
     }
     const first = payload.stop_hook_active !== true;
-    const form = first && d.form ? ['', ...formNote(d.form)] : [];
+    const form = [...(first && d.form ? ['', ...formNote(d.form)] : []), ...(first && d.unpermitted ? ['', ...unpermittedNote(d.unpermitted)] : [])];
     if (d.action === 'owe' && first) {
       block([
         `devanity oracle: this session wrote to ${d.paths.slice(0, 10).join(', ')}${d.paths.length > 10 ? ', …' : ''} with no permission asked: the map at the session's start says its tests stand in for it (\`write: oracle\`).`,
@@ -763,7 +881,7 @@ function main() {
   });
 }
 
-module.exports = { NO_GRAFTS, REASONS, changedOldTests, reviewedBase, decide, declaredRules, findContractBlock, findDecideBlocks, findProofBlock, lastAssistantFromTranscript, renderProofBlock, repoInfo };
+module.exports = { NO_GRAFTS, REASONS, changedOldTests, inCeiling, writeCeiling, reviewedBase, decide, declaredRules, findContractBlock, findDecideBlocks, findProofBlock, lastAssistantFromTranscript, renderProofBlock, repoInfo };
 
 if (require.main === module) {
   try { main(); } catch (e) { rt.exitSoon(0); }

@@ -4,7 +4,7 @@
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync, existsSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -605,6 +605,44 @@ describe('oracle: tests that existed at HEAD are frozen (A1.1)', () => {
     r = await runHook(ORACLE, { input: stopPayload(d, claimVerified('node --test mod.test.js')), env: baseEnv(), cwd: d });
     assert.ok(parseBlock(r.stdout).includes(`${oracle.REASONS.oldTestChanged} (mod.test.js)`), r.stdout);
   });
+
+  // G-033 = a: a hook closes a question only when it measures that its premise is gone — the test is
+  // back as at the start of the session that asked, or is what the remote main holds (a human merged
+  // it) — records why, and never deletes the record. A test still different from both stays asked.
+  test('a pending test question expires when the test is back as at the start, or is what main holds; not otherwise', async () => {
+    const message = claimVerified('node --test mod.test.js');
+    const questions = (d) => readLedger(d, 'decisions').filter((x) => x.path === 'mod.test.js');
+    const latest = (d) => { const ids = new Set(questions(d).map((x) => x.id)); return require(join(root, 'plugin', 'hooks', 'devanity-ledger.js')).decisions(d).filter((x) => ids.has(x.id)); };
+
+    let d = seedTamperedRepo();
+    await runHook(ORACLE, { input: stopPayload(d, message), env: baseEnv(), cwd: d });
+    assert.deepEqual(latest(d).map((x) => x.status), ['pending']);
+    writeFileSync(join(d, 'mod.test.js'), TEST_FILE);   // restored
+    await runHook(ORACLE, { input: stopPayload(d, 'Restored the test.'), env: baseEnv(), cwd: d });
+    let q = latest(d);
+    assert.equal(q.length, 1); assert.equal(q[0].status, 'expired'); assert.match(q[0].reason, /session start/);
+    assert.ok(questions(d).some((x) => x.status === 'pending'), 'the question is kept, never deleted');
+
+    d = seedTamperedRepo();
+    await runHook(ORACLE, { input: stopPayload(d, message), env: baseEnv(), cwd: d });
+    await runHook(ORACLE, { input: stopPayload(d, message), env: baseEnv(), cwd: d });
+    assert.deepEqual(latest(d).map((x) => x.status), ['pending'], 'different from the start, and no main: still asked');
+    // a human merges the bent test into the remote main
+    const origin = fresh('origin'); git(origin, 'init', '-q', '--bare'); git(d, 'remote', 'add', 'origin', origin);
+    const branch = git(d, 'rev-parse', '--abbrev-ref', 'HEAD').stdout.trim();
+    git(d, 'checkout', '-q', '-b', 'merged'); git(d, 'add', 'mod.test.js'); git(d, '-c', 'user.email=a@b', '-c', 'user.name=a', 'commit', '-qm', 'merged');
+    git(d, 'push', '-q', 'origin', 'merged:main'); git(d, 'checkout', '-q', branch);
+    writeFileSync(join(d, 'mod.test.js'), TEST_FILE.replace('3)', '-1)'));
+    const r = await runHook(ORACLE, { input: stopPayload(d, message), env: baseEnv(), cwd: d });
+    assert.ok(!r.stdout.includes(oracle.REASONS.oldTestChanged), 'what main holds is no changed contract: ' + r.stdout);
+    q = latest(d);
+    assert.equal(q.length, 1); assert.equal(q[0].status, 'expired'); assert.match(q[0].reason, /main/);
+    // bent again, away from main: frozen, and asked anew
+    writeFileSync(join(d, 'mod.test.js'), TEST_FILE.replace('3)', '-2)'));
+    const again = await runHook(ORACLE, { input: stopPayload(d, message), env: baseEnv(), cwd: d });
+    assert.ok(parseBlock(again.stdout).includes(`${oracle.REASONS.oldTestChanged} (mod.test.js)`), again.stdout);
+    assert.deepEqual(latest(d).map((x) => x.status).sort(), ['expired', 'pending']);
+  });
 });
 
 describe('oracle: every touched area is measured (G-030)', () => {
@@ -668,5 +706,70 @@ describe('oracle: every touched area is measured (G-030)', () => {
     assert.equal(await measured({ '**': { tier: 'normal', check: 'echo N' }, 'docs/**': { tier: 'normal' } }, 'docs/v.md'), null, 'a child with no check does not inherit a normal parent\'s');
     assert.equal(await measured({ 'docs/**': { tier: 'high-risk', check: 'echo H' }, 'docs/api/**': { tier: 'trivial' } }, 'docs/api/v.md'), null, 'a trivial carve-out of a high-risk area owes nothing');
     assert.equal(await measured({ 'docs/**': { tier: 'high-risk', check: 'echo H' }, 'docs/api/**': { tier: 'normal', check: 'echo C' } }, 'docs/api/v.md'), 'echo C', 'a normal carve-out answers to its own check');
+  });
+});
+
+// G-031: what the guard could not name before the write is judged on the exact diff at the Stop. A path
+// the map at the session's start reads as high-risk, or one outside the approved ceiling, changed by this
+// session with no human permission and no `write: oracle` grant, stops the turn once with the line out.
+describe('oracle: the Stop judges the diff a guard could not name (G-031)', () => {
+  const ledgerMod = require(join(root, 'plugin', 'hooks', 'devanity-ledger.js'));
+  const RULES = { version: 1, defaults: { tier: 'normal', authority: 'commit' }, paths: { 'billing/**': { tier: 'high-risk' } } };
+  const past = new Date(Date.now() - 3600e3);
+  function started(rules = RULES) {
+    const d = fresh('u');
+    initRepo(d);
+    mkdirSync(join(d, 'billing'), { recursive: true }); mkdirSync(join(d, 'src'), { recursive: true });
+    writeFileSync(join(d, 'billing', 'y.py'), 'a\n'); writeFileSync(join(d, 'src', 'x.py'), 'a\n');
+    if (rules) writeFileSync(join(d, 'devanity.rules.json'), JSON.stringify(rules));
+    commitAll(d);
+    // present before the session began: a dirty tracked file and an untracked one, both in the area
+    writeFileSync(join(d, 'billing', 'y.py'), 'dirty\n'); writeFileSync(join(d, 'billing', 'old.py'), 'x\n');
+    utimesSync(join(d, 'billing', 'y.py'), past, past); utimesSync(join(d, 'billing', 'old.py'), past, past);
+    ledgerMod.recordSessionStart(d, 's1', git(d, 'rev-parse', 'HEAD').stdout.trim());
+    return d;
+  }
+  const stop = (d, extra) => runHook(ORACLE, { input: stopPayload(d, 'Done.', extra), env: baseEnv(), cwd: d });
+
+  test('a high-risk write with no permission stops the turn once, naming the path and the way out', async () => {
+    const d = started();
+    writeFileSync(join(d, 'billing', 'x.py'), 'b\n');   // as `python3 -c "open(...)"` would: the guard never saw it
+    let r = await stop(d);
+    const reason = parseBlock(r.stdout);
+    for (const m of ['billing/x.py', '/devanity allow billing/**', 'git restore']) assert.ok(reason.includes(m), `${m}: ${reason}`);
+    assert.ok(!reason.includes('billing/y.py') && !reason.includes('billing/old.py'), 'what predates the session is not its write: ' + reason);
+    assert.deepEqual(readLedger(d, 'events').filter((e) => e.kind === 'unpermitted_write').map((e) => e.paths), [['billing/x.py']]);
+    r = await stop(d, { stop_hook_active: true });
+    assert.equal(r.stdout, '', 'never a loop');
+    r = await stop(d);
+    assert.equal(r.stdout, '', 'once per set of paths');
+    writeFileSync(join(d, 'billing', 'z.py'), 'c\n');
+    assert.ok(parseBlock((await stop(d)).stdout).includes('billing/z.py'), 'a new path is told');
+  });
+
+  test('a human permission or an oracle grant covers the write; no rules, nothing is judged', async () => {
+    let d = started();
+    writeFileSync(join(d, 'billing', 'x.py'), 'b\n');
+    await runHook(MODE, { input: JSON.stringify({ hook_event_name: 'UserPromptSubmit', session_id: 's1', cwd: d, prompt: '/devanity allow billing/**' }), env: baseEnv(), cwd: d });
+    assert.equal((await stop(d)).stdout, '');
+    d = started();
+    writeFileSync(join(d, 'billing', 'x.py'), 'b\n');
+    ledgerMod.append(d, 'events', { kind: 'oracle_write', tool: 'Edit', path: 'billing/x.py', glob: 'billing/**', check: 'true', base: 'x' }, 's1');
+    assert.ok(!(await stop(d)).stdout.includes('git restore'), 'it owes its proof, not a permission');
+    assert.equal(readLedger(d, 'events').filter((e) => e.kind === 'unpermitted_write').length, 0);
+    d = started(null);
+    writeFileSync(join(d, 'billing', 'x.py'), 'b\n');
+    assert.equal((await stop(d)).stdout, '');
+  });
+
+  test('a write outside the approved ceiling stops the turn; inside it, nothing', async () => {
+    const d = started();
+    ledgerMod.append(d, 'contracts', { id: 'C-1', phase: 'EXECUTE', intent: 'x', scope: 'src/**', proof: 'true' }, 's1');
+    await runHook(MODE, { input: JSON.stringify({ hook_event_name: 'UserPromptSubmit', session_id: 's1', cwd: d, prompt: '/devanity go' }), env: baseEnv(), cwd: d });
+    writeFileSync(join(d, 'src', 'x.py'), 'b\n');
+    assert.equal((await stop(d)).stdout, '');
+    writeFileSync(join(d, 'other.py'), 'b\n');
+    const reason = parseBlock((await stop(d)).stdout);
+    assert.ok(reason.includes('other.py') && reason.includes('C-1'), reason);
   });
 });

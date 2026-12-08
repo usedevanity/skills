@@ -55,8 +55,8 @@ const estimateTokens = (s) => {
 // deferred: a count, not a list of lines: shortening one old line admits one new long one. Revisit if the counts stop falling.
 export const HOOK_LINE_MAX = 160;
 export const HOOK_LONG_LINES = {
-  'devanity-guard.js': 20, 'devanity-inject.js': 11, 'devanity-ledger.js': 15, 'devanity-mode.js': 41,
-  'devanity-oracle.js': 21, 'devanity-rules.js': 29, 'devanity-runtime.js': 9,
+  'devanity-guard.js': 18, 'devanity-inject.js': 11, 'devanity-ledger.js': 15, 'devanity-mode.js': 41,
+  'devanity-oracle.js': 20, 'devanity-rules.js': 29, 'devanity-runtime.js': 9,
 };
 export function checkLongLines(dir, baseline, max = HOOK_LINE_MAX) {
   const errors = [];
