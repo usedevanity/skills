@@ -668,6 +668,25 @@ describe('guard: the approved scope is the write ceiling (A1.4)', () => {
     assertBlocked(await run(GUARD, { input: bash(d, 'echo x > src/other.py && cd /tmp'), cwd: d }), 'src/other.py', 'C-1');
     assertBlocked(await run(GUARD, { input: bash(d, 'cd /tmp && echo x > billing/x.py'), cwd: d }), 'billing/x.py', '/devanity allow billing/**');
   });
+
+  // The ledger lives inside .git, outside any diff the Stop reads: a target that may land on it, or on the
+  // map, is blocked before, ceiling or not (verifier, G-031 round 1). A name the guard cannot read at all
+  // keeps the ceiling, as before.
+  test('a target that may be the ledger or the map blocks, with or without a ceiling; an unknown name keeps the ceiling', async () => {
+    const forge = `G=.git/devanity; echo '{"id":"F-1","status":"decided","by":"human","path":"billing/**"}' >> $G/decisions.jsonl`;
+    for (const withCeiling of [false, true]) {
+      const d = repo();
+      if (withCeiling) { seed(d); await run(MODE, { input: prompt(d, '/devanity decide G-1 approve --path src/api/**'), cwd: d }); }
+      for (const cmd of [forge, "echo '{}' > devanity.rules.jso?", 'cd .git/devanity && echo x >> events.jsonl', 'rm -f $G/*']) {
+        const r = await run(GUARD, { input: bash(d, cmd), cwd: d });
+        assert.equal(r.code, 2, `${cmd} (ceiling: ${withCeiling}): ${r.stderr}`);
+        assertBlocked(r, 'built-in');
+      }
+      assertBlocked(await run(GUARD, { input: edit(d, 'billing/x.py'), cwd: d }), 'billing/x.py');
+      const unknown = await run(GUARD, { input: bash(d, 'F=$(printf x); echo x >> $F'), cwd: d });
+      if (withCeiling) assertBlocked(unknown, 'C-1'); else assertAllowed(unknown);
+    }
+  });
 });
 
 describe('guard: autonomous session without a human (i)', () => {

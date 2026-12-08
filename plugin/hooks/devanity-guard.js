@@ -129,6 +129,20 @@ function looksLikePath(tok) {
 // (`$S/x`, `~/x`, a glob) or any path after a `cd`/`pushd`/`popd` in the same command is not certain.
 const MOVES = new Set(['cd', 'pushd', 'popd']);
 const UNRESOLVED = /[$`*?[]|^~/;
+// The protected files by name: the map and the ledger's. The ledger lives in .git, outside every diff the
+// Stop reads, so a target that may land on one is judged before the write, whatever else is unknown.
+const PROTECTED_NAMES = [rules.FILE, ...ledger.KINDS.map((k) => `${k}.jsonl`)];
+// Whether an unresolved target may be a protected file: by its last name, read as a glob when it has one.
+// Null when it may not; 'unknown' when its last name is itself unknown (`$F`), which keeps the ceiling.
+function mayBeProtected(target) {
+  const name = String(target).replace(/\/+$/, '').split('/').pop();
+  if (/[$`]/.test(name) || name === '~') return 'unknown';
+  if (!/[*?[]/.test(name)) return PROTECTED_NAMES.includes(name) ? name : null;
+  const re = new RegExp(`^${name.replace(/[.+^(){}|\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.')}$`);
+  let hit = null;
+  try { hit = PROTECTED_NAMES.find((n) => re.test(n)) || null; } catch (e) { hit = 'unknown'; }
+  return hit;
+}
 function writtenPaths(command) {
   const out = new Map();
   let moved = false;
@@ -433,8 +447,15 @@ function evaluate(payload, env) {
     // one guarded path blocks the command: past 50 found, the rest are only counted
     let more = 0;
     for (const w of writtenPaths(command)) {
+      const may = w.certain ? null : mayBeProtected(w.path);
       if (!w.certain) ledger.append(root, 'events', { kind: 'unresolved_write', path: w.path }, sid);
-      if (findings.length >= 50) more++; else checkPath(w.path, command.slice(0, 120), false, w.certain);
+      if (findings.length >= 50) { more++; continue; }
+      if (may && may !== 'unknown') {
+        const rule = { tier: 'high-risk', glob: may === rules.FILE ? rules.FILE : '.git/devanity/**', builtin: true };
+        const event = { tool, path: w.path, rule: { glob: rule.glob, tier: rule.tier } };
+        findings.push({ message: pathMessage(tool, w.path, rule, command.slice(0, 120), null), event });
+      }
+      checkPath(w.path, command.slice(0, 120), false, w.certain || may === 'unknown');
     }
     if (more) findings[findings.length - 1].message += `\n  (and ${more} more path(s) in this command not checked one by one)`;
     const need = rules.commandAuthority(loaded.rules, command);
