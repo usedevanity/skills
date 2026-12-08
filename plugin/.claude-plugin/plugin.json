@@ -1,6 +1,6 @@
 {
   "name": "devanity",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Always-on engineering judgment for coding agents: the smallest change that holds, a check that fails before the fix, and no authority spent that was not given.",
   "author": {
     "name": "Ennio Lopes",
@@ -10,5 +10,6 @@
   "repository": "https://github.com/usedevanity/skills",
   "license": "CC-BY-NC-4.0",
   "keywords": ["engineering", "code-review", "planning", "architecture", "verification"],
-  "hooks": "./hooks/hooks.json"
+  "hooks": ["./hooks/hooks.json", "./hooks/band.json"],
+  "types": "./hooks/band/types.d.ts"
 }

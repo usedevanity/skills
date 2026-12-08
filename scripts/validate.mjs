@@ -49,6 +49,27 @@ const estimateTokens = (s) => {
 // counts stayed green throughout. The honest mechanism is a ratchet, not a cap: the budget sits at
 // the last deliberate size, and the PR that grows the skill raises it in the same diff — growth
 // stays possible and stops being free. Lowering it after a trim is the same deliberate act.
+// The hooks' line ratchet. Lines over HOOK_LINE_MAX characters are debt a reviewer scrolls sideways
+// to read: each file's count is frozen here, may only fall (lower the number in the same diff), and a
+// new file starts at none. Code written from now on meets the gate; the old is paid when touched.
+// deferred: a count, not a list of lines: shortening one old line admits one new long one. Revisit if the counts stop falling.
+export const HOOK_LINE_MAX = 160;
+export const HOOK_LONG_LINES = {
+  'devanity-guard.js': 20, 'devanity-inject.js': 11, 'devanity-ledger.js': 15, 'devanity-mode.js': 41,
+  'devanity-oracle.js': 21, 'devanity-rules.js': 29, 'devanity-runtime.js': 9,
+};
+export function checkLongLines(dir, baseline, max = HOOK_LINE_MAX) {
+  const errors = [];
+  const files = readdirSync(dir, { recursive: true }).map((n) => String(n).replace(/\\/g, '/')).filter((n) => /\.(?:[cm]?js|[cm]?ts|jsx|tsx)$/.test(n));
+  for (const name of files) {
+    const count = readFileSync(join(dir, name), 'utf8').split('\n').filter((l) => l.length > max).length;
+    const allowed = baseline[name] || 0;
+    if (count > allowed) errors.push(`${name}: ${count} lines over ${max} characters against a baseline of ${allowed}: wrap the new ones`);
+    else if (count < allowed) errors.push(`${name}: the baseline of ${allowed} is above its ${count} long lines: lower HOOK_LONG_LINES in this diff, so the gain is kept`);
+  }
+  return errors;
+}
+
 export const SKILL_TOTAL_BUDGETS = { devanity: 146700 }; // bytes, every file under skills/<name>/: 105176 after the C1 rewrite (205345 with the moved subtrees before it); 114485 after phase V3/V4 (docs merged into audit and improve, the §0.6 fixes, the outer loop in init, audit, debt and improve: +9% over 104907); 124139 after the V acceptance-review fixes (init report template and CI toolchain, the instruction-scope audit example, missing-home improve, debt's unmeasured lane: +7% over 116139); 128574 after A0.4 (the measured subagent facts in reference/claude-code.md: +0.5% over 127898); 132650 after A2/A3 (principles and the entropy ratchet in rules.schema.json, the derivation line in the vocabulary and the five examples, debt's principle lane: +3.2% over 128574), +3% headroom; 137943 after the decision loop as rules (provisional decisions, axis and rule in the block, the axes table in plan, the principle lane in debt: +1% over 136547), +0.2% headroom; 138490 after the instructions audit (the core route in plan and architect, the README's skill-only scope, the mode verbs and the proof gate stated as the code has them, quality.md loaded by debt and init, the verdict order as severity order: +0.3% over 138155), +0.2% headroom; 141216 after the one entry (FASE-B slice 4: modes/lead.md, the route; go in the README and the schema's write field: +2% over 138490), +0.3% headroom; 142525 after slice 5 (options as cases, `if skipped:` in every full finding, the permission examples that were decisions: +0.9%), +0.3% headroom; 143256 after slice 6 (review's defect pass and its Coverage field: +0.5%), +0.3% headroom; 144194 after slice 7 (the order of drivers: mined in audit and init, `kind: order` in the schema and the vocabulary: +0.7%), +0.3% headroom; 145186 after the round-9 review (audit proposes `write: oracle` on mutant evidence, debt's repeated-permission lane, G-009's acceptance form: +0.4%), +0.3% headroom; 146268 after the final round (the route: hook verbs relayed, every rung bucketed, `fix` past a dirty tree, the contract before `go`; the vocabulary's decide and accept as the hook does them: +0.7%), +0.3% headroom
 export function checkSkillTotal(skillsDir, budgets) {
   const errors = [];
@@ -556,7 +577,9 @@ export function checkRepository(root) {
       if (hit) fail(`${rel}:${i + 1} cites "${hit[0].trim()}", which does not install with the plugin; state the reason in place`);
     });
   }
-  for (const name of existsSync(join(root, 'plugin/hooks')) ? readdirSync(join(root, 'plugin/hooks')) : []) {
+  // every file under hooks/, its modules' folder included
+  for (const name of existsSync(join(root, 'plugin/hooks')) ? readdirSync(join(root, 'plugin/hooks'), { recursive: true }).map((n) => String(n).replace(/\\/g, '/')) : []) {
+    if (statSync(join(root, 'plugin/hooks', name)).isDirectory()) continue;
     if (/\.\.[\\/]\.\.|'\.\.', '\.\.'/.test(read(`plugin/hooks/${name}`))) fail(`plugin/hooks/${name} reaches outside the plugin; an installed copy has nothing there`);
   }
 
@@ -577,6 +600,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     ...validate(skillsRoot),
     ...checkRelativeLinks(join(repoRoot, 'README.md')).map((e) => `repo: README.md ${e}`),
     ...checkSkillTotal(skillsRoot, SKILL_TOTAL_BUDGETS).map((e) => `repo: ${e}`),
+    ...checkLongLines(join(repoRoot, 'plugin', 'hooks'), HOOK_LONG_LINES).map((e) => `plugin/hooks/${e}`),
     ...checkRepository(repoRoot).map((e) => `repo: ${e}`),
   ];
   if (errors.length) {

@@ -200,3 +200,19 @@ test('a worked example decision carries the template fields', () => {
     failsWith(validate(dir), 'modes/review.md example decision "Q?" (G-001) lacks axis, rule, p=');
   });
 });
+
+test('the hooks line ratchet: a file may not gain long lines, and a new file starts at none', async () => {
+  const { checkLongLines } = await import('../scripts/validate.mjs');
+  const dir = mkdtempSync(join(tmpdir(), 'linetest-'));
+  try {
+    const long = `// ${'x'.repeat(170)}\n`;
+    writeFileSync(join(dir, 'old.js'), long + long + 'ok\n');
+    writeFileSync(join(dir, 'new.js'), 'ok\n');
+    assert.deepEqual(checkLongLines(dir, { 'old.js': 2 }), []);
+    writeFileSync(join(dir, 'old.js'), long + long + long);
+    failsWith(checkLongLines(dir, { 'old.js': 2 }), 'old.js: 3 lines over 160 characters against a baseline of 2');
+    writeFileSync(join(dir, 'new.js'), long);
+    failsWith(checkLongLines(dir, { 'old.js': 3 }), 'new.js: 1 lines over 160 characters against a baseline of 0');
+    failsWith(checkLongLines(dir, { 'old.js': 9 }), 'old.js: the baseline of 9 is above its 3');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

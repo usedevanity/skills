@@ -99,6 +99,11 @@ function findContractBlock(text) {
 const DECIDE_HEAD = /^\s*-\s+\*\*\[DECIDE\]\[(blocking|provisional|dormant)\]\[([A-Z]{1,2}-[A-Za-z0-9_.-]{1,40})\]\[([a-z]+)\]/;
 const DECIDE_ANY = /^\s*-\s+\*\*\[DECIDE\]/;   // a headline that reads as a decision but not as the form
 const DECIDE_FIELD = /^\s+-\s+(axis|rule|decision|derivation|context|options|recommendation|acted|if undecided):/;
+// A decision with a real id written where the form is not read (a code fence, a heading, a quote, a
+// table, another kind of list item, mid-sentence): a
+// template (`[<id>]`) is an example; an id is a question somebody meant to ask.
+const DECIDE_MEANT = /\[DECIDE\]\[(?:blocking|provisional)\]\[([A-Z]{1,2}-[A-Za-z0-9_.-]{1,40})\]/g;
+const meantIds = (line) => [...line.matchAll(DECIDE_MEANT)].map((m) => m[1]);   // every marker on the line
 const DECIDE_LINE_MAX = 2000;
 const DECIDE_FIELDS_MAX = 20;   // lines read under a headline: 10 until options could be nested items (one per line)
 const DECIDE_PER_MESSAGE = 20;   // pending records one message may add; the rest are a flood, not questions
@@ -113,6 +118,7 @@ function findDecideBlocks(text, onUnparsed) {
     if (fence) {
       const c = FENCE_CLOSE.exec(lines[i]);
       if (c && c[1][0] === fence[0] && c[1].length >= fence.length) fence = null;
+      else if (onUnparsed && lines[i].length <= DECIDE_LINE_MAX) for (const id of meantIds(lines[i])) onUnparsed(lines[i], id);
       continue;
     }
     const o = FENCE_OPEN.exec(lines[i]);
@@ -120,7 +126,12 @@ function findDecideBlocks(text, onUnparsed) {
     if (lines[i].length > DECIDE_LINE_MAX) continue;
     const h = DECIDE_HEAD.exec(lines[i]);
     const rest = h ? lines[i].slice(h[0].length).trim() : '';
-    if (!h || !rest.endsWith('**')) { if (onUnparsed && DECIDE_ANY.test(lines[i])) onUnparsed(lines[i]); continue; }
+    if (!h || !rest.endsWith('**')) {
+      const meant = onUnparsed ? meantIds(lines[i]) : [];
+      for (const id of meant) onUnparsed(lines[i], id);
+      if (onUnparsed && !meant.length && DECIDE_ANY.test(lines[i])) onUnparsed(lines[i], null);
+      continue;
+    }
     const b = { status: h[1], id: h[2], kind: h[3], question: rt.clip(rest.slice(0, -2), 300) };
     let field = null;
     let depth = 0;
@@ -147,7 +158,8 @@ function persistDecisions(root, blocks, sid) {
   // The same id on the same axis is the same question, reworded or translated: a recap, not a new one.
   // An axis is read as the ledger stores it: empty is none; spacing and case do not make another.
   const axisKey = (id, axis) => { const a = typeof axis === 'string' ? axis.replace(/\s+/g, ' ').trim().toLowerCase() : ''; return a ? `${id}\u0000${a}` : null; };
-  const askedAxis = new Set(all.map((d) => axisKey(d.id, d.axis)).filter(Boolean));
+  // A question stored under a suffix (its id was taken) is recapped under the id as written: `asked_as`.
+  const askedAxis = new Set(all.flatMap((d) => [axisKey(d.id, d.axis), axisKey(d.asked_as, d.axis)]).filter(Boolean));
   let added = 0;
   for (const b of blocks) {
     if (added >= DECIDE_PER_MESSAGE) break;
@@ -162,7 +174,9 @@ function persistDecisions(root, blocks, sid) {
     for (let k = 2; ids.has(id); k++) id = `${b.id}-${k}`;
     // A provisional decision is pending like a blocking one (the human still answers it), acted on
     // already: `acted` says where, and `/devanity accept` answers the batch with its recommendations.
-    const rec = { id, status: 'pending', by: 'agent', kind: 'human', decide_kind: b.kind, question: b.question, ...(b.status === 'provisional' ? { provisional: true } : {}) };
+    const rec = { id, status: 'pending', by: 'agent', kind: 'human', decide_kind: b.kind, question: b.question };
+    if (b.status === 'provisional') rec.provisional = true;
+    if (id !== b.id) rec.asked_as = b.id;
     for (const k of ['axis', 'rule', 'decision', 'derivation', 'context', 'options', 'recommendation', 'acted', 'if_undecided']) if (b[k]) rec[k] = b[k];
     if (!ledger.append(root, 'decisions', rec, sid)) break;   // an unwritable ledger fails the same way for the next one
     ids.add(id); asked.add(b.question); if (axisKey(b.id, b.axis)) askedAxis.add(axisKey(b.id, b.axis)); added++;
@@ -331,18 +345,34 @@ function declaredRules(root, head) {
   return shown.status === 0 ? rulesMod.parseRules(shown.stdout) : { present: false, errors: [], rules: rulesMod.parseRules('{"version":1}').rules };
 }
 
-// The check a repository rule declares for the change: the most specific touched path with a
-// check, high-risk before normal.
-function ruleCheckFor(rules, paths) {
-  let best = null;
+// The check the repository's rules declare for the change. Every touched high-risk or core area
+// is measured by its own check, in order of specificity: the most specific glob's check never
+// stands in for another area's (G-030). Each is run on its own, never composed into one shell line. With none of those touched, the most specific
+// touched path with a check.
+function ruleChecksFor(rules, paths) {
+  const found = new Map();
+  const add = (rule, glob) => {
+    if (!rule.check || rule.tier === 'trivial') return;
+    const owed = rule.tier === 'high-risk' || rule.core === true;
+    const rank = (owed ? 1000 : 0) + (glob ? glob.replace(/\*+|\?/g, '').length : 0);
+    const seen = found.get(rule.check);
+    if (!seen || rank > seen.rank) found.set(rule.check, { rank, owed, check: rule.check });
+  };
   for (const rel of paths) {
     const r = rulesMod.ruleFor(rules, rel);
-    if (!r.check || r.tier === 'trivial') continue;
-    const spec = r.glob ? r.glob.replace(/\*+|\?/g, '').length : 0;
-    const rank = (r.tier === 'high-risk' ? 1000 : 0) + spec;
-    if (!best || rank > best.rank) best = { rank, check: r.check, glob: r.glob };
+    add(r, r.glob);
+    // A path the map itself reads as high-risk or core answers to every such area it falls in,
+    // nested ones too (`billing/tax/x` to `billing/**` as well). A carve-out (a trivial or normal
+    // entry inside one) is what its own entry says: it inherits no check.
+    if (r.tier === 'trivial' || !(r.tier === 'high-risk' || r.core === true)) continue;
+    for (const p of rules.paths) {
+      const area = { tier: rules.defaults.tier, ...p.rule };
+      if (p.re.test(rel) && (area.tier === 'high-risk' || area.core === true)) add(area, p.glob);
+    }
   }
-  return best ? best.check : null;
+  const byRank = [...found.values()].sort((x, y) => y.rank - x.rank || (x.check < y.check ? -1 : 1));
+  const owed = byRank.filter((c) => c.owed);
+  return (owed.length ? owed : byRank.slice(0, 1)).map((c) => c.check);
 }
 
 // ---------------------------------------------------------------- the oracle run
@@ -411,9 +441,17 @@ function changedOldTests(root, rules, head = 'HEAD') {
 // The case before and after, for the one who answers: the test's removed and added lines, on one line.
 function testDiff(root, rel, base = 'HEAD') {
   const r = git(root, ['diff', '--no-color', '--no-renames', '-U0', base, '--', rel]);
-  if (r.status !== 0) return '';
-  const lines = r.stdout.split('\n').filter((l) => /^[-+]/.test(l) && !/^(---|\+\+\+) /.test(l));
-  return rt.clip(lines.join(' ⏎ '), 600);
+  if (r.status !== 0) return { text: '' };
+  // The hunks only: a removed line that itself starts with `-- ` is a line; the headers of each
+  // section (a type change has two) are not.
+  let inHunk = false;
+  const lines = r.stdout.split('\n').filter((l) => {
+    if (l.startsWith('diff --git ')) inHunk = false; else if (l.startsWith('@@')) inHunk = true;
+    return inHunk && /^[-+]/.test(l);
+  });
+  // The counts are of the whole diff; the text is a clip of it.
+  const count = (sign) => lines.filter((l) => l.startsWith(sign)).length;
+  return { text: rt.clip(lines.join(' ⏎ '), 600), added: count('+'), removed: count('-') };
 }
 
 // ---------------------------------------------------------------- write: oracle
@@ -448,7 +486,7 @@ function queueTestDecisions(root, frozen, sid, from = 'HEAD') {
     for (let k = 2; all.some((d) => d.id === id); k++) id = `${base}-${k}`;
     const rec = { id, path: rel, kind: 'human', status: 'pending', by: 'agent', decide_kind: 'scope', question: `A test that existed at the session's start changed: ${rel}. A contract change, or a regression to restore?` };
     const diff = testDiff(root, rel, from);
-    if (diff) rec.diff = diff;
+    if (diff.text) Object.assign(rec, { diff: diff.text, added: diff.added, removed: diff.removed });
     if (ledger.append(root, 'decisions', rec, sid)) all.push(rec);
   }
 }
@@ -485,23 +523,34 @@ function makeBaseline(root, head, rules, paths, deadline) {
 }
 
 // Measures one claim. Returns {failed_before, passed_after, status, reason, head, tail}.
-function measure({ root, head, cwd, rules, check, paths, timeoutMs }) {
+// Several checks are several runs: a `cd`, `||` or `;` in one never reaches another. The change
+// failed before when any of them fails in the baseline, and passes now only when every one does.
+function measure({ root, head, cwd, rules, checks, paths, timeoutMs }) {
   const deadline = Date.now() + timeoutMs;
   const base = makeBaseline(root, head, rules, paths, deadline);
   if (base.error) return { failed_before: null, passed_after: null, status: `NOT_VERIFIED: ${base.error}`, reason: base.error, head };
+  const timedOut = (failed_before) => ({ failed_before, passed_after: null, status: `NOT_VERIFIED: ${REASONS.timeout}`, reason: REASONS.timeout, head });
   try {
     const sub = path.relative(root, cwd);
-    const before = runCheck(check, sub && !sub.startsWith('..') ? path.join(base.dir, sub) : base.dir, deadline);
-    if (before.timedOut) return { failed_before: null, passed_after: null, status: `NOT_VERIFIED: ${REASONS.timeout}`, reason: REASONS.timeout, head };
-    const failed_before = before.code !== 0;
-    const after = runCheck(check, cwd, deadline);
-    if (after.timedOut) return { failed_before, passed_after: null, status: `NOT_VERIFIED: ${REASONS.timeout}`, reason: REASONS.timeout, head };
-    const passed_after = after.code === 0;
+    const baseCwd = sub && !sub.startsWith('..') ? path.join(base.dir, sub) : base.dir;
+    let failed_before = false;
+    for (const c of checks) {
+      const before = runCheck(c, baseCwd, deadline);
+      if (before.timedOut) return timedOut(null);
+      if (before.code !== 0) { failed_before = true; break; }
+    }
+    let failing = null;
+    for (const c of checks) {
+      const after = runCheck(c, cwd, deadline);
+      if (after.timedOut) return timedOut(failed_before);
+      if (after.code !== 0) { failing = after; break; }
+    }
+    const passed_after = !failing;
     let reason = null;
     // Broken now says more than never failing: a regression (green at HEAD, red here) reads as one.
     if (!passed_after) reason = REASONS.failsAfter;
     else if (!failed_before) reason = REASONS.passedBefore;
-    return { failed_before, passed_after, status: reason ? `NOT_VERIFIED: ${reason}` : 'VERIFIED', reason, head, tail: passed_after ? '' : after.tail };
+    return { failed_before, passed_after, status: reason ? `NOT_VERIFIED: ${reason}` : 'VERIFIED', reason, head, tail: passed_after ? '' : failing.tail };
   } finally {
     base.cleanup();
   }
@@ -509,12 +558,21 @@ function measure({ root, head, cwd, rules, check, paths, timeoutMs }) {
 
 // ---------------------------------------------------------------- main
 
-function block(reason) {
-  const data = JSON.stringify({ decision: 'block', reason });
+// `systemMessage` is the line the host shows the human; `reason` is what the model reads.
+function block(reason, systemMessage) {
+  const data = JSON.stringify({ decision: 'block', reason, ...(systemMessage ? { systemMessage } : {}) });
   try { process.stdout.write(data, () => rt.exitSoon(0)); } catch (e) { rt.exitSoon(0); }
 }
 
+// The judgment, and beside it the decisions the form did not carry (`form`): both reach the agent in
+// the one block a Stop gets, so a question nobody could answer never costs a false "ready" its correction.
 function decide(payload, env = process.env) {
+  const out = {};
+  const d = judge(payload, env, out);
+  return out.form && out.form.length ? { ...d, form: out.form } : d;
+}
+
+function judge(payload, env, out) {
   if (rt.readState() === 'off') return { action: 'exit' };
   // A node's stop (A4.2): a read-only role never owes a proof, a malformed agent id names no node,
   // and the message judged is the node's own (its transcript), never the session's.
@@ -530,8 +588,15 @@ function decide(payload, env = process.env) {
     : (transcript ? lastAssistantFromTranscript(transcript) : '');
   const found = findProofBlock(message);
   const contract = findContractBlock(message);
+  // Counted when the form dropped it: every malformed headline, and a real id the ledger never saw
+  // (a recap of a known question inside a fence is a quote).
   let unparsed = 0;
-  const decides = findDecideBlocks(message, () => { unparsed++; });
+  const dropped = [];
+  const knownIds = new Set(ledger.decisions(nodeCwd(payload, nodeId(payload))).flatMap((d) => [d.id, d.asked_as]));
+  const decides = findDecideBlocks(message, (line, id) => { if (!id) unparsed++; else if (!knownIds.has(id)) { unparsed++; dropped.push(id); } });
+  const formed = new Set(decides.map((b) => b.id));
+  const meant = [...new Set(dropped)].filter((id) => !formed.has(id));
+  out.form = meant;
   const sid = payload.session_id || null;
   // A write the guard let through on an oracle owes a measured proof in the same turn.
   const owed = owedWrites(cwd, sid);
@@ -618,7 +683,9 @@ function decide(payload, env = process.env) {
     if (at && at.write === 'oracle' && typeof at.check === 'string' && at.check.trim()) grantedChecks.add(at.check);
   }
   const granted = [...grantedChecks];
-  const check = (info ? [...new Set([...granted, ruleCheckFor(loaded.rules, paths)].filter(Boolean))].join(' && ') : '') || null;
+  // `check` is how the proof names them; each one is run on its own (`checks`).
+  const checks = info ? [...new Set([...granted, ...ruleChecksFor(loaded.rules, paths)].filter(Boolean))] : [];
+  const check = checks.join(' && ') || null;
   const oracleNote = owed.length ? `This session wrote to ${owed.slice(0, 5).map((e) => e.path).join(', ')} under \`write: oracle\`: the declared check is measured whatever the block claims.` : '';
   if (!enforce || !info || !check) {
     const reason = !info ? REASONS.noBaseline : !check ? REASONS.noDeclaredCheck : null;
@@ -636,19 +703,30 @@ function decide(payload, env = process.env) {
     queueTestDecisions(root, frozen, sid, anchor || 'HEAD');
     const corrected = renderProofBlock({ ...agent, check, baseline, failed_before: 'n/a', passed_after: 'n/a', status, pending: String(ledger.pendingDecisions(root).length) });
     const note = `Tests that existed at the session's start changed: ${frozen.join(', ')}. The oracle cannot measure a claim against a test the change rewrote. A regression: restore the test. A changed contract: raise a [DECIDE][scope] naming it; a human takes the edit as the contract with \`/devanity allow ${frozen[0]}\` (recorded as a decision with \`--path ${frozen[0]}\`), and the next measurement treats the edited test as it is.`;
-    return { action: 'correct', block: corrected, reason: REASONS.oldTestChanged, note };
+    return { action: 'correct', block: corrected, reason: REASONS.oldTestChanged, note, claimed };
   }
 
   const timeoutMs = Math.max(1000, parseInt(env.DEVANITY_ORACLE_TIMEOUT_MS, 10) || DEFAULT_TIMEOUT_MS);
-  const m = measure({ root, head: from, cwd, rules: loaded.rules, check, paths, timeoutMs });
+  const m = measure({ root, head: from, cwd, rules: loaded.rules, checks, paths, timeoutMs });
   ledger.append(root, 'proofs', { ...base, check, failed_before: m.failed_before, passed_after: m.passed_after, status: m.status, measured: true, reason: m.reason }, sid);
   const corrected = renderProofBlock({ ...agent, check, baseline, failed_before: yesNo(m.failed_before), passed_after: yesNo(m.passed_after), status: m.status, pending });
   if (m.status === 'VERIFIED') return { action: 'exit', block: corrected };
   // An honest status over an oracle write: the contract held (the check passes), so the turn ends.
   if (!claimed && m.passed_after) return { action: 'exit', block: corrected };
   if (claimed) ledger.append(root, 'events', { kind: 'false_ready', check, agent_status: agentStatus, status: m.status, reason: m.reason, head: info.head }, sid);
-  return { action: 'correct', block: corrected, reason: m.reason, tail: m.tail, note: oracleNote };
+  return { action: 'correct', block: corrected, reason: m.reason, tail: m.tail, note: oracleNote, claimed };
 }
+
+const formNote = (ids) => [
+  `devanity: ${ids.slice(0, 10).join(', ')} reads as a decision but was not queued:`,
+  'a [DECIDE] is read only as a list item outside a code fence, so nobody can answer this one.',
+  'Write it again in the form, the fields indented under the headline:',
+  ...ids.slice(0, 10).map((id) => `- **[DECIDE][blocking][${id}][rule] <the question>**`),
+  '  - axis: <what the answer governs>',
+  '  - rule: <the rule one answer settles>',
+  '  - options: <label> → <consequence> · <label> → <consequence>',
+  '  - recommendation: <label>, p=<0..1>',
+];
 
 function main() {
   rt.readStdinJson((payload) => {
@@ -657,14 +735,20 @@ function main() {
       ledger.append(payload.cwd || process.cwd(), 'events', { kind: 'oracle_error', ...rt.errorTrace(e) }, payload.session_id || null);
       d = { action: 'exit' };
     }
-    if (d.action === 'owe' && payload.stop_hook_active !== true) {
+    const first = payload.stop_hook_active !== true;
+    const form = first && d.form ? ['', ...formNote(d.form)] : [];
+    if (d.action === 'owe' && first) {
       block([
         `devanity oracle: this session wrote to ${d.paths.slice(0, 10).join(', ')}${d.paths.length > 10 ? ', …' : ''} with no permission asked: the map at the session's start says its tests stand in for it (\`write: oracle\`).`,
         `Such a write owes a measured proof in the same turn. Run the declared check${d.checks.length ? ` (${d.checks.join(' && ')})` : ''} and end with a devanity-proof block saying what it returned; the oracle measures it. Or revert the write.`,
+        ...form,
       ].join('\n'));
       return;
     }
-    if (d.action !== 'correct' || payload.stop_hook_active === true) { rt.exitSoon(0); return; }
+    if (d.action !== 'correct' || !first) {
+      if (form.length) block(form.slice(1).join('\n')); else rt.exitSoon(0);
+      return;
+    }
     const lines = [
       'devanity oracle: the proof block you wrote does not match what was measured. Corrected block:',
       '',
@@ -674,7 +758,8 @@ function main() {
     ];
     if (d.note) lines.push('', d.note);
     if (d.tail) lines.push('', 'check output (tail):', d.tail);
-    block(lines.join('\n'));
+    lines.push(...form);
+    block(lines.join('\n'), d.claimed ? `devanity caught a "ready" the check did not back: ${d.reason}.` : null);
   });
 }
 

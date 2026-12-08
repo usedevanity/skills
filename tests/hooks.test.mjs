@@ -355,7 +355,10 @@ describe('manifests', () => {
     assert.equal(manifest.version, version);
     assert.ok(manifest.description && !/claude|anthropic|openai|cursor|copilot/i.test(manifest.description), 'description: one sentence, no vendor names');
     assert.ok(manifest.author && manifest.author.name);
-    assert.equal(manifest.hooks, './hooks/hooks.json');
-    assert.ok(existsSync(join(root, 'plugin', manifest.hooks)), 'the manifest resolves hooks from the plugin root');
+    // 1.1.0: the command hooks, and the band's module in a file of its own (a host that reads no modules skips it)
+    assert.deepEqual(manifest.hooks, ['./hooks/hooks.json', './hooks/band.json']);
+    for (const h of manifest.hooks) assert.ok(existsSync(join(root, 'plugin', h)), 'the manifest resolves hooks from the plugin root');
+    // CI runs no `claude plugin validate`: a module a hooks file names must exist
+    for (const m of JSON.parse(readFileSync(join(root, 'plugin', 'hooks', 'band.json'), 'utf8')).modules) assert.ok(existsSync(join(root, 'plugin', 'hooks', m)), m);
   });
 });

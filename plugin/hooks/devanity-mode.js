@@ -29,7 +29,7 @@ const ALLOW = /^\/(?:devanity:)?devanity\s+allow(?:\s+(.*))?$/i;
 // Argument-less verbs handled here, not by the skill. `pending`, `status` only read the ledger;
 // `reset` writes only contract records with phase ABANDONED (never a decision, never
 // by:'human' on a decision); `go` records its approval through `decide`, like `allow`.
-const VERBS = new Set(['go', 'off', 'on', 'pending', 'reset', 'status']);
+const VERBS = new Set(['go', 'help', 'off', 'on', 'pending', 'reset', 'status']);
 const OFF_PHRASES = new Set(['stop devanity', 'normal mode']);
 
 function normalize(prompt) {
@@ -120,16 +120,37 @@ function pendingList(cwd) {
   const lines = pending.map((d) => {
     const path = str(d.path);
     const head = `- ${rt.clip(d.id, 40)}${d.provisional === true ? ' [provisional]' : ''}${str(d.question) ? `: ${rt.clip(d.question, 300)}` : ''}  path: ${rt.clip(path || '(none)', 120)}  queued by: ${rt.clip(str(d.by) || '?', 20)}  at: ${rt.clip(str(d.ts) || '?', 30)}`;
+    // The options as a human picks them: numbered, the recommended one marked, and the line that answers.
+    const entries = ledger.optionEntries(d.options);
+    const labels = ledger.optionLabels(d.options);
+    const recommended = ledger.labelOf(d.options, d.recommendation);
+    const mark = (o) => (recommended && ledger.optionLabels(o)[0] === recommended ? '   (recommended)' : '');
+    const picks = entries.map((o, k) => `    ${k + 1}. ${rt.clip(o, 200)}${mark(o)}`);
+    const token = (recommended && answerToken(labels, labels.indexOf(recommended))) || '<n>';
+    if (picks.length) picks.push(`    answer: \`/devanity decide ${rt.clip(d.id, 5000)} ${token}\``);
+    // A changed test, as a reviewer reads it: how much, then what was taken out (what a weakening
+    // removes) and what was put in.
+    const changed = str(d.diff).split(' ⏎ ');
+    const of = (sign) => changed.filter((l) => l.startsWith(sign)).map((l) => l.slice(1).trim()).filter(Boolean);
+    const side = (sign, name) => [
+      ...of(sign).slice(0, 5).map((l) => `    ${name}: ${rt.clip(l, 160)}`),
+      of(sign).length > 5 && `    ${name}: … ${of(sign).length - 5} more`,
+    ];
+    // counted when queued, over the whole diff; an older record has only its clipped text to count
+    const count = (sign, stored) => (Number.isInteger(stored) ? stored : changed.filter((l) => l.startsWith(sign)).length);
+    const testDiff = str(d.diff)
+      ? [`    changed: +${count('+', d.added)} / −${count('-', d.removed)}`, ...side('-', 'removed'), ...side('+', 'added')].filter(Boolean)
+      : [];
     const rule = path && !loaded.errors.length ? rulesMod.ruleFor(loaded.rules, path) : null;
     const detail = [
       str(d.axis) && `    axis: ${rt.clip(d.axis, 160)}`,
       str(d.rule) && `    rule: ${rt.clip(d.rule, 400)}`,
       str(d.question) && `    derivation: ${rt.clip(str(d.derivation) || 'none given', 400)}`,   // what was tried before asking (A2.2)
       str(d.acted) && `    acted: ${rt.clip(d.acted, 400)}`,
-      str(d.options) && `    options: ${rt.clip(d.options, 400)}`,
+      ...picks,
       str(d.recommendation) && `    recommendation: ${rt.clip(d.recommendation, 400)}`,
       str(d.if_undecided) && `    if undecided: ${rt.clip(d.if_undecided, 400)}`,
-      str(d.diff) && `    before → after: ${rt.clip(d.diff, 700)}`,   // a test that existed at HEAD and changed: the case, as it was and as it is
+      ...testDiff,
       rule && Array.isArray(rule.invariants) && rule.invariants.length && `    never changes: ${rule.invariants.slice(0, 3).map((v) => rt.clip(rulesMod.invariantText(v), 160)).join('; ')}${rule.invariants.length > 3 ? '; …' : ''}`,
     ].filter(Boolean);
     return [head, ...detail].join('\n');
@@ -177,6 +198,46 @@ function decideAll(args, cwd, sessionId, opts = {}) {
     parts.push(a);
   }
   return parts.map((part) => decide(part, pathGlob, cwd, sessionId, opts)).join('\n');
+}
+
+// What a human types for option k: its number, unless some label starts with a number (a label a
+// number names wins over a position, so there the label is the only unambiguous answer).
+// A label is text an agent wrote: one that carries a flag (`--path <glob>`) is never printed in a line
+// a human is asked to send, where it would be read as the human's own. Null: no line names that option.
+// The same holds for a tail that reads as another answer (`, <id> …`) and for a path the guard queued.
+// Judged as printed: `clip` turns a control character into the space that makes a flag.
+const FLAG = { test: (t) => /(?:^|\s)--|,\s*[A-Za-z]{1,2}-\S/.test(rt.clip(t, 5000)) };
+const answerToken = (labels, k) => {
+  if (!labels.some((l) => /^\d/.test(l))) return String(k + 1);
+  return FLAG.test(labels[k]) ? null : labels[k];
+};
+// The line that allows an asked area, or null. An area is the map's glob when the map names one, else
+// the file an agent tried to write: text an agent chose. So the line is printed only for a plain path
+// (no space, no wildcard, no leading dash: nothing `allow` could read as a flag or widen), or for a
+// glob the map itself declares, which a human reviewed. Otherwise a human types the glob they mean.
+const PLAIN_PATH = /^(?!-)[A-Za-z0-9_@+.\/-]+$/;
+const MAP_GLOB = /^(?!-)[A-Za-z0-9_@+.\/*?{},[\]!-]+$/;
+const allowLine = (area, mapGlobs) => (PLAIN_PATH.test(area) || (mapGlobs.has(area) && MAP_GLOB.test(area)) ? `/devanity allow ${area}` : null);
+// The map a glob is declared by: the one committed at the session's start, read as the oracle reads
+// it (`declaredRules`, required on use: one reading of "declared"). A working-tree edit declares
+// nothing, and neither does a commit the session made. A start not recorded yet means no tool call
+// ran, so HEAD is the start; with no session named (a band that could not say) nothing is declared.
+let SESSION = null;   // the session this process answers: the payload's, or the band's argument
+function mapGlobs(cwd) {
+  if (!SESSION) return new Set();
+  const oracle = require('./devanity-oracle.js');
+  const info = oracle.repoInfo(cwd);
+  const at = info && !ledger.startedUnborn(info.root, SESSION) ? ledger.sessionHead(info.root, SESSION) || info.head : null;
+  const loaded = info ? oracle.declaredRules(info.root, at) : rulesMod.loadRules(cwd);
+  return new Set(!loaded || loaded.present === false || loaded.errors.length ? [] : loaded.rules.paths.map((p) => p.glob));
+}
+
+// The recommended option as the one-line listings print it: its label, or its token when the label carries a flag.
+function recommendedToken(q) {
+  const label = ledger.labelOf(q.options, q.recommendation);
+  if (!label || !FLAG.test(label)) return label;   // a plain label reads best
+  const labels = ledger.optionLabels(q.options);
+  return answerToken(labels, labels.indexOf(label));
 }
 
 // `<option>` is a placeholder a line prints when it has no label to offer: given as an answer, typed
@@ -360,11 +421,21 @@ function writePrinciple(cwd, known, id, chosen = '') {
 // One answer; the only writer of by:'human' in the plugin (see the note above).
 function decide(toks, pathGlob, cwd, sessionId, opts = {}) {
   const [id, ...rest] = toks;
-  const chosen = rest.join(' ').replace(/\s+,/g, ',');
+  let chosen = rest.join(' ').replace(/\s+,/g, ',');
   if (!id || !chosen) return 'DEVANITY DECIDE: usage is `/devanity decide <id> <option> [--path <glob>]`, or several: `<id> <option>, <id> <option> [--path <glob>]`.';
   if (!ledger.ledgerDir(cwd)) return 'DEVANITY DECIDE: no ledger here (not a git repository); nothing recorded.';
   const known = ledger.decisions(cwd).find((d) => d.id === id);
   if (isPlaceholder(ledger.decisions(cwd).filter((d) => d.id === id).pop(), chosen)) return `DEVANITY DECIDE: ${rt.clip(id, 200)} = ${rt.clip(chosen, 40)} is the placeholder, not an option; nothing recorded. Type one of its options (\`/devanity pending\` lists them).`;
+  // An option answered by its number, as `pending` lists them. A label that is itself that number
+  // wins; a number past the last option answers nothing.
+  const labels = known && known.status === 'pending' ? ledger.optionLabels(known.options) : [];
+  if (/^\d+$/.test(chosen) && labels.length && !ledger.labelOf(known.options, chosen)) {
+    if (!labels[Number(chosen) - 1]) {
+      const listed = labels.map((l, k) => `${k + 1}. ${rt.clip(l, 40)}`).join(', ');
+      return `DEVANITY DECIDE: ${rt.clip(id, 200)} has ${labels.length} options (${listed}); ${rt.clip(chosen, 20)} is none of them; nothing recorded.`;
+    }
+    chosen = labels[Number(chosen) - 1];
+  }
   if (!known && !pathGlob && !opts.paths) {
     const ids = ledger.pendingDecisions(cwd).map((d) => `${rt.clip(d.id, 40)} (${typeof d.path === 'string' && d.path ? rt.clip(d.path, 120) : 'no path'})`);
     return `DEVANITY DECIDE: "${rt.clip(id, 40)}" is not a known decision; a human decision must name what it authorizes. Re-run with \`--path <glob>\`, or pick a pending id: ${ids.length ? ids.join(', ') : 'none pending'}.`;
@@ -430,7 +501,7 @@ function owedNow(cwd) {
   const { questions, areas } = ledger.owed(cwd, rulesMod.globToRegExp);
   const owedLines = [];
   for (const q of questions.slice(0, 5)) {
-    const label = ledger.labelOf(q.options, q.recommendation) || '<option>';
+    const label = recommendedToken(q) || '<option>';
     owedLines.push(`- owed: ${rt.clip(q.id, 40)}${q.provisional === true ? ' [provisional]' : ''}${typeof q.question === 'string' ? ` (${rt.clip(q.question, 100)})` : ''} → \`/devanity decide ${rt.clip(q.id, 5000)} ${label}\``);   // the id in the command whole: the line must answer it
   }
   if (questions.length > 5) owedLines.push(`- owed: … ${questions.length - 5} more (\`/devanity pending\`)`);
@@ -439,15 +510,20 @@ function owedNow(cwd) {
   // An id is never clipped here (the line must answer it); one with no label to offer is named beside
   // the line, never put in it as a placeholder a human could type as an answer.
   const answerable = questions.filter((q) => q.decide_kind !== 'acceptance');
-  const batch = answerable.map((q) => [rt.clip(q.id, 5000), ledger.labelOf(q.options, q.recommendation)]).filter(([, label]) => label);
-  const unlabeled = answerable.filter((q) => !ledger.labelOf(q.options, q.recommendation)).map((q) => rt.clip(q.id, 5000));
+  const batch = answerable.map((q) => [rt.clip(q.id, 5000), recommendedToken(q)]).filter(([, label]) => label);
+  const unlabeled = answerable.filter((q) => !recommendedToken(q)).map((q) => rt.clip(q.id, 5000));
   const oneLine = batch.length > 1 ? `\`/devanity decide ${batch.map(([id, label]) => `${id} ${label}`).join(', ')}\`` : null;
   if (oneLine) owedLines.push(`- all at once, each with its recommendation: ${oneLine}${unlabeled.length ? ` (on their own, no option to recommend: ${unlabeled.join(', ')})` : ''}`);
-  for (const a of areas.slice(0, 5)) owedLines.push(`- permission asked: ${rt.clip(a.area, 80)} → \`/devanity allow ${rt.clip(a.area, 5000)}\``);
+  const declared = areas.length ? mapGlobs(cwd) : new Set();
+  for (const a of areas.slice(0, 5)) {
+    const line = allowLine(a.area, declared);
+    const how = line ? ` → \`${line}\`` : ' (its path reads as more than a path: type `/devanity allow <glob>` with the glob you mean)';
+    owedLines.push(`- permission asked: ${rt.clip(a.area, 80)}${how}`);
+  }
   const l = launch(cwd);
   const waiting = launchLine(l);
   if (waiting) owedLines.push(`- launch: ${waiting}`);
-  return { questions, areas, owedLines, l, waiting, oneLine };
+  return { questions, areas, owedLines, l, waiting, oneLine, declared };
 }
 function situation(cwd, goal) {
   if (!ledger.ledgerDir(cwd)) return 'DEVANITY SITUATION: no ledger here (not a git repository); nothing is tracked. The router collects the state itself.';
@@ -513,6 +589,42 @@ function reset(cwd, sessionId) {
   return `DEVANITY RESET: ${n} open change(s) marked abandoned${ids.length ? `: ${ids.join(', ')}` : ''}.`;
 }
 
+// `/devanity help`: the lines a human types, answered here so it costs no reading of the skill.
+const HELP = [
+  'DEVANITY HELP: the commands a human types, each as a whole message.',
+  '  /devanity <goal>            route a goal: plan, build, prove',
+  '  /devanity go                approve the open change\'s scope: it may write there until it closes, 24 h at most',
+  '  /devanity decide <id> <n>   answer a question with option n (or its label); several: `G-1 1, G-2 2`',
+  '  /devanity accept            answer every provisional question with its recommendation',
+  '  /devanity allow <glob>      let edits under a path through (`--standing`: for good)',
+  '  /devanity pending           the questions and permissions waiting, with their options',
+  '  /devanity status            the open change, what is owed, and what devanity caught here',
+  '  /devanity reset             abandon the open change',
+  '  /devanity off | on          turn the rules off or on',
+  'Modes the skill runs: /devanity plan | review | audit | architect | debt | init.',
+  'Show these lines to the user as they are.',
+].join('\n');
+
+// What devanity did in this repository, from the ledger: the part of its work nobody otherwise sees.
+function receipt(cwd) {
+  const s = ledger.stats(cwd);
+  if (!s) return '';
+  const n = (k, one, many) => `${k} ${k === 1 ? one : many}`;
+  const caught = s.proofs.false_ready; const held = s.events.blocked; const answers = s.acts.decide;
+  // the oracle's own verdicts, never a claim it could not measure
+  const since = Date.now() - s.window_days * 86400000;
+  const measured = (p) => p && p.measured === true && /^VERIFIED\b/i.test(String(p.status || ''));
+  const proven = ledger.read(cwd, 'proofs').filter((p) => measured(p) && (!p.ts || Date.parse(p.ts) >= since)).length;
+  if (!caught && !held && !answers && !proven) return '';
+  const parts = [
+    n(caught, '"ready" the check did not back', '"ready" claims the check did not back'),
+    `${n(held, 'write held', 'writes held')} for a human`,
+    n(answers, 'answer recorded', 'answers recorded'),
+    n(proven, 'proof measured VERIFIED', 'proofs measured VERIFIED'),
+  ];
+  return `\nreceipt (last ${s.window_days} days): ${parts.join(' · ')}.`;
+}
+
 // `/devanity status`: read-only; state, the open change, the pending queue size.
 function status(cwd) {
   const state = rt.readState();
@@ -521,7 +633,45 @@ function status(cwd) {
   const change = c ? `${c.id} in ${c.phase}${c.intent ? ` (${String(c.intent).replace(/\s+/g, ' ').trim()})` : ''}` : 'none';
   const { questions, areas, owedLines, l } = owedNow(cwd);
   const scope = l && l.settled ? `\nChange ${rt.clip(c.id, 40)}: scope approved (\`/devanity go\`), the write ceiling while it is open.` : '';
-  return `DEVANITY STATUS: state ${state}; open change: ${change}; pending decisions: ${questions.length}; permissions asked: ${areas.length}.${owedLines.length ? `\n${owedLines.join('\n')}` : ''}${scope}`;
+  const head = `DEVANITY STATUS: state ${state}; open change: ${change}; pending decisions: ${questions.length}; permissions asked: ${areas.length}.`;
+  return `${head}${owedLines.length ? `\n${owedLines.join('\n')}` : ''}${scope}${receipt(cwd)}`;
+}
+
+// `--band`: the same reading as JSON, for the band (hooks/band/register.tsx). Each option carries the
+// line that answers it: the band only fills the prompt box, and the human sends it. Read-only.
+function band(cwd) {
+  const empty = { state: rt.readState(), change: null, owed: [], areas: [], go: false };
+  if (empty.state === 'off' || !ledger.ledgerDir(cwd)) return empty;
+  const { questions, areas, l, waiting, declared } = owedNow(cwd);
+  const c = l && l.change;
+  return {
+    ...empty,
+    change: c ? { id: rt.clip(c.id, 40), phase: rt.clip(c.phase, 20) } : null,
+    owed: questions.slice(0, 5).map((q) => {
+      const recommended = ledger.labelOf(q.options, q.recommendation);
+      return {
+        id: rt.clip(q.id, 200),
+        question: rt.clip(typeof q.question === 'string' ? q.question : '', 120),
+        options: ledger.optionLabels(q.options).map((label, k, all) => ({
+          n: k + 1,
+          label: rt.clip(label, 40),
+          recommended: label === recommended,
+          line: answerToken(all, k) === null ? null : `/devanity decide ${rt.clip(q.id, 200)} ${answerToken(all, k)}`,
+        })).filter((o) => o.line).slice(0, 6),   // the token is read against every option, as `decide` reads them
+      };
+    }),
+    areas: areas.map((a) => ({ area: rt.clip(a.area, 80), line: allowLine(a.area, declared) })).filter((a) => a.line).slice(0, 5),
+    go: Boolean(waiting),
+  };
+}
+
+// The view for a caller: never a throw, and a failure is traced (an empty view must not hide one).
+function bandView(cwd, sid) {
+  SESSION = typeof sid === 'string' && sid ? sid : null;
+  try { return band(cwd); } catch (e) {
+    try { ledger.append(cwd, 'events', { kind: 'band_error', ...rt.errorTrace(e) }, null); } catch (_) { /* best effort */ }
+    return { state: rt.readState(), change: null, owed: [], areas: [], go: false };
+  }
 }
 
 // Every human prompt is one attention event (A0.1): its type, its size and the change it lands in.
@@ -541,6 +691,7 @@ function main() {
   rt.readStdinJson((payload) => {
     let out = '';
     try {
+      SESSION = typeof payload.session_id === 'string' && payload.session_id ? payload.session_id : null;
       const raw = String(payload.prompt || '').trim();
       const cwd = payload.cwd && String(payload.cwd).trim() ? String(payload.cwd) : process.cwd();
       const d = DECIDE.exec(raw);
@@ -557,6 +708,7 @@ function main() {
       else if (intent === 'pending') out = pendingList(cwd);
       else if (intent === 'reset') out = reset(cwd, payload.session_id);
       else if (intent === 'status') out = status(cwd);
+      else if (intent === 'help') out = HELP;
       else if (intent === 'report') out = withSituation(respond(intent), cwd, null);
       else if (goalOf(raw)) out = withSituation('', cwd, goalOf(raw));
       else out = respond(intent);
@@ -569,11 +721,13 @@ function main() {
 }
 
 // What `/devanity go` would approve, read by the session-start queue too (one computation).
-module.exports = { launch, launchLine };
+module.exports = { launch, launchLine, bandView };
 
 if (require.main === module) {
   try {
-    main();
+    if (process.argv[2] === '--band') {
+      process.stdout.write(JSON.stringify(bandView(process.cwd(), process.argv[3])), () => rt.exitSoon(0));
+    } else main();
   } catch (e) {
     rt.exitSoon(0);
   }

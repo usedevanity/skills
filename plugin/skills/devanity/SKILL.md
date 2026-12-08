@@ -4,7 +4,7 @@ description: Always-on engineering judgment for any coding task — writing, fix
 license: CC-BY-NC-4.0
 metadata:
   author: enniolopes@gmail.com
-  version: 1.0.0
+  version: 1.1.0
 argument-hint: '[goal] | review|audit|plan|architect|debt|init [args]'
 ---
 
