@@ -652,10 +652,12 @@ function unpermittedWrites(cwd, sid, env) {
   const granted = new Set(events.filter((e) => e.kind === 'oracle_write' && typeof e.path === 'string').map((e) => e.path));
   const ceiling = writeCeiling(root);
   const out = [];
+  let main;   // asked of the remote once, only when some path is left to judge
   for (const rel of changedPaths(root, anchor)) {
     let mtime = Infinity;   // gone: deleted by this session
     try { mtime = fs.statSync(path.join(root, rel)).mtimeMs; } catch (e) { /* deleted */ }
     if (mtime < start - MTIME_SLACK_MS || granted.has(rel) || ledger.humanDecisionFor(root, rel, rulesMod.globToRegExp)) continue;
+    if (sameAs(root, main === undefined ? (main = remoteMain(root, false)) : main, rel)) continue;   // a human merged it (G-033)
     const prot = rulesMod.PROTECTED.find((p) => p.re.test(rel));
     const rule = prot ? { tier: 'high-risk', glob: prot.glob } : rulesMod.ruleFor(loaded.rules, rel);
     if (rule.tier === 'high-risk') out.push({ path: rel, glob: rule.glob || rel });
