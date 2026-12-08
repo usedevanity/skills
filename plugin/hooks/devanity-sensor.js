@@ -12,6 +12,7 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 
 const rt = require('./devanity-runtime');
+const rulesMod = require('./devanity-rules');
 
 // The facts that count as the high-risk class (decision C-6): a closed list, each item entering with
 // the replay that justifies it. The label is how a fact reads in a status line.
@@ -28,13 +29,30 @@ function locate(env) {
   } catch (e) { return null; }   // no announcement, or one that does not read: no sensor
 }
 
+// What the compare writes is data from another program: a fact is taken only when it reads as a
+// name and as a place inside the repository, short and with no space or control character, so
+// nothing it says can read as a sentence of the hook's or step out of the tree. One fact that
+// does not read makes the whole answer unavailable: half an answer would hide the other half.
+const NAME = /^[^\s\u0000-\u001f\u007f`]{1,200}$/;
+function place(p) {
+  if (typeof p !== 'string' || !NAME.test(p) || p.startsWith('/') || p.includes('\\')) return null;
+  return p.split('/').some((part) => part === '' || part === '.' || part === '..') ? null : p;
+}
+
 // { sensor: 'none' } | { sensor: 'unavailable', why } | { sensor: 'balance', added: [{ kind, name, path }] }
-// `base` is a commit; the directory is compared as it stands, uncommitted changes included.
+// `base` is a commit; the directory is compared as it stands, uncommitted changes included. It
+// never throws and never outlives `timeoutMs`: a compare that ignores the signal to end is killed.
 function surface(root, base, env, timeoutMs) {
   const at = locate(env);
   if (!at) return { sensor: 'none' };
+  try { return read(at, root, base, env, timeoutMs); } catch (e) {
+    return { sensor: 'unavailable', why: String((e && e.code) || (e && e.name) || 'error') };
+  }
+}
+function read(at, root, base, env, timeoutMs) {
   if (!fs.existsSync(at.compare)) return { sensor: 'unavailable', why: 'the compare command named is not there' };
-  const r = spawnSync(at.node, [at.compare, root, base], { cwd: root, encoding: 'utf8', timeout: timeoutMs, maxBuffer: MAX_OUTPUT, env });
+  const options = { cwd: root, encoding: 'utf8', timeout: timeoutMs, killSignal: 'SIGKILL', maxBuffer: MAX_OUTPUT, env };
+  const r = spawnSync(at.node, [at.compare, root, base], options);
   // Exit 1 is a failed verdict of Balance's own profile: the comparison is still written.
   const failed = r.error ? String(r.error.code || r.error.message) : (r.status !== 0 && r.status !== 1 ? `exit ${r.status}` : null);
   if (failed) return { sensor: 'unavailable', why: failed };
@@ -43,15 +61,22 @@ function surface(root, base, env, timeoutMs) {
   if (!Array.isArray(deltas)) return { sensor: 'unavailable', why: 'the comparison holds no deltas' };
   const added = [];
   for (const d of deltas) {
-    const kind = d && typeof d.indicator === 'string' && Object.prototype.hasOwnProperty.call(SURFACES, d.indicator) ? SURFACES[d.indicator] : null;
+    const known = d && typeof d.indicator === 'string' && Object.prototype.hasOwnProperty.call(SURFACES, d.indicator);
+    const kind = known ? SURFACES[d.indicator] : null;
     if (!kind || !Array.isArray(d.added)) continue;
     for (const item of d.added) {
-      if (item && typeof item.path === 'string' && typeof item.name === 'string') added.push({ kind, name: item.name, path: item.path });
+      const reads = item && typeof item.name === 'string' && NAME.test(item.name) && place(item.path);
+      const fact = reads ? { kind, name: item.name, path: item.path } : null;
+      if (!fact) return { sensor: 'unavailable', why: 'a fact does not read as a name in a place of the repository' };
+      added.push(fact);
     }
   }
   return { sensor: 'balance', added };
 }
 
+// The facts no high-risk entry of the map already covers: those are the map's, and owe what it says.
+const outsideHighRisk = (rules, facts) => facts.filter((f) => rulesMod.ruleFor(rules, f.path).tier !== 'high-risk');
+
 const describe = (fact) => `${fact.kind} ${fact.name} in ${fact.path}`;
 
-module.exports = { locate, surface, describe, SURFACES };
+module.exports = { locate, surface, describe, outsideHighRisk, SURFACES };

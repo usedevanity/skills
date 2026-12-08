@@ -691,11 +691,13 @@ function decide(payload, env = process.env) {
   return { ...d, ...(out.form && out.form.length ? { form: out.form } : {}), ...(unpermitted.length ? { unpermitted } : {}) };
 }
 
-// The surface facts the sensor reads that no high-risk entry of the map already covers.
+// The surface facts the sensor reads that no high-risk entry of the map already covers. The sensor
+// has a time of its own, short enough that the check's and its own end inside the hook's deadline.
+const SENSOR_TIMEOUT_MS = 20000;
 function openedSurface(root, base, rules, env, timeoutMs, sid) {
-  const read = sensor.surface(root, base, env, timeoutMs);
-  if (read.sensor === 'unavailable') ledger.append(root, 'events', { kind: 'sensor_error', why: read.why }, sid);
-  return read.sensor === 'balance' ? read.added.filter((f) => rulesMod.ruleFor(rules, f.path).tier !== 'high-risk') : [];
+  const read = sensor.surface(root, base, env, Math.min(SENSOR_TIMEOUT_MS, timeoutMs));
+  if (read.sensor === 'unavailable') ledger.append(root, 'events', { kind: 'sensor_error', why: rt.clip(read.why, 200) }, sid);
+  return read.sensor === 'balance' ? sensor.outsideHighRisk(rules, read.added) : [];
 }
 
 function judge(payload, env, out) {
