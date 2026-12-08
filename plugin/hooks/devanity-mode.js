@@ -218,15 +218,13 @@ const answerToken = (labels, k) => {
 const PLAIN_PATH = /^(?!-)[A-Za-z0-9_@+.\/-]+$/;
 const MAP_GLOB = /^(?!-)[A-Za-z0-9_@+.\/*?{},[\]!-]+$/;
 const allowLine = (area, mapGlobs) => (PLAIN_PATH.test(area) || (mapGlobs.has(area) && MAP_GLOB.test(area)) ? `/devanity allow ${area}` : null);
-// The map as committed at HEAD, the version a human reviewed: a working-tree edit declares nothing
-// (the oracle reads its checks the same way). Before the first commit, the working tree's.
+// The map as committed at HEAD, the version a human reviewed: a working-tree edit declares nothing.
+// The oracle's own reading (`declaredRules`), required here on use: one reading of "declared".
 function mapGlobs(cwd) {
-  const root = rt.gitToplevel(cwd) || cwd;
-  const git = (args) => spawnSync('git', args, { cwd: root, encoding: 'utf8', timeout: 3000 });
-  const born = git(['rev-parse', '--verify', '-q', 'HEAD']).status === 0;
-  const shown = born ? git(['show', `HEAD:${rulesMod.FILE}`]) : null;
-  const loaded = !born ? rulesMod.loadRules(root) : shown.status === 0 ? rulesMod.parseRules(shown.stdout) : null;
-  return new Set(!loaded || loaded.errors.length ? [] : loaded.rules.paths.map((p) => p.glob));
+  const oracle = require('./devanity-oracle.js');
+  const info = oracle.repoInfo(cwd);
+  const loaded = info ? oracle.declaredRules(info.root, info.head) : rulesMod.loadRules(cwd);
+  return new Set(!loaded || loaded.present === false || loaded.errors.length ? [] : loaded.rules.paths.map((p) => p.glob));
 }
 
 // The recommended option as the one-line listings print it: its label, or its token when the label carries a flag.
@@ -511,7 +509,7 @@ function owedNow(cwd) {
   const unlabeled = answerable.filter((q) => !recommendedToken(q)).map((q) => rt.clip(q.id, 5000));
   const oneLine = batch.length > 1 ? `\`/devanity decide ${batch.map(([id, label]) => `${id} ${label}`).join(', ')}\`` : null;
   if (oneLine) owedLines.push(`- all at once, each with its recommendation: ${oneLine}${unlabeled.length ? ` (on their own, no option to recommend: ${unlabeled.join(', ')})` : ''}`);
-  const declared = mapGlobs(cwd);
+  const declared = areas.length ? mapGlobs(cwd) : new Set();
   for (const a of areas.slice(0, 5)) {
     const line = allowLine(a.area, declared);
     const how = line ? ` → \`${line}\`` : ' (its path reads as more than a path: type `/devanity allow <glob>` with the glob you mean)';
@@ -520,7 +518,7 @@ function owedNow(cwd) {
   const l = launch(cwd);
   const waiting = launchLine(l);
   if (waiting) owedLines.push(`- launch: ${waiting}`);
-  return { questions, areas, owedLines, l, waiting, oneLine };
+  return { questions, areas, owedLines, l, waiting, oneLine, declared };
 }
 function situation(cwd, goal) {
   if (!ledger.ledgerDir(cwd)) return 'DEVANITY SITUATION: no ledger here (not a git repository); nothing is tracked. The router collects the state itself.';
@@ -588,9 +586,9 @@ function reset(cwd, sessionId) {
 
 // `/devanity help`: the lines a human types, answered here so it costs no reading of the skill.
 const HELP = [
-  'DEVANITY HELP: what a human types, each as a whole message.',
+  'DEVANITY HELP: the commands a human types, each as a whole message.',
   '  /devanity <goal>            route a goal: plan, build, prove',
-  '  /devanity go                approve the open change\'s scope: it may write there until it closes',
+  '  /devanity go                approve the open change\'s scope: it may write there until it closes, 24 h at most',
   '  /devanity decide <id> <n>   answer a question with option n (or its label); several: `G-1 1, G-2 2`',
   '  /devanity accept            answer every provisional question with its recommendation',
   '  /devanity allow <glob>      let edits under a path through (`--standing`: for good)',
@@ -612,7 +610,7 @@ function receipt(cwd) {
   const since = Date.now() - s.window_days * 86400000;
   const measured = (p) => p && p.measured === true && /^VERIFIED\b/i.test(String(p.status || ''));
   const proven = ledger.read(cwd, 'proofs').filter((p) => measured(p) && (!p.ts || Date.parse(p.ts) >= since)).length;
-  if (!caught && !held && !answers) return '';
+  if (!caught && !held && !answers && !proven) return '';
   const parts = [
     n(caught, '"ready" the check did not back', '"ready" claims the check did not back'),
     `${n(held, 'write held', 'writes held')} for a human`,
@@ -637,11 +635,10 @@ function status(cwd) {
 // `--band`: the same reading as JSON, for the band (hooks/band/register.tsx). Each option carries the
 // line that answers it: the band only fills the prompt box, and the human sends it. Read-only.
 function band(cwd) {
-  const empty = { state: rt.readState(), change: null, owed: [], areas: [], go: false, receipt: '' };
+  const empty = { state: rt.readState(), change: null, owed: [], areas: [], go: false };
   if (empty.state === 'off' || !ledger.ledgerDir(cwd)) return empty;
-  const { questions, areas, l, waiting } = owedNow(cwd);
+  const { questions, areas, l, waiting, declared } = owedNow(cwd);
   const c = l && l.change;
-  const declared = mapGlobs(cwd);
   return {
     ...empty,
     change: c ? { id: rt.clip(c.id, 40), phase: rt.clip(c.phase, 20) } : null,
@@ -660,7 +657,6 @@ function band(cwd) {
     }),
     areas: areas.map((a) => ({ area: rt.clip(a.area, 80), line: allowLine(a.area, declared) })).filter((a) => a.line).slice(0, 5),
     go: Boolean(waiting),
-    receipt: receipt(cwd).trim(),
   };
 }
 
@@ -716,7 +712,11 @@ if (require.main === module) {
   try {
     if (process.argv[2] === '--band') {
       let v;
-      try { v = band(process.cwd()); } catch (e) { v = { state: 'on', change: null, owed: [], areas: [], go: false, receipt: '' }; }
+      try { v = band(process.cwd()); } catch (e) {
+        // no band rather than a broken one, and a trace: an empty view must not hide a failure
+        v = { state: rt.readState(), change: null, owed: [], areas: [], go: false };
+        try { ledger.append(process.cwd(), 'events', { kind: 'band_error', ...rt.errorTrace(e) }, null); } catch (_) { /* best effort */ }
+      }
       process.stdout.write(JSON.stringify(v), () => rt.exitSoon(0));
     } else main();
   } catch (e) {

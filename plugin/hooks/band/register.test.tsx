@@ -9,7 +9,6 @@ const VIEW = {
   ] }],
   areas: [],
   go: true,
-  receipt: '',
 }
 const BAND = { plugin: 'devanity', component: 'AbovePrompt', props: { hasSurvey: false } } as const
 

@@ -171,8 +171,10 @@ describe('the band reads one JSON view of what is owed', () => {
   const band = (cwd) => JSON.parse(spawnSync(process.execPath, [MODE, '--band'], { cwd, env: baseEnv(), encoding: 'utf8' }).stdout);
 
   test('nothing owed, nothing open: an empty view', () => {
-    const v = band(repo());
+    const d = repo();
+    const v = band(d);
     assert.deepEqual([v.change, v.owed, v.areas, v.go], [null, [], [], false]);
+    assert.equal(ledger.read(d, 'events').filter((e) => e.kind === 'band_error').length, 0, 'an empty view, not a swallowed failure');
   });
 
   test('a question carries its numbered options and the line each one types', async () => {
@@ -364,5 +366,14 @@ describe('what the fresh-context verifier broke (1.1.0)', () => {
     writeFileSync(join(d, 'devanity.rules.json'), JSON.stringify({ version: 1, paths: { 'billing/**': { tier: 'high-risk' }, '**': { tier: 'normal' } } }));
     for (const [id, area] of [['D-1', '**'], ['D-2', 'billing/**']]) ledger.append(d, 'decisions', { id, path: area, scope: area, act: 'grant', kind: 'human', status: 'pending', by: 'agent' }, 's1');
     assert.deepEqual(band(d).areas.map((a) => a.line), ['/devanity allow billing/**']);
+  });
+
+  test('the receipt shows when measured proofs are all there is; a band that fails leaves a trace', async () => {
+    const d = repo();
+    ledger.append(d, 'proofs', { kind: 'proof', status: 'VERIFIED', measured: true }, 's1');
+    assert.match((await say(d, '/devanity status')).stdout, /receipt .*1 proof measured VERIFIED/);
+    const e = repo();
+    ledger.append(e, 'decisions', { id: 'G-1', status: 'pending', by: 'agent', kind: 'human', question: 'q', options: { not: 'a string' }, recommendation: 7 }, 's1');
+    assert.equal(typeof band(e).state, 'string');
   });
 });

@@ -26,24 +26,24 @@ Devanity makes a repository able to **accept more AI-generated change without gr
 ## The first five minutes
 
 1. Install the plugin (below) and open a repository. Nothing to configure: the kernel is already in the session.
-2. `/devanity help` prints every line a human types. `/devanity <goal>` starts work.
+2. `/devanity help` lists the commands a human types. `/devanity <goal>` starts work.
 3. When the agent needs a choice that is yours, it stops that slice and asks. `/devanity pending` shows the question with its options numbered and the recommended one marked; you answer with the number: `/devanity decide G-1 2`. Several at once: `/devanity decide G-1 1, G-2 2`.
 4. A change that plans to write a high-risk area shows what it would touch and waits for `/devanity go`: one word approves that scope, and nothing wider.
 5. Where the host draws plugin UI, a band above the prompt shows what is waiting, with one button per option. A press fills the prompt with the line; you send it.
-6. `/devanity status` ends with a receipt: how many "ready" claims the check did not back, how many writes were held for you, how many proofs were measured. When the Stop hook catches a false "ready", you are told on screen, not only the model.
+6. `/devanity status` ends with a receipt: how many "ready" claims the check did not back, how many writes were held for you, how many proofs were measured. When the Stop hook catches a false "ready", it sends the host a line for you as well as the correction for the model (`systemMessage`; how it is drawn is the host's).
 
 ## What is enforced, and what is asked
 
-Most coding plugins are a prompt: rules injected into the session, which the model follows or does not. Devanity injects rules too, and puts three mechanisms outside the model:
+Most coding plugins are a prompt: rules injected into the session, which the model follows or does not (ponytail, an arm of this repository's harness, is one: as of its 5.3.3 it ships no `PreToolUse` or `Stop` hook). Devanity injects rules too, and puts three mechanisms outside the model:
 
-| | devanity | prompt-only plugins (ponytail, tomi-coder) |
+| | devanity | a prompt-only plugin |
 | --- | --- | --- |
-| Rules in the session | yes (about 1.5k tokens) | yes |
-| A write to a high-risk path is stopped before it happens | yes: `PreToolUse` guard, lifted only by a line a human typed | no: the prompt asks |
-| "Verified" is measured | yes: the Stop hook re-runs the repository's declared check before and after the change | no: the claim stands |
-| A human answer outlives the session | yes: written into the map as a rule, never asked again on that axis | no |
+| Rules in the session | yes (about 1.7k tokens) | yes |
+| A write to a high-risk path is stopped before it happens | yes: `PreToolUse` guard, lifted by a line a human typed, or by a map entry that lets the path's tests stand in (`write: oracle`) | no: the prompt asks |
+| "Verified" is measured | yes, when the map declares a check for the paths touched: the Stop hook runs it before and after the change | no: the claim stands |
+| A human answer outlives the session | yes, when the question carried a rule and the map has the area: written there, never asked again on that axis; otherwise it lasts for the open change | no |
 | Setup and concepts to learn | a map (`/devanity init` drafts it), decisions, the open change | none: install and go |
-| Cost per turn | the kernel, plus the declared check run twice on each `VERIFIED` | the prompt only |
+| Cost | the kernel per session, compaction and subagent, plus each touched area's declared check run twice on each `VERIFIED` | the prompt only |
 
 What this table does not say is which produces better code: that is the comparative run in [Status](#status), not yet made for this release. Without a map the guards only record, and devanity is then a prompt like the others.
 
@@ -80,7 +80,7 @@ You normally **do not invoke Worker or Verifier yourself**: Worker collects evid
 
 ## Adopt it in your repository
 
-**What it costs.** The kernel is about 1.5k tokens, injected at session start, after compaction and into each subagent except the worker and the verifier; the repository map adds at most about 400 tokens, and an open change about 120. Once a rules file declares a `check`, each `VERIFIED` claim makes the Stop hook run that check twice (before and after the change, within 120 s) before the turn ends. The ledger stays local and holds metadata only.
+**What it costs.** The kernel is about 1.7k tokens, injected at session start, after compaction and into each subagent except the worker and the verifier; the repository map adds at most about 400 tokens, and an open change about 120. Once a rules file declares a `check`, each `VERIFIED` claim makes the Stop hook run that check twice (before and after the change, within 120 s) before the turn ends. The ledger stays local and holds metadata only.
 
 **What changes without configuration.** On a personal install with no `devanity.rules.json`, the guard blocks nothing and the oracle measures nothing: they only record, in a local ledger under `.git/`, what they would have done (`DEVANITY_GUARDS=on` makes them enforce anyway). The kernel and the verbs work the same.
 

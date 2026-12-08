@@ -6,7 +6,6 @@ export type View = {
   owed: { id: string; question: string; options: Option[] }[]
   areas: { area: string; line: string }[]
   go: boolean
-  receipt: string
 }
 
 declare module 'claude-code' {

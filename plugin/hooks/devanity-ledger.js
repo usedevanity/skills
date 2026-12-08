@@ -518,7 +518,8 @@ function recordSessionStart(cwd, sid, head, extra = {}) {
   return append(cwd, 'events', { kind: 'session_start', head, ...extra }, sid);
 }
 
-module.exports = { optionEntries,
+module.exports = {
+  optionEntries,
   sessionHead, sessionBase, recordSessionStart, startedUnborn,
   CONTRACT_PHASES, KINDS,
   DECISION_TTL_MS, append, approval, contracts, decisions, expiredContracts, humanDecisionFor, inForce, isGrant, labelOf, optionLabels, ledgerDir,

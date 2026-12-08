@@ -14,7 +14,9 @@ async function refresh($: EngineInterface) {
   try {
     const cwd = await $.session.cwd()
     const r = await $.process.run(['node', `${$.plugin.root}/hooks/devanity-mode.js`, '--band'], { cwd })
-    const next: View | null = r.exitCode === 0 ? JSON.parse(r.stdout) : null
+    const read = r.exitCode === 0 ? JSON.parse(r.stdout) : null
+    // an older devanity-mode.js prints nothing here, and another shape is not a view
+    const next: View | null = read && Array.isArray(read.owed) && Array.isArray(read.areas) ? read : null
     await update($, view, () => next)
   } catch {
     await update($, view, () => null) // no node, no repository: no band, never an error on screen

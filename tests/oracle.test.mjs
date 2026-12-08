@@ -636,4 +636,20 @@ describe('oracle: every touched area is measured (G-030)', () => {
     assert.equal(r.code, 0, r.stderr);
     assert.equal(readLedger(d, 'proofs')[0].check, 'node --test mod.test.js');
   });
+
+  test('one file under two nested high-risk areas, and a core area: each one\'s check is measured', async () => {
+    const d = fresh(); initRepo(d);
+    mkdirSync(join(d, 'billing', 'tax'), { recursive: true }); mkdirSync(join(d, 'kernel'));
+    writeFileSync(join(d, 'billing', 'tax', 'v.json'), '{"v":1}\n'); writeFileSync(join(d, 'kernel', 'k.json'), '{"v":1}\n');
+    writeFileSync(join(d, 'devanity.rules.json'), JSON.stringify({ version: 1, paths: {
+      'billing/**': { tier: 'high-risk', check: 'node -e 1' },
+      'billing/tax/**': { tier: 'high-risk', check: 'node -e 2' },
+      'kernel/**': { tier: 'normal', core: true, check: 'node -e 3' },
+    } }));
+    commitAll(d);
+    writeFileSync(join(d, 'billing', 'tax', 'v.json'), '{"v":2}\n'); writeFileSync(join(d, 'kernel', 'k.json'), '{"v":2}\n');
+    await runHook(ORACLE, { input: stopPayload(d, claimVerified(null)), env: baseEnv(), cwd: d });
+    const p = readLedger(d, 'proofs')[0];
+    for (const c of ['node -e 1', 'node -e 2', 'node -e 3']) assert.ok(p.check.includes(c), `${c} in ${p.check}`);
+  });
 });

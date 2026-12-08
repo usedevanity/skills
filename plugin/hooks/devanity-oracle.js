@@ -351,13 +351,18 @@ function declaredRules(root, head) {
 // touched path with a check.
 function ruleChecksFor(rules, paths) {
   const found = new Map();
+  const add = (rule, glob) => {
+    if (!rule.check || rule.tier === 'trivial') return;
+    const owed = rule.tier === 'high-risk' || rule.core === true;
+    const rank = (owed ? 1000 : 0) + (glob ? glob.replace(/\*+|\?/g, '').length : 0);
+    const seen = found.get(rule.check);
+    if (!seen || rank > seen.rank) found.set(rule.check, { rank, owed, check: rule.check });
+  };
   for (const rel of paths) {
     const r = rulesMod.ruleFor(rules, rel);
-    if (!r.check || r.tier === 'trivial') continue;
-    const owed = r.tier === 'high-risk' || r.core === true;
-    const rank = (owed ? 1000 : 0) + (r.glob ? r.glob.replace(/\*+|\?/g, '').length : 0);
-    const seen = found.get(r.check);
-    if (!seen || rank > seen.rank) found.set(r.check, { rank, owed, check: r.check });
+    add(r, r.glob);
+    // every area the path falls in, nested ones too: `billing/tax/x` answers to `billing/**` as well
+    for (const p of rules.paths) if (p.re.test(rel)) add({ tier: rules.defaults.tier, ...p.rule }, p.glob);
   }
   const byRank = [...found.values()].sort((x, y) => y.rank - x.rank || (x.check < y.check ? -1 : 1));
   const owed = byRank.filter((c) => c.owed);
