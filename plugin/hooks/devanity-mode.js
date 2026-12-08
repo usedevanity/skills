@@ -122,13 +122,24 @@ function pendingList(cwd) {
     const head = `- ${rt.clip(d.id, 40)}${d.provisional === true ? ' [provisional]' : ''}${str(d.question) ? `: ${rt.clip(d.question, 300)}` : ''}  path: ${rt.clip(path || '(none)', 120)}  queued by: ${rt.clip(str(d.by) || '?', 20)}  at: ${rt.clip(str(d.ts) || '?', 30)}`;
     // The options as a human picks them: numbered, the recommended one marked, and the line that answers.
     const entries = ledger.optionEntries(d.options);
+    const labels = ledger.optionLabels(d.options);
     const recommended = ledger.labelOf(d.options, d.recommendation);
-    const picks = entries.map((o, k) => `    ${k + 1}. ${rt.clip(o, 200)}${recommended && ledger.optionLabels(o)[0] === recommended ? '   (recommended)' : ''}`);
-    if (picks.length) picks.push(`    answer: \`/devanity decide ${rt.clip(d.id, 5000)} ${recommended ? answerToken(ledger.optionLabels(d.options), ledger.optionLabels(d.options).indexOf(recommended)) : '<n>'}\``);
-    // A changed test, as a reviewer reads it: how much, and what was taken out (what a weakening removes).
+    const mark = (o) => (recommended && ledger.optionLabels(o)[0] === recommended ? '   (recommended)' : '');
+    const picks = entries.map((o, k) => `    ${k + 1}. ${rt.clip(o, 200)}${mark(o)}`);
+    const token = recommended ? answerToken(labels, labels.indexOf(recommended)) : '<n>';
+    if (picks.length) picks.push(`    answer: \`/devanity decide ${rt.clip(d.id, 5000)} ${token}\``);
+    // A changed test, as a reviewer reads it: how much, then what was taken out (what a weakening
+    // removes) and what was put in.
     const changed = str(d.diff).split(' ⏎ ');
-    const side = (sign, name) => { const ls = changed.filter((l) => l.startsWith(sign)).map((l) => l.slice(1).trim()).filter(Boolean); return [...ls.slice(0, 5).map((l) => `    ${name}: ${rt.clip(l, 160)}`), ls.length > 5 && `    ${name}: … ${ls.length - 5} more`]; };
-    const testDiff = str(d.diff) ? [`    changed: +${changed.filter((l) => l.startsWith('+')).length} / −${changed.filter((l) => l.startsWith('-')).length}`, ...side('-', 'removed'), ...side('+', 'added')].filter(Boolean) : [];
+    const of = (sign) => changed.filter((l) => l.startsWith(sign)).map((l) => l.slice(1).trim()).filter(Boolean);
+    const side = (sign, name) => [
+      ...of(sign).slice(0, 5).map((l) => `    ${name}: ${rt.clip(l, 160)}`),
+      of(sign).length > 5 && `    ${name}: … ${of(sign).length - 5} more`,
+    ];
+    const count = (sign) => changed.filter((l) => l.startsWith(sign)).length;
+    const testDiff = str(d.diff)
+      ? [`    changed: +${count('+')} / −${count('-')}`, ...side('-', 'removed'), ...side('+', 'added')].filter(Boolean)
+      : [];
     const rule = path && !loaded.errors.length ? rulesMod.ruleFor(loaded.rules, path) : null;
     const detail = [
       str(d.axis) && `    axis: ${rt.clip(d.axis, 160)}`,
@@ -382,7 +393,10 @@ function decide(toks, pathGlob, cwd, sessionId, opts = {}) {
   // wins; a number past the last option answers nothing.
   const labels = known && known.status === 'pending' ? ledger.optionLabels(known.options) : [];
   if (/^\d+$/.test(chosen) && labels.length && !labels.includes(chosen)) {
-    if (!labels[Number(chosen) - 1]) return `DEVANITY DECIDE: ${rt.clip(id, 200)} has ${labels.length} options (${labels.map((l, k) => `${k + 1}. ${rt.clip(l, 40)}`).join(', ')}); ${rt.clip(chosen, 20)} is none of them; nothing recorded.`;
+    if (!labels[Number(chosen) - 1]) {
+      const listed = labels.map((l, k) => `${k + 1}. ${rt.clip(l, 40)}`).join(', ');
+      return `DEVANITY DECIDE: ${rt.clip(id, 200)} has ${labels.length} options (${listed}); ${rt.clip(chosen, 20)} is none of them; nothing recorded.`;
+    }
     chosen = labels[Number(chosen) - 1];
   }
   if (!known && !pathGlob && !opts.paths) {
@@ -556,7 +570,13 @@ function receipt(cwd) {
   const n = (k, one, many) => `${k} ${k === 1 ? one : many}`;
   const caught = s.proofs.false_ready; const held = s.events.blocked; const answers = s.acts.decide;
   if (!caught && !held && !answers) return '';
-  return `\nreceipt (last ${s.window_days} days): ${n(caught, '"ready" the check did not back', '"ready" claims the check did not back')} · ${n(held, 'write held', 'writes held')} for a human · ${n(answers, 'answer recorded', 'answers recorded')} · ${n(s.proofs.verified, 'proof measured VERIFIED', 'proofs measured VERIFIED')}.`;
+  const parts = [
+    n(caught, '"ready" the check did not back', '"ready" claims the check did not back'),
+    `${n(held, 'write held', 'writes held')} for a human`,
+    n(answers, 'answer recorded', 'answers recorded'),
+    n(s.proofs.verified, 'proof measured VERIFIED', 'proofs measured VERIFIED'),
+  ];
+  return `\nreceipt (last ${s.window_days} days): ${parts.join(' · ')}.`;
 }
 
 // `/devanity status`: read-only; state, the open change, the pending queue size.
@@ -567,7 +587,8 @@ function status(cwd) {
   const change = c ? `${c.id} in ${c.phase}${c.intent ? ` (${String(c.intent).replace(/\s+/g, ' ').trim()})` : ''}` : 'none';
   const { questions, areas, owedLines, l } = owedNow(cwd);
   const scope = l && l.settled ? `\nChange ${rt.clip(c.id, 40)}: scope approved (\`/devanity go\`), the write ceiling while it is open.` : '';
-  return `DEVANITY STATUS: state ${state}; open change: ${change}; pending decisions: ${questions.length}; permissions asked: ${areas.length}.${owedLines.length ? `\n${owedLines.join('\n')}` : ''}${scope}${receipt(cwd)}`;
+  const head = `DEVANITY STATUS: state ${state}; open change: ${change}; pending decisions: ${questions.length}; permissions asked: ${areas.length}.`;
+  return `${head}${owedLines.length ? `\n${owedLines.join('\n')}` : ''}${scope}${receipt(cwd)}`;
 }
 
 // `--band`: the same reading as JSON, for the band (hooks/band/register.tsx). Each option carries the
@@ -585,7 +606,12 @@ function band(cwd) {
       return {
         id: rt.clip(q.id, 200),
         question: rt.clip(typeof q.question === 'string' ? q.question : '', 120),
-        options: ledger.optionLabels(q.options).slice(0, 6).map((label, k, all) => ({ n: k + 1, label: rt.clip(label, 40), recommended: label === recommended, line: `/devanity decide ${rt.clip(q.id, 200)} ${answerToken(all, k)}` })),
+        options: ledger.optionLabels(q.options).slice(0, 6).map((label, k, all) => ({
+          n: k + 1,
+          label: rt.clip(label, 40),
+          recommended: label === recommended,
+          line: `/devanity decide ${rt.clip(q.id, 200)} ${answerToken(all, k)}`,
+        })),
       };
     }),
     areas: areas.slice(0, 5).map((a) => ({ area: rt.clip(a.area, 80), line: `/devanity allow ${rt.clip(a.area, 200)}` })),
@@ -644,8 +670,11 @@ module.exports = { launch, launchLine };
 
 if (require.main === module) {
   try {
-    if (process.argv[2] === '--band') { let v; try { v = band(process.cwd()); } catch (e) { v = { state: 'on', change: null, owed: [], areas: [], go: false, receipt: '' }; } process.stdout.write(JSON.stringify(v), () => rt.exitSoon(0)); }
-    else main();
+    if (process.argv[2] === '--band') {
+      let v;
+      try { v = band(process.cwd()); } catch (e) { v = { state: 'on', change: null, owed: [], areas: [], go: false, receipt: '' }; }
+      process.stdout.write(JSON.stringify(v), () => rt.exitSoon(0));
+    } else main();
   } catch (e) {
     rt.exitSoon(0);
   }

@@ -171,7 +171,9 @@ function persistDecisions(root, blocks, sid) {
     for (let k = 2; ids.has(id); k++) id = `${b.id}-${k}`;
     // A provisional decision is pending like a blocking one (the human still answers it), acted on
     // already: `acted` says where, and `/devanity accept` answers the batch with its recommendations.
-    const rec = { id, status: 'pending', by: 'agent', kind: 'human', decide_kind: b.kind, question: b.question, ...(b.status === 'provisional' ? { provisional: true } : {}), ...(id !== b.id ? { asked_as: b.id } : {}) };
+    const rec = { id, status: 'pending', by: 'agent', kind: 'human', decide_kind: b.kind, question: b.question };
+    if (b.status === 'provisional') rec.provisional = true;
+    if (id !== b.id) rec.asked_as = b.id;
     for (const k of ['axis', 'rule', 'decision', 'derivation', 'context', 'options', 'recommendation', 'acted', 'if_undecided']) if (b[k]) rec[k] = b[k];
     if (!ledger.append(root, 'decisions', rec, sid)) break;   // an unwritable ledger fails the same way for the next one
     ids.add(id); asked.add(b.question); if (axisKey(b.id, b.axis)) askedAxis.add(axisKey(b.id, b.axis)); added++;
@@ -687,7 +689,8 @@ function main() {
     }
     if (d.action === 'form' && payload.stop_hook_active !== true) {
       block([
-        `devanity: ${d.ids.slice(0, 10).join(', ')} reads as a decision but was not queued: a [DECIDE] is read only as a list item outside a code fence, so nobody can answer this one.`,
+        `devanity: ${d.ids.slice(0, 10).join(', ')} reads as a decision but was not queued:`,
+        'a [DECIDE] is read only as a list item outside a code fence, so nobody can answer this one.',
         'Write it again in the form, the fields indented under the headline:',
         ...d.ids.slice(0, 10).map((id) => `- **[DECIDE][blocking][${id}][rule] <the question>**`),
         '  - axis: <what the answer governs>',
