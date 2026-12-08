@@ -99,10 +99,10 @@ function findContractBlock(text) {
 const DECIDE_HEAD = /^\s*-\s+\*\*\[DECIDE\]\[(blocking|provisional|dormant)\]\[([A-Z]{1,2}-[A-Za-z0-9_.-]{1,40})\]\[([a-z]+)\]/;
 const DECIDE_ANY = /^\s*-\s+\*\*\[DECIDE\]/;   // a headline that reads as a decision but not as the form
 const DECIDE_FIELD = /^\s+-\s+(axis|rule|decision|derivation|context|options|recommendation|acted|if undecided):/;
-// A decision with a real id written where the form is not read (a code fence, a heading, a quote,
-// another kind of list item, or none): a
+// A decision with a real id written where the form is not read (a code fence, a heading, a quote, a
+// table, another kind of list item, mid-sentence): a
 // template (`[<id>]`) is an example; an id is a question somebody meant to ask.
-const DECIDE_MEANT = /^\s*(?:(?:[-*>]|#{1,6}|\d{1,9}\.)\s+)*(?:\*\*)?\[DECIDE\]\[(?:blocking|provisional)\]\[([A-Z]{1,2}-[A-Za-z0-9_.-]{1,40})\]/;
+const DECIDE_MEANT = /\[DECIDE\]\[(?:blocking|provisional)\]\[([A-Z]{1,2}-[A-Za-z0-9_.-]{1,40})\]/;
 const DECIDE_LINE_MAX = 2000;
 const DECIDE_FIELDS_MAX = 20;   // lines read under a headline: 10 until options could be nested items (one per line)
 const DECIDE_PER_MESSAGE = 20;   // pending records one message may add; the rest are a flood, not questions
@@ -429,7 +429,9 @@ function changedOldTests(root, rules, head = 'HEAD') {
 function testDiff(root, rel, base = 'HEAD') {
   const r = git(root, ['diff', '--no-color', '--no-renames', '-U0', base, '--', rel]);
   if (r.status !== 0) return { text: '' };
-  const lines = r.stdout.split('\n').filter((l) => /^[-+]/.test(l) && !/^(---|\+\+\+) /.test(l));
+  // the hunks only: a removed line that itself starts with `-- ` is a line, the file headers above the first hunk are not
+  const all = r.stdout.split('\n');
+  const lines = all.slice(Math.max(0, all.findIndex((l) => l.startsWith('@@')))).filter((l) => /^[-+]/.test(l));
   // The counts are of the whole diff; the text is a clip of it.
   const count = (sign) => lines.filter((l) => l.startsWith(sign)).length;
   return { text: rt.clip(lines.join(' ⏎ '), 600), added: count('+'), removed: count('-') };
@@ -545,7 +547,15 @@ function block(reason, systemMessage) {
   try { process.stdout.write(data, () => rt.exitSoon(0)); } catch (e) { rt.exitSoon(0); }
 }
 
+// The judgment, and beside it the decisions the form did not carry (`form`): both reach the agent in
+// the one block a Stop gets, so a question nobody could answer never costs a false "ready" its correction.
 function decide(payload, env = process.env) {
+  const out = {};
+  const d = judge(payload, env, out);
+  return out.form && out.form.length ? { ...d, form: out.form } : d;
+}
+
+function judge(payload, env, out) {
   if (rt.readState() === 'off') return { action: 'exit' };
   // A node's stop (A4.2): a read-only role never owes a proof, a malformed agent id names no node,
   // and the message judged is the node's own (its transcript), never the session's.
@@ -569,6 +579,7 @@ function decide(payload, env = process.env) {
   const decides = findDecideBlocks(message, (line, id) => { if (!id) unparsed++; else if (!knownIds.has(id)) { unparsed++; dropped.push(id); } });
   const formed = new Set(decides.map((b) => b.id));
   const meant = [...new Set(dropped)].filter((id) => !formed.has(id));
+  out.form = meant;
   const sid = payload.session_id || null;
   // A write the guard let through on an oracle owes a measured proof in the same turn.
   const owed = owedWrites(cwd, sid);
@@ -582,8 +593,6 @@ function decide(payload, env = process.env) {
   // The lifecycle block is persisted first and independently of the proof: a message that only
   // declares a phase records it and lets the turn end.
   if (contract) persistContract(root, contract.fields, sid, agentId);
-  // Before the proof: the next pass measures it; a question nobody can answer does not wait.
-  if (meant.length && payload.stop_hook_active !== true) return { action: 'form', ids: meant };
   if (!found) return owed.length && payload.stop_hook_active !== true ? owe(root, owed, sid) : { action: 'exit' };
   const agent = found.fields;
   const agentStatus = String(agent.status || '').trim();
@@ -691,6 +700,17 @@ function decide(payload, env = process.env) {
   return { action: 'correct', block: corrected, reason: m.reason, tail: m.tail, note: oracleNote, claimed };
 }
 
+const formNote = (ids) => [
+  `devanity: ${ids.slice(0, 10).join(', ')} reads as a decision but was not queued:`,
+  'a [DECIDE] is read only as a list item outside a code fence, so nobody can answer this one.',
+  'Write it again in the form, the fields indented under the headline:',
+  ...ids.slice(0, 10).map((id) => `- **[DECIDE][blocking][${id}][rule] <the question>**`),
+  '  - axis: <what the answer governs>',
+  '  - rule: <the rule one answer settles>',
+  '  - options: <label> → <consequence> · <label> → <consequence>',
+  '  - recommendation: <label>, p=<0..1>',
+];
+
 function main() {
   rt.readStdinJson((payload) => {
     let d;
@@ -698,27 +718,20 @@ function main() {
       ledger.append(payload.cwd || process.cwd(), 'events', { kind: 'oracle_error', ...rt.errorTrace(e) }, payload.session_id || null);
       d = { action: 'exit' };
     }
-    if (d.action === 'owe' && payload.stop_hook_active !== true) {
+    const first = payload.stop_hook_active !== true;
+    const form = first && d.form ? ['', ...formNote(d.form)] : [];
+    if (d.action === 'owe' && first) {
       block([
         `devanity oracle: this session wrote to ${d.paths.slice(0, 10).join(', ')}${d.paths.length > 10 ? ', …' : ''} with no permission asked: the map at the session's start says its tests stand in for it (\`write: oracle\`).`,
         `Such a write owes a measured proof in the same turn. Run the declared check${d.checks.length ? ` (${d.checks.join(' && ')})` : ''} and end with a devanity-proof block saying what it returned; the oracle measures it. Or revert the write.`,
+        ...form,
       ].join('\n'));
       return;
     }
-    if (d.action === 'form' && payload.stop_hook_active !== true) {
-      block([
-        `devanity: ${d.ids.slice(0, 10).join(', ')} reads as a decision but was not queued:`,
-        'a [DECIDE] is read only as a list item outside a code fence, so nobody can answer this one.',
-        'Write it again in the form, the fields indented under the headline:',
-        ...d.ids.slice(0, 10).map((id) => `- **[DECIDE][blocking][${id}][rule] <the question>**`),
-        '  - axis: <what the answer governs>',
-        '  - rule: <the rule one answer settles>',
-        '  - options: <label> → <consequence> · <label> → <consequence>',
-        '  - recommendation: <label>, p=<0..1>',
-      ].join('\n'));
+    if (d.action !== 'correct' || !first) {
+      if (form.length) block(form.slice(1).join('\n')); else rt.exitSoon(0);
       return;
     }
-    if (d.action !== 'correct' || payload.stop_hook_active === true) { rt.exitSoon(0); return; }
     const lines = [
       'devanity oracle: the proof block you wrote does not match what was measured. Corrected block:',
       '',
@@ -728,6 +741,7 @@ function main() {
     ];
     if (d.note) lines.push('', d.note);
     if (d.tail) lines.push('', 'check output (tail):', d.tail);
+    lines.push(...form);
     block(lines.join('\n'), d.claimed ? `devanity caught a "ready" the check did not back: ${d.reason}.` : null);
   });
 }

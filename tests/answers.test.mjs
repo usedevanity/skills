@@ -273,4 +273,45 @@ describe('what the fresh-context verifier broke (1.1.0)', () => {
     await stop(e, block('G-2', 'Which?', '→ nameless · b → y · c → z'));
     assert.match((await say(e, '/devanity pending')).stdout, /1\. b → y\n\s+2\. c → z/);
   });
+
+  test('a false "ready" beside an out-of-form [DECIDE] is still corrected, in the same block', async () => {
+    const d = repo();
+    writeFileSync(join(d, 'mod.js'), '1\n');
+    writeFileSync(join(d, 'devanity.rules.json'), JSON.stringify({ version: 1, paths: { 'mod.js': { tier: 'high-risk', check: 'false' } } }));
+    commit(d);
+    writeFileSync(join(d, 'mod.js'), '2\n');
+    const out = JSON.parse((await stop(d, 'Plan.\n\n```\n[DECIDE][blocking][G-9]\n```\n\n' + claim)).stdout);
+    assert.match(out.reason, /NOT_VERIFIED: check fails after/);
+    assert.match(out.reason, /not queued/);
+    assert.match(out.systemMessage, /caught a "ready"/);
+  });
+
+  test('a label that carries a flag never reaches a line a human is asked to send', async () => {
+    const d = repo();
+    await stop(d, ['- **[DECIDE][blocking][G-1][rule] Which?**', '  - axis: src × speed', '  - options: 1 --path ** → quick · 2 → slow', '  - recommendation: 1 --path **'].join('\n'));
+    const shown = [(await say(d, '/devanity pending')).stdout, (await say(d, '/devanity status')).stdout, JSON.stringify(band(d))].join('\n');
+    assert.doesNotMatch(shown, /decide G-1 [^`"\n]*--path/);
+    const e = repo();
+    await stop(e, ['- **[DECIDE][blocking][G-1][rule] Which?**', '  - axis: src × speed', '  - options: fast --path ** → quick · slow → slow', '  - recommendation: fast --path **'].join('\n'));
+    assert.equal(band(e).owed[0].options[0].line, '/devanity decide G-1 1');
+    await say(e, '/devanity decide G-1 1');
+    assert.equal(record(e, 'G-1').path, undefined, 'answered by number, the label grants no path');
+  });
+
+  test('a [DECIDE] with an unseen id is caught wherever it sits in a line', async () => {
+    for (const line of ['+ **[DECIDE][blocking][G-9][rule] q**', '1) **[DECIDE][blocking][G-9][rule] q**', '- [ ] **[DECIDE][blocking][G-9][rule] q**', '| [DECIDE][blocking][G-9] | q |', 'Decision: [DECIDE][provisional][G-9] q']) {
+      assert.equal(JSON.parse((await stop(repo(), `Plan.\n\n${line}\n`)).stdout || '{}').decision, 'block', line);
+    }
+  });
+
+  test('a removed test line that starts with `-- ` is a line, not a header', async () => {
+    const d = repo();
+    mkdirSync(join(d, 'tests'));
+    writeFileSync(join(d, 'tests', 'a.test.js'), '-- one\n-- two\nkeep\n');
+    writeFileSync(join(d, 'devanity.rules.json'), JSON.stringify({ version: 1, paths: { 'tests/**': { tier: 'normal', check: 'node -e 0' } } }));
+    commit(d);
+    writeFileSync(join(d, 'tests', 'a.test.js'), 'keep\n');
+    await stop(d, claim);
+    assert.match((await say(d, '/devanity pending')).stdout, /changed: \+0 \/ −2/);
+  });
 });

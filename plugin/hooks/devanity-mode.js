@@ -126,7 +126,7 @@ function pendingList(cwd) {
     const recommended = ledger.labelOf(d.options, d.recommendation);
     const mark = (o) => (recommended && ledger.optionLabels(o)[0] === recommended ? '   (recommended)' : '');
     const picks = entries.map((o, k) => `    ${k + 1}. ${rt.clip(o, 200)}${mark(o)}`);
-    const token = recommended ? answerToken(labels, labels.indexOf(recommended)) : '<n>';
+    const token = (recommended && answerToken(labels, labels.indexOf(recommended))) || '<n>';
     if (picks.length) picks.push(`    answer: \`/devanity decide ${rt.clip(d.id, 5000)} ${token}\``);
     // A changed test, as a reviewer reads it: how much, then what was taken out (what a weakening
     // removes) and what was put in.
@@ -202,7 +202,20 @@ function decideAll(args, cwd, sessionId, opts = {}) {
 
 // What a human types for option k: its number, unless some label starts with a number (a label a
 // number names wins over a position, so there the label is the only unambiguous answer).
-const answerToken = (labels, k) => (labels.some((l) => /^\d/.test(l)) ? labels[k] : String(k + 1));
+// A label is text an agent wrote: one that carries a flag (`--path <glob>`) is never printed in a line
+// a human is asked to send, where it would be read as the human's own. Null: no line names that option.
+const FLAG = /(?:^|\s)--/;
+const answerToken = (labels, k) => {
+  if (!labels.some((l) => /^\d/.test(l))) return String(k + 1);
+  return FLAG.test(labels[k]) ? null : labels[k];
+};
+// The recommended option as the one-line listings print it: its label, or its token when the label carries a flag.
+function recommendedToken(q) {
+  const label = ledger.labelOf(q.options, q.recommendation);
+  if (!label || !FLAG.test(label)) return label;
+  const labels = ledger.optionLabels(q.options);
+  return answerToken(labels, labels.indexOf(label));
+}
 
 // `<option>` is a placeholder a line prints when it has no label to offer: given as an answer, typed
 // or carried by an `accept`ed recommendation, it answers nothing (as `allow <glob>` grants nothing).
@@ -465,7 +478,7 @@ function owedNow(cwd) {
   const { questions, areas } = ledger.owed(cwd, rulesMod.globToRegExp);
   const owedLines = [];
   for (const q of questions.slice(0, 5)) {
-    const label = ledger.labelOf(q.options, q.recommendation) || '<option>';
+    const label = recommendedToken(q) || '<option>';
     owedLines.push(`- owed: ${rt.clip(q.id, 40)}${q.provisional === true ? ' [provisional]' : ''}${typeof q.question === 'string' ? ` (${rt.clip(q.question, 100)})` : ''} → \`/devanity decide ${rt.clip(q.id, 5000)} ${label}\``);   // the id in the command whole: the line must answer it
   }
   if (questions.length > 5) owedLines.push(`- owed: … ${questions.length - 5} more (\`/devanity pending\`)`);
@@ -474,8 +487,8 @@ function owedNow(cwd) {
   // An id is never clipped here (the line must answer it); one with no label to offer is named beside
   // the line, never put in it as a placeholder a human could type as an answer.
   const answerable = questions.filter((q) => q.decide_kind !== 'acceptance');
-  const batch = answerable.map((q) => [rt.clip(q.id, 5000), ledger.labelOf(q.options, q.recommendation)]).filter(([, label]) => label);
-  const unlabeled = answerable.filter((q) => !ledger.labelOf(q.options, q.recommendation)).map((q) => rt.clip(q.id, 5000));
+  const batch = answerable.map((q) => [rt.clip(q.id, 5000), recommendedToken(q)]).filter(([, label]) => label);
+  const unlabeled = answerable.filter((q) => !recommendedToken(q)).map((q) => rt.clip(q.id, 5000));
   const oneLine = batch.length > 1 ? `\`/devanity decide ${batch.map(([id, label]) => `${id} ${label}`).join(', ')}\`` : null;
   if (oneLine) owedLines.push(`- all at once, each with its recommendation: ${oneLine}${unlabeled.length ? ` (on their own, no option to recommend: ${unlabeled.join(', ')})` : ''}`);
   for (const a of areas.slice(0, 5)) owedLines.push(`- permission asked: ${rt.clip(a.area, 80)} → \`/devanity allow ${rt.clip(a.area, 5000)}\``);
@@ -615,8 +628,8 @@ function band(cwd) {
           n: k + 1,
           label: rt.clip(label, 40),
           recommended: label === recommended,
-          line: `/devanity decide ${rt.clip(q.id, 200)} ${answerToken(all, k)}`,
-        })).slice(0, 6),   // the token is read against every option, as `decide` reads them
+          line: answerToken(all, k) === null ? null : `/devanity decide ${rt.clip(q.id, 200)} ${answerToken(all, k)}`,
+        })).filter((o) => o.line).slice(0, 6),   // the token is read against every option, as `decide` reads them
       };
     }),
     areas: areas.slice(0, 5).map((a) => ({ area: rt.clip(a.area, 80), line: `/devanity allow ${rt.clip(a.area, 200)}` })),
