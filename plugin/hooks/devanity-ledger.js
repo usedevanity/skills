@@ -165,6 +165,7 @@ function isGrant(d) {
 // that file, so a grant that lapses or is refused brings it back; the file is tested against the
 // human's glob, never the area's text. A request answered by id is closed: its file is queued
 // again at the next block. A human reads requests by area: `areas` groups them.
+const isTestQuestion = (d) => d.by === 'agent' && d.decide_kind === 'scope' && typeof d.path === 'string' && /^T-/.test(String(d.id));
 function owed(cwd, globToRegExp) {
   const pending = pendingDecisions(cwd);
   // A scope approved with `go` never lifts a role's boundary or a held area: those requests stay asked.
@@ -175,7 +176,8 @@ function owed(cwd, globToRegExp) {
     byArea.set(area, [...(byArea.get(area) || []), d]);
   }
   return {
-    questions: pending.filter((d) => !isGrant(d)),
+    // A frozen-test question is a permission asked as a question: a human grant over its path answered it.
+    questions: pending.filter((d) => !isGrant(d) && !(isTestQuestion(d) && humanDecisionFor(cwd, d.path, globToRegExp))),
     areas: [...byArea].map(([area, requests]) => ({ area, requests })),
   };
 }
@@ -250,8 +252,13 @@ function prune(cwd, now = Date.now()) {
 // exactly one label starts with it. Null when nothing matches or the match is ambiguous.
 const norm = (s) => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim().replace(/[.!?,;:]+$/, '').trim();
 const firstWord = (s) => norm(s).split(/[\s,:;.!?]+/)[0] || '';
+// Options as written, one entry each: separated by `·`, or by ` | ` (the other way people write a
+// choice; a `|` with no spaces around it stays inside its option).
+function optionEntries(options) {
+  return String(options || '').split(/·|\s\|\s/).map((o) => o.replace(/\s+/g, ' ').trim()).filter(Boolean);
+}
 function optionLabels(options) {
-  return String(options || '').split('·').map((o) => norm(o.split('→')[0])).filter(Boolean);
+  return optionEntries(options).map((o) => norm(o.split('→')[0])).filter(Boolean);
 }
 function labelOf(options, text) {
   const labels = optionLabels(options);
@@ -510,7 +517,7 @@ function recordSessionStart(cwd, sid, head, extra = {}) {
   return append(cwd, 'events', { kind: 'session_start', head, ...extra }, sid);
 }
 
-module.exports = {
+module.exports = { optionEntries,
   sessionHead, sessionBase, recordSessionStart, startedUnborn,
   CONTRACT_PHASES, KINDS,
   DECISION_TTL_MS, append, approval, contracts, decisions, expiredContracts, humanDecisionFor, inForce, isGrant, labelOf, optionLabels, ledgerDir,

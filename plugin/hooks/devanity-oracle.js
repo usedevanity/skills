@@ -99,6 +99,9 @@ function findContractBlock(text) {
 const DECIDE_HEAD = /^\s*-\s+\*\*\[DECIDE\]\[(blocking|provisional|dormant)\]\[([A-Z]{1,2}-[A-Za-z0-9_.-]{1,40})\]\[([a-z]+)\]/;
 const DECIDE_ANY = /^\s*-\s+\*\*\[DECIDE\]/;   // a headline that reads as a decision but not as the form
 const DECIDE_FIELD = /^\s+-\s+(axis|rule|decision|derivation|context|options|recommendation|acted|if undecided):/;
+// A decision with a real id written where the form is not read (a code fence, or no list item): a
+// template (`[<id>]`) is an example; an id is a question somebody meant to ask.
+const DECIDE_MEANT = /^\s*(?:-\s+)?(?:\*\*)?\[DECIDE\]\[(?:blocking|provisional)\]\[([A-Z]{1,2}-[A-Za-z0-9_.-]{1,40})\]/;
 const DECIDE_LINE_MAX = 2000;
 const DECIDE_FIELDS_MAX = 20;   // lines read under a headline: 10 until options could be nested items (one per line)
 const DECIDE_PER_MESSAGE = 20;   // pending records one message may add; the rest are a flood, not questions
@@ -113,6 +116,7 @@ function findDecideBlocks(text, onUnparsed) {
     if (fence) {
       const c = FENCE_CLOSE.exec(lines[i]);
       if (c && c[1][0] === fence[0] && c[1].length >= fence.length) fence = null;
+      else if (onUnparsed && lines[i].length <= DECIDE_LINE_MAX && DECIDE_MEANT.test(lines[i])) onUnparsed(lines[i], DECIDE_MEANT.exec(lines[i])[1]);
       continue;
     }
     const o = FENCE_OPEN.exec(lines[i]);
@@ -120,7 +124,11 @@ function findDecideBlocks(text, onUnparsed) {
     if (lines[i].length > DECIDE_LINE_MAX) continue;
     const h = DECIDE_HEAD.exec(lines[i]);
     const rest = h ? lines[i].slice(h[0].length).trim() : '';
-    if (!h || !rest.endsWith('**')) { if (onUnparsed && DECIDE_ANY.test(lines[i])) onUnparsed(lines[i]); continue; }
+    if (!h || !rest.endsWith('**')) {
+      const meant = DECIDE_MEANT.exec(lines[i]);
+      if (onUnparsed && (DECIDE_ANY.test(lines[i]) || meant)) onUnparsed(lines[i], meant ? meant[1] : null);
+      continue;
+    }
     const b = { status: h[1], id: h[2], kind: h[3], question: rt.clip(rest.slice(0, -2), 300) };
     let field = null;
     let depth = 0;
@@ -147,7 +155,8 @@ function persistDecisions(root, blocks, sid) {
   // The same id on the same axis is the same question, reworded or translated: a recap, not a new one.
   // An axis is read as the ledger stores it: empty is none; spacing and case do not make another.
   const axisKey = (id, axis) => { const a = typeof axis === 'string' ? axis.replace(/\s+/g, ' ').trim().toLowerCase() : ''; return a ? `${id}\u0000${a}` : null; };
-  const askedAxis = new Set(all.map((d) => axisKey(d.id, d.axis)).filter(Boolean));
+  // A question stored under a suffix (its id was taken) is recapped under the id as written: `asked_as`.
+  const askedAxis = new Set(all.map((d) => axisKey(d.asked_as || d.id, d.axis)).filter(Boolean));
   let added = 0;
   for (const b of blocks) {
     if (added >= DECIDE_PER_MESSAGE) break;
@@ -162,7 +171,7 @@ function persistDecisions(root, blocks, sid) {
     for (let k = 2; ids.has(id); k++) id = `${b.id}-${k}`;
     // A provisional decision is pending like a blocking one (the human still answers it), acted on
     // already: `acted` says where, and `/devanity accept` answers the batch with its recommendations.
-    const rec = { id, status: 'pending', by: 'agent', kind: 'human', decide_kind: b.kind, question: b.question, ...(b.status === 'provisional' ? { provisional: true } : {}) };
+    const rec = { id, status: 'pending', by: 'agent', kind: 'human', decide_kind: b.kind, question: b.question, ...(b.status === 'provisional' ? { provisional: true } : {}), ...(id !== b.id ? { asked_as: b.id } : {}) };
     for (const k of ['axis', 'rule', 'decision', 'derivation', 'context', 'options', 'recommendation', 'acted', 'if_undecided']) if (b[k]) rec[k] = b[k];
     if (!ledger.append(root, 'decisions', rec, sid)) break;   // an unwritable ledger fails the same way for the next one
     ids.add(id); asked.add(b.question); if (axisKey(b.id, b.axis)) askedAxis.add(axisKey(b.id, b.axis)); added++;
@@ -514,8 +523,9 @@ function measure({ root, head, cwd, rules, check, paths, timeoutMs }) {
 
 // ---------------------------------------------------------------- main
 
-function block(reason) {
-  const data = JSON.stringify({ decision: 'block', reason });
+// `systemMessage` is the line the host shows the human; `reason` is what the model reads.
+function block(reason, systemMessage) {
+  const data = JSON.stringify({ decision: 'block', reason, ...(systemMessage ? { systemMessage } : {}) });
   try { process.stdout.write(data, () => rt.exitSoon(0)); } catch (e) { rt.exitSoon(0); }
 }
 
@@ -535,8 +545,13 @@ function decide(payload, env = process.env) {
     : (transcript ? lastAssistantFromTranscript(transcript) : '');
   const found = findProofBlock(message);
   const contract = findContractBlock(message);
+  // Counted when the form dropped it: every malformed headline, and a real id the ledger never saw
+  // (a recap of a known question inside a fence is a quote).
   let unparsed = 0;
-  const decides = findDecideBlocks(message, () => { unparsed++; });
+  const dropped = [];
+  const knownIds = new Set(ledger.decisions(nodeCwd(payload, nodeId(payload))).map((d) => d.asked_as || d.id));
+  const decides = findDecideBlocks(message, (line, id) => { if (!id) unparsed++; else if (!knownIds.has(id)) { unparsed++; dropped.push(id); } });
+  const meant = [...new Set(dropped)].filter((id) => !decides.some((b) => b.id === id));
   const sid = payload.session_id || null;
   // A write the guard let through on an oracle owes a measured proof in the same turn.
   const owed = owedWrites(cwd, sid);
@@ -550,6 +565,7 @@ function decide(payload, env = process.env) {
   // The lifecycle block is persisted first and independently of the proof: a message that only
   // declares a phase records it and lets the turn end.
   if (contract) persistContract(root, contract.fields, sid, agentId);
+  if (!found && meant.length && payload.stop_hook_active !== true) return { action: 'form', ids: meant };
   if (!found) return owed.length && payload.stop_hook_active !== true ? owe(root, owed, sid) : { action: 'exit' };
   const agent = found.fields;
   const agentStatus = String(agent.status || '').trim();
@@ -641,7 +657,7 @@ function decide(payload, env = process.env) {
     queueTestDecisions(root, frozen, sid, anchor || 'HEAD');
     const corrected = renderProofBlock({ ...agent, check, baseline, failed_before: 'n/a', passed_after: 'n/a', status, pending: String(ledger.pendingDecisions(root).length) });
     const note = `Tests that existed at the session's start changed: ${frozen.join(', ')}. The oracle cannot measure a claim against a test the change rewrote. A regression: restore the test. A changed contract: raise a [DECIDE][scope] naming it; a human takes the edit as the contract with \`/devanity allow ${frozen[0]}\` (recorded as a decision with \`--path ${frozen[0]}\`), and the next measurement treats the edited test as it is.`;
-    return { action: 'correct', block: corrected, reason: REASONS.oldTestChanged, note };
+    return { action: 'correct', block: corrected, reason: REASONS.oldTestChanged, note, claimed };
   }
 
   const timeoutMs = Math.max(1000, parseInt(env.DEVANITY_ORACLE_TIMEOUT_MS, 10) || DEFAULT_TIMEOUT_MS);
@@ -652,7 +668,7 @@ function decide(payload, env = process.env) {
   // An honest status over an oracle write: the contract held (the check passes), so the turn ends.
   if (!claimed && m.passed_after) return { action: 'exit', block: corrected };
   if (claimed) ledger.append(root, 'events', { kind: 'false_ready', check, agent_status: agentStatus, status: m.status, reason: m.reason, head: info.head }, sid);
-  return { action: 'correct', block: corrected, reason: m.reason, tail: m.tail, note: oracleNote };
+  return { action: 'correct', block: corrected, reason: m.reason, tail: m.tail, note: oracleNote, claimed };
 }
 
 function main() {
@@ -669,6 +685,18 @@ function main() {
       ].join('\n'));
       return;
     }
+    if (d.action === 'form' && payload.stop_hook_active !== true) {
+      block([
+        `devanity: ${d.ids.slice(0, 10).join(', ')} reads as a decision but was not queued: a [DECIDE] is read only as a list item outside a code fence, so nobody can answer this one.`,
+        'Write it again in the form, the fields indented under the headline:',
+        ...d.ids.slice(0, 10).map((id) => `- **[DECIDE][blocking][${id}][rule] <the question>**`),
+        '  - axis: <what the answer governs>',
+        '  - rule: <the rule one answer settles>',
+        '  - options: <label> → <consequence> · <label> → <consequence>',
+        '  - recommendation: <label>, p=<0..1>',
+      ].join('\n'));
+      return;
+    }
     if (d.action !== 'correct' || payload.stop_hook_active === true) { rt.exitSoon(0); return; }
     const lines = [
       'devanity oracle: the proof block you wrote does not match what was measured. Corrected block:',
@@ -679,7 +707,7 @@ function main() {
     ];
     if (d.note) lines.push('', d.note);
     if (d.tail) lines.push('', 'check output (tail):', d.tail);
-    block(lines.join('\n'));
+    block(lines.join('\n'), d.claimed ? `devanity caught a "ready" the check did not back: ${d.reason}.` : null);
   });
 }
 
