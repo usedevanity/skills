@@ -34,7 +34,7 @@ Devanity makes a repository able to **accept more AI-generated change without gr
 
 ## What is enforced, and what is asked
 
-Most coding plugins are a prompt: rules injected into the session, which the model follows or does not (ponytail, an arm of this repository's harness, is one: as of its 5.3.3 it ships no `PreToolUse` or `Stop` hook). Devanity injects rules too, and puts three mechanisms outside the model:
+Most coding plugins are a prompt: rules injected into the session, which the model follows or does not (ponytail, an arm of this repository's harness, is one: as inspected on 2026-12-08 it ships no `PreToolUse` or `Stop` hook). Devanity injects rules too, and puts three mechanisms outside the model:
 
 | | devanity | a prompt-only plugin |
 | --- | --- | --- |
