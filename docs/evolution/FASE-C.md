@@ -1,6 +1,6 @@
 # Devanity — Fase C: a costura com o Balance
 
-Status: proposta em 2026-12-08, nenhuma fatia implementada; C-1, C-2 e C-3 respondidas pelo mantenedor na mesma data (§6), C-4, C-5 e C-6 abertas · Classe de arquitetura: `A2` (cria a fronteira entre dois sistemas e decide quem é dono de cada declaração e de cada afirmação) · `architecture.status`: `open`.
+Status: proposta em 2026-12-08; as seis decisões de §6 respondidas pelo mantenedor na mesma data; C1 implementada no lado do Skills (job de CI e oráculo), as demais fatias não começadas · Classe de arquitetura: `A2` (cria a fronteira entre dois sistemas e decide quem é dono de cada declaração e de cada afirmação) · `architecture.status`: `open`.
 
 Companheiro de [SPEC.md](SPEC.md), [PLAN.md](PLAN.md) e [FASE-B.md](FASE-B.md). Cobre os dois repositórios, `usedevanity/skills` e `usedevanity/balance`; o que muda no Balance está descrito aqui e vira issue lá quando esta fase for aceita. Onde conflita com a SPEC, vale o que o mantenedor aceitar em §6.
 
@@ -29,17 +29,17 @@ Quando dois conflitam, vence o de cima.
 
 1. **Quem afirma nunca certifica** (restrição rígida): uma afirmação do autor nunca conta como verificação, nem no Devanity nem no Balance.
 2. **Autoridade nunca nasce dentro da sessão** (herdado de FASE-B §2).
-3. **O estado mora no repositório:** o que uma sessão sem memória precisa para chegar ao mesmo julgamento está na árvore.
-4. **Uma declaração, um dono:** nenhum fato sobre o repositório é escrito à mão em dois arquivos.
-5. **Atenção:** nenhuma fatia acrescenta um ato humano por mudança; a que acrescentar uma parada mostra o que ela protege.
+3. **Nenhuma fatia cria um ato humano** (restrição rígida, mantenedor, 2026-12-08): um sistema que pausa a toda hora para o dono clicar ou responder não escala o tempo dele, e então é melhor não usá-lo. Toda exigência nova desta fase é resolvida pelo agente (rodar o verifier, rodar o `review`, corrigir e medir de novo), nunca por uma pergunta. O humano só é chamado onde já era: o que é irreversível fora do repositório e o que só ele pode querer.
+4. **O estado mora no repositório:** o que uma sessão sem memória precisa para chegar ao mesmo julgamento está na árvore.
+5. **Uma declaração, um dono:** nenhum fato sobre o repositório é escrito à mão em dois arquivos.
 6. **Cada sistema funciona sozinho:** sem o outro instalado, cada um se comporta como hoje.
 
 Cenários críticos, cada um com a resposta esperada:
 
 | # | Estímulo | Resposta esperada |
 |---|---|---|
-| T1 | diff cria um listener de rede fora de qualquer caminho do mapa; testes verdes; prova do autor com `probes: 0/0` | o job de CI recusa a prova: a classe exige sonda; o autor não consegue certificar sozinho |
-| T2 | o mesmo diff, na sessão, com o Balance instalado | a Situação traz o fato "superfície de rede nova"; a rota para no degrau 4 antes do `Stop` |
+| T1 | diff toca caminho de alto risco; testes verdes; prova do autor com `probes: 0/0` | o job de CI recusa a prova e o oráculo a corrige: o agente roda o verifier e escreve a contagem; nenhuma pergunta ao humano |
+| T2 | diff cria um listener de rede fora de qualquer caminho do mapa, na sessão, com o Balance instalado | a Situação traz o fato "superfície de rede nova"; a mudança passa a dever o que um caminho de alto risco deve (prova com sonda, `review`), e o agente paga sozinho |
 | T3 | o mesmo diff, sem o Balance instalado | comportamento de hoje, e a Situação diz que não houve sensor |
 | T4 | diretório novo importa de um módulo e nenhuma fronteira o cobre | o Balance mede a cobertura de fronteiras e ela cai; o `compare` mostra o diretório em `added` |
 | T5 | uma fronteira é declarada no `balance.json` e o mapa do Devanity nada diz sobre o caminho | `audit` aponta o caminho sem dono de autoridade; nada é copiado à mão |
@@ -98,14 +98,16 @@ Cada fatia tem um aceite por replay: uma fixture sintética que reproduz a forma
 ### C1. Origem da prova
 
 - **Skills:** `devanity-rules-ci.mjs` passa a recusar `status: VERIFIED` com `probes: 0/0` quando o diff altera a classe de alto risco (pelo mapa, e por C2 quando houver sensor). O oráculo do `Stop` registra a mesma coisa como `false_ready`. O bloco não muda de gramática. O verifier, quando roda na CI, produz um atestado assinado sobre o commit.
+- **Feito (2026-12-08):** a regra no job e no oráculo, com `tests/proof-origin.test.mjs`. Um caminho `write: oracle` fica de fora: ali um humano já declarou que os testes certificam (FASE-B). A correção do oráculo manda o agente rodar o verifier; não pergunta nada ao humano. Teto conhecido: a contagem de sondas ainda é uma linha do autor, até o atestado assinado existir.
+- **Falta:** o atestado assinado pela chave da CI (C-3), o indicador no Balance, e a fixture no harness.
 - **Balance:** lê o bloco de prova do autor como `claimed` e o atestado como `attested`. Indicador novo, `software.verification.high-risk-attested`: das mudanças na linha principal que tocam caminho de alto risco declarado, a parte que tem atestado. `not_measurable` quando nada declara o que é alto risco, com o `declare` como remédio.
 - **Aceite (T1, T8):** na fixture, a prova do autor é recusada; com o atestado do verifier, passa. `false_ready` da fixture é 1 hoje e 0 depois.
 
 ### C2. O sensor escolhe o degrau
 
 - **Balance:** o `compare` passa a trazer, em `added`, fatos de superfície: listener de rede novo, dependência nova, ponto de entrada novo, diretório novo fora de qualquer fronteira. Indicador novo, `software.architecture.boundary-coverage`: a parte dos imports entre diretórios que alguma fronteira declarada cobre.
-- **Skills:** a Situação (FASE-B §3.1, que já calcula a pegada `high-risk` do escopo) passa a incluir esses fatos quando o `compare` está construído. Fato da classe de alto risco fora do mapa leva a rota ao degrau 4. Sem o Balance, a Situação diz `sensor: none`.
-- **Aceite (T2, T3, T4, T9):** a fixture para no degrau 4 com o sensor e segue como hoje sem ele; o `compare` quebrado não trava nada e deixa rastro.
+- **Skills:** a Situação (FASE-B §3.1, que já calcula a pegada `high-risk` do escopo) passa a incluir esses fatos quando o `compare` está construído. Fato da classe de alto risco fora do mapa faz a mudança dever o que um caminho `high-risk` deve em C1 (prova com sonda) mais um `review`; o agente paga os dois sem parar para o humano (driver 3). A parada humana continua só onde o kernel já a põe. Sem o Balance, a Situação diz `sensor: none`.
+- **Aceite (T2, T3, T4, T9):** com o sensor, a fixture só fecha com sonda e `review`, sem nenhum ato humano; sem ele, segue como hoje; o `compare` quebrado não trava nada e deixa rastro.
 
 ### C3. Uma declaração
 
@@ -140,21 +142,21 @@ A0.3 (com C0) → C1 → C2 → C3 → C4 → C5
 
 ## 6. Decisões
 
-C-1, C-2 e C-3, as que bloqueavam o começo, foram respondidas pelo mantenedor em 2026-12-08, as três pela opção recomendada. C-4, C-5 e C-6 seguem abertas: nelas a coluna "recomendação" não é resposta, e cada uma bloqueia só a fatia que nomeia.
+As seis foram respondidas pelo mantenedor em 2026-12-08, todas pela opção recomendada. Daqui em diante vale o driver 3: uma escolha desta fase que seja reversível antes do merge não vira pergunta; entra feita, marcada na PR, e o mantenedor a julga no lote.
 
 | # | Pergunta | Opções | Recomendação | Bloqueia | Resposta |
 |---|---|---|---|---|---|
 | C-1 | O Devanity pode depender do Balance? | sensor opcional · dependência · nenhuma ligação | sensor opcional (driver 6; PLAN proíbe dependência nova) | C2, C5 | **sensor opcional** (2026-12-08) |
 | C-2 | Onde mora o estado decidido e fechado? | arquivo na árvore · ref do git empurrada · só o ledger local | arquivo na árvore, como o Balance já faz com atestados; só o que está respondido ou fechado | C4 | **arquivo na árvore** (2026-12-08) |
 | C-3 | Quem assina o atestado? | chave da CI · chave do mantenedor · chave da sessão | chave da CI; a da sessão nunca (driver 1 e 2) | C1 (metade do atestado) | **chave da CI** (2026-12-08) |
-| C-4 | A prova do autor muda de palavra? | manter `VERIFIED` e recusar por sonda na classe · renomear o status do autor | manter: o bloco é lei medida; a regra entra no job e no oráculo | C1 | aberta |
-| C-5 | Quem é dono das fronteiras? | `balance.json` · `devanity.rules.json` · os dois | `balance.json`; o mapa fica com autoridade (§3.3) | C3 | aberta |
-| C-6 | Que fatos do diff contam como classe de alto risco? | lista fechada, cada item com um replay que o justifica · heurística aberta | lista fechada, começando por listener de rede e dependência nova | C2 | aberta |
+| C-4 | A prova do autor muda de palavra? | manter `VERIFIED` e recusar por sonda na classe · renomear o status do autor | manter: o bloco é lei medida; a regra entra no job e no oráculo | C1 | **manter `VERIFIED`, recusar por sonda** (2026-12-08) |
+| C-5 | Quem é dono das fronteiras? | `balance.json` · `devanity.rules.json` · os dois | `balance.json`; o mapa fica com autoridade (§3.3) | C3 | **`balance.json`** (2026-12-08) |
+| C-6 | Que fatos do diff contam como classe de alto risco? | lista fechada, cada item com um replay que o justifica · heurística aberta | lista fechada, começando por listener de rede e dependência nova | C2 | **lista fechada** (2026-12-08) |
 
 ## 7. Riscos e o que esta fase não afirma
 
 - **Medição nenhuma garante que a intenção estava certa.** O Balance diz isso de si: uma declaração confirmada é um texto que bate, não um comportamento que se sustenta. A fase reduz o que ninguém mediu e o deixa à vista; não o zera.
-- **Falso positivo do sensor vira parada a mais** (driver 5). Por isso C-6 é uma lista fechada, e cada fato novo entra com o replay que mostra o que ele teria pegado.
+- **Falso positivo do sensor vira trabalho a mais do agente** (sonda e `review` que não eram devidos), nunca uma parada humana (driver 3). Por isso C-6 é uma lista fechada, e cada fato novo entra com o replay que mostra o que ele teria pegado.
 - **O estado na árvore gera ruído em diffs e conflitos de merge.** Só o que está respondido ou fechado entra, uma linha por `Key`.
 - **Dois repositórios, uma fase.** O contrato entre eles é o JSON do `compare` e o formato do atestado; os dois já existem. Um campo novo no `compare` é opcional para quem lê.
 - **Versão de runtime.** O Balance pede Node 24 e nunca constrói no hook; o Devanity só lê o `compare` se ele já estiver construído.

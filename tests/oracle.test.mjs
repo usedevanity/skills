@@ -54,7 +54,9 @@ const stopPayload = (cwd, message, extra = {}) => JSON.stringify({ hook_event_na
 const readLedger = (cwd, kind) => (existsSync(join(cwd, '.git', 'devanity', `${kind}.jsonl`)) ? readFileSync(join(cwd, '.git', 'devanity', `${kind}.jsonl`), 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
 // The injected line that names a glob (empty when none does): assert what it carries, not its punctuation.
 const lineOf = (text, glob) => text.split('\n').find((l) => l.includes(`\`${glob}\``)) ?? '';
-const claimVerified = (check) => 'Done.\n\n```\n' + proofBlock({ ...(check ? { check } : {}), failed_before: 'yes', passed_after: 'yes', status: 'VERIFIED', pending: 0 }) + '\n```\n';
+const claimVerified = (check, extra = {}) => 'Done.\n\n```\n' + proofBlock({ ...(check ? { check } : {}), failed_before: 'yes', passed_after: 'yes', ...extra, status: 'VERIFIED', pending: 0 }) + '\n```\n';
+// A claim on a high-risk path carries the probes somebody ran (FASE-C, C1).
+const PROBED = { probes: '1/1' };
 const TEST_FILE = "const t=require('node:test');const a=require('node:assert');t('add',()=>a.equal(require('./mod.js')(1,2),3));\n";
 
 // A repository whose HEAD holds a buggy module; the working tree holds the fix and a new test.
@@ -623,7 +625,7 @@ describe('oracle: every touched area is measured (G-030)', () => {
     writeFileSync(join(d, 'mod.js'), 'module.exports = (a, b) => a + b;\n');
     writeFileSync(join(d, 'mod.test.js'), TEST_FILE);
     writeFileSync(join(d, 'cfg', 'deep', 'v.json'), '{"v":2}\n');
-    const r = await runHook(ORACLE, { input: stopPayload(d, claimVerified(null)), env: baseEnv(), cwd: d });
+    const r = await runHook(ORACLE, { input: stopPayload(d, claimVerified(null, PROBED)), env: baseEnv(), cwd: d });
     assert.equal(r.code, 0, r.stderr);
     const p = readLedger(d, 'proofs')[0];
     assert.ok(p.check.includes('node --test mod.test.js') && p.check.includes('node -e 0'), `both checks measured, got: ${p.check}`);

@@ -333,6 +333,21 @@ function invariantText(inv) {
   return inv && typeof inv === 'object' ? `${inv.id}: ${inv.rule}` : String(inv);
 }
 
+// ---- who certifies (FASE-C, C1) -------------------------------------------------------------------
+// The paths of a change whose proof needs a probe: those the map reads as high-risk, unless a human
+// declared there that the tests stand in (`write: oracle`, FASE-B), where the check is the certifier.
+function unprobedPaths(rules, paths) {
+  return paths.filter((rel) => { const r = ruleFor(rules, rel); return r.tier === 'high-risk' && r.write !== 'oracle'; });
+}
+
+// How many probes a proof's `probes:` field says ran (`<run>/<survived>`); none when it says nothing.
+// deferred: the count is the author's own line, so a typed `7/7` passes; the verifier's signed
+// attestation replaces it as the evidence once C-3's CI key exists.
+function probesRun(value) {
+  const m = /^\s*(\d+)\s*\/\s*\d+/.exec(String(value == null ? '' : value));
+  return m ? parseInt(m[1], 10) : 0;
+}
+
 function isTestPath(rules, rel) {
   const base = rel.split('/').pop();
   return rules.tests.some((t) => t.re.test(rel) || (!t.glob.includes('/') && t.re.test(base)));
@@ -732,5 +747,5 @@ module.exports = {
   orderDrivers,
   mergeOrder,
   AUTHORITIES, AUTONOMY_AUTHORITIES, FILE, PROTECTED, TIERS, WRITES,
-  authorityRank, commandAuthority, copyTargets, footprint, globCovers, globToRegExp, globWithin, invariantText, isTestPath, loadRules, parseRules, relPath, ruleFor, scopeGlobs, shellCommands, validate,
+  authorityRank, commandAuthority, copyTargets, footprint, globCovers, globToRegExp, globWithin, invariantText, isTestPath, loadRules, parseRules, probesRun, relPath, ruleFor, scopeGlobs, shellCommands, unprobedPaths, validate,
 };

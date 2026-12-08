@@ -22,6 +22,8 @@
 //    was, fails (loaded on demand, on a rewritten line, or declared by a `reference-change:` line
 //    in the PR body, it is reported); a reference the diff adds that does not resolve is reported. A proof that
 //    says `failed_before: yes` on a diff with no test and no declared check is reported, never failed;
+//    a proof that says `status: VERIFIED` with no probe run fails when the diff touches a high-risk path
+//    that is not `write: oracle` (FASE-C, C1: an author does not certify such a change alone);
 // 7. --self-check: the dogfood mode for the plugin repository itself: validates its rules and runs
 //    steps 2–6 on HEAD~1..HEAD (the checks execute) without requiring a PR body (a shallow clone
 //    with no parent validates the rules and reports an empty change set).
@@ -145,7 +147,7 @@ function hasProofBlock(text) {
   if (i < 0) return { present: false };
   const block = lines.slice(i + 1).join('\n');
   const field = (name) => new RegExp(`^[ \\t]*${name}[ \\t]*:[ \\t]*(\\S.*?)[ \\t]*$`, 'm').exec(block)?.[1] || null;   // one line: an empty field never takes the next
-  return { present: true, status: field('status'), check: field('check'), failedBefore: field('failed_before') };
+  return { present: true, status: field('status'), check: field('check'), failedBefore: field('failed_before'), probes: field('probes') };
 }
 
 // Whether a PR body declares `<name>: <why>`: the reason on the same line, never the next one's.
@@ -328,6 +330,9 @@ if (base && rulesMod && !loaded.errors.length) {
       else if (!p.status) fail('the PR body has a `devanity-proof:` block without a `status:` line');
       else {
         note(`devanity-proof in PR body: status ${p.status}`);
+        // Who certifies (FASE-C, C1): the author's own `VERIFIED` on a high-risk path needs a probe run.
+        const unprobed = rulesMod.unprobedPaths(rules, touched.map((t) => t.path));
+        if (/^VERIFIED\b/i.test(p.status) && unprobed.length && !rulesMod.probesRun(p.probes)) fail(`the proof says \`status: VERIFIED\` with no probe run, on a high-risk change (${unprobed.slice(0, 5).join(', ')}): an author does not certify such a change alone. Run the verifier and write its \`probes: <run>/<survived>\`, or say \`status: NOT_VERIFIED: <reason>\``);
         // A claim that a check failed first needs an oracle the diff carries or the map declares.
         // Observed only: an existing test can legitimately be the one that failed.
         const oracle = touched.some((t) => rulesMod.isTestPath(rules, t.path) || (t.rule.check && t.rule.check === p.check));

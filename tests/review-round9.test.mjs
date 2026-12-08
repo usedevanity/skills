@@ -259,7 +259,8 @@ describe('the next session sees a change waiting for its `go`; the situation say
 describe('the fail-first baseline is the session start, whatever the session committed (verifier on round 9)', () => {
   const MAP2 = { version: 1, paths: { 'src/**': { tier: 'high-risk', check: 'node --test src/mod.test.js' } } };
   const STEST = "const t=require('node:test');const a=require('node:assert');t('add',()=>a.equal(require('./mod.js')(1,2),3));\n";
-  const VER2 = proof({ check: 'node --test src/mod.test.js', failed_before: 'yes', passed_after: 'yes', status: 'VERIFIED' });
+  // `src/**` is high-risk: the claim carries the probes somebody ran (FASE-C, C1).
+  const VER2 = proof({ check: 'node --test src/mod.test.js', failed_before: 'yes', passed_after: 'yes', probes: '1/1', status: 'VERIFIED' });
   async function seeded(mod) {
     const d = fresh(); git(d, 'init', '-q');
     writeFileSync(join(d, 'devanity.rules.json'), JSON.stringify(MAP2));
