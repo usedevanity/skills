@@ -652,6 +652,22 @@ describe('guard: the approved scope is the write ceiling (A1.4)', () => {
     ledger.append(d, 'contracts', { id: 'C-1', phase: 'DONE' }, sid);
     assertAllowed(await run(GUARD, { input: edit(d, 'src/other.py'), cwd: d }), 'the ceiling ends with the change');
   });
+
+  // G-031 = b: a Bash target the guard cannot name exactly (an expansion, or a path read after a `cd`)
+  // is not held to the ceiling before the write; the Stop judges it on the diff. A high-risk area still blocks.
+  test('a target the guard cannot resolve passes the ceiling and is traced; a literal one and a high-risk area still block', async () => {
+    const d = repo();
+    mkdirSync(join(d, 'src', 'upload'), { recursive: true });
+    seed(d);
+    await run(MODE, { input: prompt(d, '/devanity decide G-1 approve --path src/api/**'), cwd: d });
+    for (const cmd of ['echo x > $S/f.txt', 'echo x > "${TMPDIR}/x.md"', 'cd /tmp && echo x > f.txt', 'cp src/x.py ~/b.txt', 'cd /tmp; sed -i s/a/b/ h.mjs']) {
+      assertAllowed(await run(GUARD, { input: bash(d, cmd), cwd: d }), cmd);
+    }
+    const traced = events(d).filter((e) => e.kind === 'unresolved_write').map((e) => e.path);
+    for (const p of ['$S/f.txt', '${TMPDIR}/x.md', 'f.txt', '~/b.txt', 'h.mjs']) assert.ok(traced.includes(p), `${p} traced: ${traced}`);
+    assertBlocked(await run(GUARD, { input: bash(d, 'echo x > src/other.py && cd /tmp'), cwd: d }), 'src/other.py', 'C-1');
+    assertBlocked(await run(GUARD, { input: bash(d, 'cd /tmp && echo x > billing/x.py'), cwd: d }), 'billing/x.py', '/devanity allow billing/**');
+  });
 });
 
 describe('guard: autonomous session without a human (i)', () => {

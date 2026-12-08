@@ -39,7 +39,8 @@ Most coding plugins are a prompt: rules injected into the session, which the mod
 | | devanity | a prompt-only plugin |
 | --- | --- | --- |
 | Rules in the session | yes (about 1.7k tokens) | yes |
-| A write to a high-risk path is stopped before it happens | yes: `PreToolUse` guard, lifted by a line a human typed, or by a map entry that lets the path's tests stand in (`write: oracle`) | no: the prompt asks |
+| A write to a high-risk path is stopped before it happens | yes, when the guard can name the path: `PreToolUse` guard, lifted by a line a human typed, or by a map entry that lets the path's tests stand in (`write: oracle`) | no: the prompt asks |
+| A write the guard could not name is caught | yes, after it happens: the Stop hook reads the session's diff and stops the turn on a high-risk or out-of-scope path nobody permitted | no |
 | "Verified" is measured | yes, when the map declares a check for the paths touched: the Stop hook runs it before and after the change | no: the claim stands |
 | A human answer outlives the session | yes, when the question carried a rule and the map has the area: written there, never asked again on that axis; otherwise it lasts for the open change | no |
 | Setup and concepts to learn | a map (`/devanity init` drafts it), decisions, the open change | none: install and go |

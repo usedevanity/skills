@@ -4,7 +4,7 @@
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync, existsSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -668,5 +668,70 @@ describe('oracle: every touched area is measured (G-030)', () => {
     assert.equal(await measured({ '**': { tier: 'normal', check: 'echo N' }, 'docs/**': { tier: 'normal' } }, 'docs/v.md'), null, 'a child with no check does not inherit a normal parent\'s');
     assert.equal(await measured({ 'docs/**': { tier: 'high-risk', check: 'echo H' }, 'docs/api/**': { tier: 'trivial' } }, 'docs/api/v.md'), null, 'a trivial carve-out of a high-risk area owes nothing');
     assert.equal(await measured({ 'docs/**': { tier: 'high-risk', check: 'echo H' }, 'docs/api/**': { tier: 'normal', check: 'echo C' } }, 'docs/api/v.md'), 'echo C', 'a normal carve-out answers to its own check');
+  });
+});
+
+// G-031: what the guard could not name before the write is judged on the exact diff at the Stop. A path
+// the map at the session's start reads as high-risk, or one outside the approved ceiling, changed by this
+// session with no human permission and no `write: oracle` grant, stops the turn once with the line out.
+describe('oracle: the Stop judges the diff a guard could not name (G-031)', () => {
+  const ledgerMod = require(join(root, 'plugin', 'hooks', 'devanity-ledger.js'));
+  const RULES = { version: 1, defaults: { tier: 'normal', authority: 'commit' }, paths: { 'billing/**': { tier: 'high-risk' } } };
+  const past = new Date(Date.now() - 3600e3);
+  function started(rules = RULES) {
+    const d = fresh('u');
+    initRepo(d);
+    mkdirSync(join(d, 'billing'), { recursive: true }); mkdirSync(join(d, 'src'), { recursive: true });
+    writeFileSync(join(d, 'billing', 'y.py'), 'a\n'); writeFileSync(join(d, 'src', 'x.py'), 'a\n');
+    if (rules) writeFileSync(join(d, 'devanity.rules.json'), JSON.stringify(rules));
+    commitAll(d);
+    // present before the session began: a dirty tracked file and an untracked one, both in the area
+    writeFileSync(join(d, 'billing', 'y.py'), 'dirty\n'); writeFileSync(join(d, 'billing', 'old.py'), 'x\n');
+    utimesSync(join(d, 'billing', 'y.py'), past, past); utimesSync(join(d, 'billing', 'old.py'), past, past);
+    ledgerMod.recordSessionStart(d, 's1', git(d, 'rev-parse', 'HEAD').stdout.trim());
+    return d;
+  }
+  const stop = (d, extra) => runHook(ORACLE, { input: stopPayload(d, 'Done.', extra), env: baseEnv(), cwd: d });
+
+  test('a high-risk write with no permission stops the turn once, naming the path and the way out', async () => {
+    const d = started();
+    writeFileSync(join(d, 'billing', 'x.py'), 'b\n');   // as `python3 -c "open(...)"` would: the guard never saw it
+    let r = await stop(d);
+    const reason = parseBlock(r.stdout);
+    for (const m of ['billing/x.py', '/devanity allow billing/**', 'git restore']) assert.ok(reason.includes(m), `${m}: ${reason}`);
+    assert.ok(!reason.includes('billing/y.py') && !reason.includes('billing/old.py'), 'what predates the session is not its write: ' + reason);
+    assert.deepEqual(readLedger(d, 'events').filter((e) => e.kind === 'unpermitted_write').map((e) => e.paths), [['billing/x.py']]);
+    r = await stop(d, { stop_hook_active: true });
+    assert.equal(r.stdout, '', 'never a loop');
+    r = await stop(d);
+    assert.equal(r.stdout, '', 'once per set of paths');
+    writeFileSync(join(d, 'billing', 'z.py'), 'c\n');
+    assert.ok(parseBlock((await stop(d)).stdout).includes('billing/z.py'), 'a new path is told');
+  });
+
+  test('a human permission or an oracle grant covers the write; no rules, nothing is judged', async () => {
+    let d = started();
+    writeFileSync(join(d, 'billing', 'x.py'), 'b\n');
+    await runHook(MODE, { input: JSON.stringify({ hook_event_name: 'UserPromptSubmit', session_id: 's1', cwd: d, prompt: '/devanity allow billing/**' }), env: baseEnv(), cwd: d });
+    assert.equal((await stop(d)).stdout, '');
+    d = started();
+    writeFileSync(join(d, 'billing', 'x.py'), 'b\n');
+    ledgerMod.append(d, 'events', { kind: 'oracle_write', tool: 'Edit', path: 'billing/x.py', glob: 'billing/**', check: 'true', base: 'x' }, 's1');
+    assert.ok(!(await stop(d)).stdout.includes('git restore'), 'it owes its proof, not a permission');
+    assert.equal(readLedger(d, 'events').filter((e) => e.kind === 'unpermitted_write').length, 0);
+    d = started(null);
+    writeFileSync(join(d, 'billing', 'x.py'), 'b\n');
+    assert.equal((await stop(d)).stdout, '');
+  });
+
+  test('a write outside the approved ceiling stops the turn; inside it, nothing', async () => {
+    const d = started();
+    ledgerMod.append(d, 'contracts', { id: 'C-1', phase: 'EXECUTE', intent: 'x', scope: 'src/**', proof: 'true' }, 's1');
+    await runHook(MODE, { input: JSON.stringify({ hook_event_name: 'UserPromptSubmit', session_id: 's1', cwd: d, prompt: '/devanity go' }), env: baseEnv(), cwd: d });
+    writeFileSync(join(d, 'src', 'x.py'), 'b\n');
+    assert.equal((await stop(d)).stdout, '');
+    writeFileSync(join(d, 'other.py'), 'b\n');
+    const reason = parseBlock((await stop(d)).stdout);
+    assert.ok(reason.includes('other.py') && reason.includes('C-1'), reason);
   });
 });

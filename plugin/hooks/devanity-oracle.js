@@ -566,10 +566,90 @@ function block(reason, systemMessage) {
 
 // The judgment, and beside it the decisions the form did not carry (`form`): both reach the agent in
 // the one block a Stop gets, so a question nobody could answer never costs a false "ready" its correction.
+// The approved scope (A1.4): once a human decision with a path is tied to the open change, the
+// union of those paths and the change's declared scope is the write ceiling. An agent-declared
+// scope alone limits nothing: the authority is the human's `allow <glob>` (or `decide --path`).
+// Approved with `/devanity go`, the ceiling is the scope as the human saw it plus what they allowed
+// since: a scope declared afterwards widens nothing.
+function approvedScope(root, c) {
+  if (!c) return null;
+  const str = (g) => typeof g === 'string' && g !== '';
+  // Past a grant's 24 h the scope it approved still bounds the open change (G-013): the cap ends the
+  // permission, never the restriction.
+  const granted = ledger.inForce(root, { capped: false }).filter((d) => d.contract === c.id && (str(d.path) || Array.isArray(d.paths)));
+  if (!granted.length) return null;
+  const go = granted.some((d) => Array.isArray(d.paths));
+  const paths = granted.flatMap((d) => [d.path, ...(Array.isArray(d.paths) ? d.paths : [])]).filter(str);
+  const approved = [...new Set([...paths, ...(go ? [] : rulesMod.scopeGlobs(c.scope))])];
+  return { contract: c.id, go, named: [...new Set(paths)], decisions: granted.map((d) => d.id), approved };
+}
+function inCeiling(ceiling, rel) {
+  return ceiling.approved.some((g) => rulesMod.globCovers(g, rel));
+}
+// The ceiling every open change sets once a human tied a decision to it: declaring another change
+// never lifts it. Once any of them was approved with `go`, only what humans named counts: no
+// change's declared scope widens a ceiling a human approved as seen. Null: no ceiling.
+function writeCeiling(root, open = ledger.openContracts(root)) {
+  const parts = open.map((c) => approvedScope(root, c)).filter(Boolean);
+  if (!parts.length) return null;
+  const anyGo = parts.some((p) => p.go);
+  const approved = [...new Set(parts.flatMap((p) => (anyGo ? p.named : p.approved)))];
+  return { contract: parts[0].contract, go: anyGo, decisions: parts.flatMap((p) => p.decisions), approved };
+}
+
+// What the guard could not name before the write (G-031) is judged here on the exact diff: a path this
+// session changed that the map at its start reads as high-risk (or a protected file), or that lies
+// outside the approved ceiling, with no human permission and no `write: oracle` grant. A file whose
+// mtime predates the session's start is not its write. Told once per set of paths per session.
+// The filesystem stamps mtime from a coarse clock, a few ms behind the ledger's: a write right after
+// the start can read as older than it.
+const MTIME_SLACK_MS = 2000;
+function unpermittedWrites(cwd, sid, env) {
+  const info = repoInfo(cwd);
+  if (!info || !sid) return [];
+  const root = info.root;
+  const anchor = ledger.sessionHead(root, sid);
+  if (!anchor) return [];   // deferred: a session begun unborn is not judged here; the guard and CI still are
+  const loaded = declaredRules(root, anchor);
+  if (loaded.errors.length || !rt.guardsEnforcing(loaded, env)) return [];
+  const events = ledger.read(root, 'events');
+  const start = Date.parse((events.find((e) => e.kind === 'session_start' && e.session_id === sid) || {}).ts);
+  if (!Number.isFinite(start)) return [];
+  const granted = new Set(events.filter((e) => e.kind === 'oracle_write' && typeof e.path === 'string').map((e) => e.path));
+  const ceiling = writeCeiling(root);
+  const out = [];
+  for (const rel of changedPaths(root, anchor)) {
+    let mtime = Infinity;   // gone: deleted by this session
+    try { mtime = fs.statSync(path.join(root, rel)).mtimeMs; } catch (e) { /* deleted */ }
+    if (mtime < start - MTIME_SLACK_MS || granted.has(rel) || ledger.humanDecisionFor(root, rel, rulesMod.globToRegExp)) continue;
+    const prot = rulesMod.PROTECTED.find((p) => p.re.test(rel));
+    const rule = prot ? { tier: 'high-risk', glob: prot.glob } : rulesMod.ruleFor(loaded.rules, rel);
+    if (rule.tier === 'high-risk') out.push({ path: rel, glob: rule.glob || rel });
+    else if (ceiling && !inCeiling(ceiling, rel)) out.push({ path: rel, glob: rel, contract: ceiling.contract });
+  }
+  const key = (ps) => ps.slice().sort().join('\0');
+  const told = new Set(events.filter((e) => e.kind === 'unpermitted_write' && e.session_id === sid && Array.isArray(e.paths)).map((e) => key(e.paths)));
+  if (!out.length || told.has(key(out.map((w) => w.path)))) return [];
+  ledger.append(root, 'events', { kind: 'unpermitted_write', paths: out.map((w) => w.path) }, sid);
+  return out;
+}
+const unpermittedNote = (ws) => [
+  'devanity: this session changed what needs a human\'s permission, and none is recorded:',
+  ...ws.slice(0, 10).map((w) => {
+    const why = w.contract ? `outside the scope approved for change ${w.contract}` : `high-risk (${w.glob})`;
+    return `  ${w.path}: ${why}; a human allows it with: /devanity allow ${w.glob}`;
+  }),
+  ...(ws.length > 10 ? [`  … and ${ws.length - 10} more`] : []),
+  'Revert what was not meant (`git restore <path>`, or remove a new file), or stop and ask for the permission: the agent does not record it.',
+];
+
 function decide(payload, env = process.env) {
   const out = {};
   const d = judge(payload, env, out);
-  return out.form && out.form.length ? { ...d, form: out.form } : d;
+  // judged only on a first stop: with stop_hook_active the host is already re-running the turn
+  const unpermitted = payload.stop_hook_active !== true && rt.readState() !== 'off' && !nodeId(payload)
+    ? unpermittedWrites(payload.cwd && String(payload.cwd).trim() ? String(payload.cwd) : process.cwd(), payload.session_id || null, env) : [];
+  return { ...d, ...(out.form && out.form.length ? { form: out.form } : {}), ...(unpermitted.length ? { unpermitted } : {}) };
 }
 
 function judge(payload, env, out) {
@@ -736,7 +816,7 @@ function main() {
       d = { action: 'exit' };
     }
     const first = payload.stop_hook_active !== true;
-    const form = first && d.form ? ['', ...formNote(d.form)] : [];
+    const form = [...(first && d.form ? ['', ...formNote(d.form)] : []), ...(first && d.unpermitted ? ['', ...unpermittedNote(d.unpermitted)] : [])];
     if (d.action === 'owe' && first) {
       block([
         `devanity oracle: this session wrote to ${d.paths.slice(0, 10).join(', ')}${d.paths.length > 10 ? ', …' : ''} with no permission asked: the map at the session's start says its tests stand in for it (\`write: oracle\`).`,
@@ -763,7 +843,7 @@ function main() {
   });
 }
 
-module.exports = { NO_GRAFTS, REASONS, changedOldTests, reviewedBase, decide, declaredRules, findContractBlock, findDecideBlocks, findProofBlock, lastAssistantFromTranscript, renderProofBlock, repoInfo };
+module.exports = { NO_GRAFTS, REASONS, changedOldTests, inCeiling, writeCeiling, reviewedBase, decide, declaredRules, findContractBlock, findDecideBlocks, findProofBlock, lastAssistantFromTranscript, renderProofBlock, repoInfo };
 
 if (require.main === module) {
   try { main(); } catch (e) { rt.exitSoon(0); }
