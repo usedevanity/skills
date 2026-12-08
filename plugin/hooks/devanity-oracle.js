@@ -331,18 +331,23 @@ function declaredRules(root, head) {
   return shown.status === 0 ? rulesMod.parseRules(shown.stdout) : { present: false, errors: [], rules: rulesMod.parseRules('{"version":1}').rules };
 }
 
-// The check a repository rule declares for the change: the most specific touched path with a
-// check, high-risk before normal.
+// The check the repository's rules declare for the change. Every touched high-risk or core area
+// is measured by its own check, joined with `&&` in order of specificity: the most specific glob's
+// check never stands in for another area's (G-030). With none of those touched, the most specific
+// touched path with a check.
 function ruleCheckFor(rules, paths) {
-  let best = null;
+  const found = new Map();
   for (const rel of paths) {
     const r = rulesMod.ruleFor(rules, rel);
     if (!r.check || r.tier === 'trivial') continue;
-    const spec = r.glob ? r.glob.replace(/\*+|\?/g, '').length : 0;
-    const rank = (r.tier === 'high-risk' ? 1000 : 0) + spec;
-    if (!best || rank > best.rank) best = { rank, check: r.check, glob: r.glob };
+    const owed = r.tier === 'high-risk' || r.core === true;
+    const rank = (owed ? 1000 : 0) + (r.glob ? r.glob.replace(/\*+|\?/g, '').length : 0);
+    const seen = found.get(r.check);
+    if (!seen || rank > seen.rank) found.set(r.check, { rank, owed, check: r.check });
   }
-  return best ? best.check : null;
+  const byRank = [...found.values()].sort((x, y) => y.rank - x.rank || (x.check < y.check ? -1 : 1));
+  const owed = byRank.filter((c) => c.owed);
+  return (owed.length ? owed : byRank.slice(0, 1)).map((c) => c.check).join(' && ') || null;
 }
 
 // ---------------------------------------------------------------- the oracle run
