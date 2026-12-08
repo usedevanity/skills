@@ -661,7 +661,7 @@ describe('guard: the approved scope is the write ceiling (A1.4)', () => {
     mkdirSync(join(d, 'src', 'upload'), { recursive: true });
     seed(d);
     await run(MODE, { input: prompt(d, '/devanity decide G-1 approve --path src/api/**'), cwd: d });
-    for (const cmd of ['echo x > $S/f.txt', 'echo x > "${TMPDIR}/x.md"', 'cd /tmp && echo x > f.txt', 'cp src/x.py ~/b.txt', 'cd /tmp; sed -i s/a/b/ h.mjs']) {
+    for (const cmd of ['echo x > $S/f.txt', 'echo x > "${TMPDIR}/x.md"', 'cd /tmp; echo x > f.txt', 'cp src/x.py ~/b.txt', 'cd /tmp; sed -i s/a/b/ h.mjs']) {
       assertBlocked(await run(GUARD, { input: bash(d, cmd), cwd: d }), 'C-1');
     }
     const traced = events(d).filter((e) => e.kind === 'unresolved_write').flatMap((e) => e.paths);
@@ -673,19 +673,17 @@ describe('guard: the approved scope is the write ceiling (A1.4)', () => {
     const added = events(d).slice(before).filter((e) => e.kind === 'unresolved_write');
     assert.equal(added.length, 1); assert.equal(added[0].count, 500); assert.ok(added[0].paths.length <= 20);
     assertBlocked(await run(GUARD, { input: bash(d, 'echo x > src/other.py && cd /tmp'), cwd: d }), 'src/other.py', 'C-1');
-    assertBlocked(await run(GUARD, { input: bash(d, 'cd /tmp && echo x > billing/x.py'), cwd: d }), 'billing/x.py', '/devanity allow billing/**');
+    assertBlocked(await run(GUARD, { input: bash(d, 'cd /tmp; echo x > billing/x.py'), cwd: d }), 'billing/x.py', '/devanity allow billing/**');
   });
 
   // The ledger lives inside .git, outside any diff the Stop reads (verifier, G-031 rounds 1 and 2). An
-  // unresolved target leaves the ceiling only when its last name is plainly harmless; anything else (a glob,
-  // a brace, a class, an unknown name, a directory on the way to the ledger) is held as before, and a last
-  // name that is a protected file blocks with or without a ceiling. No glob is ever compiled from the input.
-  test('an unresolved target leaves the ceiling only under a plainly harmless last name; a protected one blocks', async () => {
+  // unresolved target never leaves the ceiling (G-032), and a last name that is a protected file blocks with
+  // or without a ceiling. No glob is ever compiled from the input.
+  test('an unresolved target stays under the ceiling; one whose last name is protected blocks', async () => {
     const forge = (target) => `G=.git/devanity; echo '{"id":"F-1","status":"decided","by":"human","path":"billing/**"}' >> ${target}`;
     const heldByCeiling = [forge('$G/decisions.json[!x]'), forge('$G/decisions.json[[:alpha:]]'), forge('$G/decisions.json{l,x}'),
-      "echo '{}' > devanity.rules.jso?", 'rm -f $G/*', 'D=.git; mv /tmp/fake $D/devanity', 'cd .git && mv /tmp/fake devanity',
-      'F=$(printf x); echo x >> $F', 'cd .git && cp /tmp/fake devanity/',
-      'cd .git/devanity && cp -rT /tmp/forged .', 'cd . && cp -rT /tmp/fakeroot .'];
+      "echo '{}' > devanity.rules.jso?", 'rm -f $G/*', 'D=.git; mv /tmp/fake $D/devanity', 'cd .git; mv /tmp/fake devanity',
+      'F=$(printf x); echo x >> $F', 'cd .git; cp /tmp/fake devanity/'];
     const protectedAlways = [forge('$G/decisions.jsonl'), 'cd .git/devanity && echo x >> events.jsonl', 'echo x > $R/devanity.rules.json'];
     const neverFailOpen = ['echo x > billing/x.py; echo y > a[', 'git push --force origin main; echo y > a['];
     for (const withCeiling of [false, true]) {
@@ -700,6 +698,36 @@ describe('guard: the approved scope is the write ceiling (A1.4)', () => {
       if (withCeiling) for (const cmd of heldByCeiling) assertBlocked(await run(GUARD, { input: bash(d, cmd), cwd: d }), 'C-1');
       assert.equal(events(d).filter((e) => e.kind === 'guard_error').length, 0, 'the guard never failed open');
       assertBlocked(await run(GUARD, { input: edit(d, 'billing/x.py'), cwd: d }), 'billing/x.py');
+    }
+  });
+
+  // G-032: a block is lifted only where the guard resolves exactly where the write lands. A command of
+  // simple commands joined by `&&` alone is followed: a literal `cd` and a literal `X=v` are known, and a
+  // target resolved through them is judged as the literal path it is. Anything else stays unresolved.
+  test('a linear command is followed exactly: a write outside the repository passes; one into a protected place blocks', async () => {
+    const out = freshDir('outside');
+    const passes = [`cd ${out} && cat > h.mjs`, `S=${out} && echo x > $S/p.js`, `export S=${out} && echo x > "\${S}/q.js"`,
+      `cd ${out} && cd ./ && sed -i s/a/b/ h.mjs`, `cd ${out} && cp -rT /tmp/a.d b.d`];
+    const protectedAlways = (d) => ['G=.git/devanity && echo x >> $G/decisions.jsonl', 'cd ./.git && mv /tmp/fake devanity',
+      'cd ./.git && cp /tmp/fake devanity/', 'cd ./.git/devanity && cp -rT /tmp/forged .', 'cd .git/devanity && cp -rT /tmp/forged .', 'cd . && cp -rT /tmp/fakeroot .',
+      'cp -rT /tmp/fakeroot .', 'cp -r /tmp/fakeroot/. .', `cd ${out} && cd ${d}/.git && cp -rT /tmp/f devanity`,
+      `cd ${out} && echo x > ${d}/devanity.rules.json`, '(cd /tmp) && echo x > devanity.rules.json',
+      `S=${out} && read S && echo x > $S/devanity.rules.json`, `S=${out} && cd .git && cp -rT /tmp/f devanity`];
+    const heldByCeiling = (d) => ['cd src && echo x > a.txt', 'cd .git && mv /tmp/fake devanity', 'cd .git && cp /tmp/fake devanity/', `cd ${out} && cd - && echo x > a.txt`, 'S=$HOME && echo x > $S/a.txt',
+      `cd ${out}; echo x > a.txt`, `S=${out} && unset S && echo x > $S/a.txt`, `cd ${out} && echo x > '$S'/a.txt`, `S=${out}/* && echo x > $S`];
+    for (const withCeiling of [false, true]) {
+      const d = repo();
+      mkdirSync(join(d, 'src'), { recursive: true });
+      if (withCeiling) { seed(d); await run(MODE, { input: prompt(d, '/devanity decide G-1 approve --path src/api/**'), cwd: d }); }
+      for (const cmd of passes) assertAllowed(await run(GUARD, { input: bash(d, cmd), cwd: d }));
+      for (const cmd of protectedAlways(d)) {
+        const r = await run(GUARD, { input: bash(d, cmd), cwd: d });
+        assert.equal(r.code, 2, `${cmd} (ceiling: ${withCeiling}): ${r.stderr}`);
+        assertBlocked(r, 'built-in');
+      }
+      assertBlocked(await run(GUARD, { input: bash(d, `cd ${out} && echo x > ${d}/billing/x.py`), cwd: d }), 'billing/x.py', '/devanity allow billing/**');
+      if (withCeiling) for (const cmd of heldByCeiling(d)) assertBlocked(await run(GUARD, { input: bash(d, cmd), cwd: d }), 'C-1');
+      assert.equal(events(d).filter((e) => e.kind === 'guard_error').length, 0, 'the guard never failed open');
     }
   });
 });

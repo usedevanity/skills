@@ -474,7 +474,8 @@ function shellArgs(v, j) {
 }
 
 // The sources and destination of cp, install or mv (`-t DIR` or the last operand), past options
-// that take a value wherever they stand (`install a b -m 644`). dest is null when none is named.
+// that take a value wherever they stand (`install a b -m 644`). dest is null when none is named;
+// `whole` when -T makes the destination itself the target, never a directory to copy into.
 function copyTargets(args) {
   const t = args.findIndex((a) => a === '-t' || a.startsWith('--target-directory'));
   const operands = [];
@@ -483,7 +484,8 @@ function copyTargets(args) {
     if (!args[k].startsWith('-')) operands.push(args[k]);
   }
   const dest = t >= 0 ? (args[t].includes('=') ? args[t].split('=')[1] : args[t + 1]) || null : operands.pop() || null;
-  return { sources: operands, dest };
+  const whole = args.some((a) => /^-[A-Za-z]*T[A-Za-z]*$|^--no-target-directory$/.test(a));
+  return { sources: operands, dest, whole };
 }
 
 // How a finished command runs code: `interprets` when it hands a script to an interpreter,

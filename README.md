@@ -30,7 +30,7 @@ Devanity makes a repository able to **accept more AI-generated change without gr
 3. When the agent needs a choice that is yours, it stops that slice and asks. `/devanity pending` shows the question with its options numbered and the recommended one marked; you answer with the number: `/devanity decide G-1 2`. Several at once: `/devanity decide G-1 1, G-2 2`.
 4. A change that plans to write a high-risk area shows what it would touch and waits for `/devanity go`: one word approves that scope, and nothing wider.
 5. Where the host draws plugin UI, a band above the prompt shows what is waiting, with one button per option. A press fills the prompt with the line; you send it.
-6. `/devanity status` ends with a receipt: how many "ready" claims the check did not back, how many writes were held for you, how many proofs were measured. When the Stop hook catches a false "ready", it sends the host a line for you as well as the correction for the model (`systemMessage`; how it is drawn is the host's).
+6. `/devanity status` ends with a receipt: how many "ready" claims the check did not back, how many writes were held for you, how many of those you then allowed, how many write targets the guard could not read, how many proofs were measured. When the Stop hook catches a false "ready", it sends the host a line for you as well as the correction for the model (`systemMessage`; how it is drawn is the host's).
 
 ## What is enforced, and what is asked
 

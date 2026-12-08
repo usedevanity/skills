@@ -126,22 +126,76 @@ function looksLikePath(tok) {
 // with -i; git only for checkout -- / restore; dd only of=; cp, install and mv their destination, and
 // mv its sources).
 // Each comes with `certain`: whether the guard can name the file it lands on (G-031). An expansion
-// (`$S/x`, `~/x`, a glob) or any path after a `cd`/`pushd`/`popd` in the same command is not certain.
+// (`$S/x`, `~/x`, a glob) or any path after a `cd`/`pushd`/`popd` in the same command is not certain,
+// unless the command is linear (below) and the guard followed it there.
 const MOVES = new Set(['cd', 'pushd', 'popd']);
 const UNRESOLVED = /[$`*?[]|^~/;
+// A linear command: simple commands joined by `&&` alone, so each runs in this shell, in order, and only
+// if the one before succeeded. No subshell, group, compound, `!`, substitution, pipe, `;`, background,
+// newline, backslash or `$` in single quotes: none of the text holds what the parser flattens. In one,
+// a literal `cd`/`pushd` (`/abs`, `.`, `..`, `./x`; a bare name is CDPATH's) and a standalone `X=v` or
+// `export X=v` with a plain value are known; `$X`/`${X}` expand from them. Builtins that set variables
+// or run other text forget all; a target that still holds an expansion stays unresolved (G-032).
+// deferred: a function the user's shell defines over `cd`, or an IFS from its environment, is not seen;
+// a literal path through a link this same command creates is judged where it reads, as before. Revisit
+// if a session's shell is known to redefine either.
+const FORGETS = new Set(['read', 'printf', 'declare', 'typeset', 'local', 'readonly', 'unset', 'mapfile', 'readarray', 'getopts',
+  'let', 'set', 'shift', 'wait', 'shopt', 'export']);
+const LEAVES = new Set(['source', '.', 'builtin', 'enable', 'popd', 'eval']);   // may also change the directory
+const PLAIN = /^[^$`*?[\s~]+$/;
+const ASSIGN = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/s;
+const EXPAND = /\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))/g;
+const isLinear = (command, parsed) => !parsed.dynamic && !parsed.remote.length && !/'[^']*\$/.test(command)
+  && !/[(){}`;|&\n\\!#]/.test(command.replace(/\$\{[A-Za-z_][A-Za-z0-9_]*\}/g, '').replace(/&&|\d*>&\d*-?|&>>?/g, ''))
+  && parsed.commands.every((c, k) => k === 0 || c.op === '&&');
 // The protected files by name: the map and the ledger's. The ledger lives in .git, outside every diff the
 // Stop reads: an unresolved target whose last name is one of them blocks, ceiling or not.
-// deferred: an unresolved target still meets the ceiling (G-032 = a): the parser loses subshells, grouping
-// and `cp -T`, so no relaxation kept the ledger out of reach (verifier, three rounds). Revisit when the
-// parser carries those boundaries.
+// An unresolved target still meets the ceiling (G-032 = a): only an exact reading (a linear command,
+// below) lifts a block.
 const PROTECTED_NAMES = new Set([rules.FILE, ...ledger.KINDS.map((k) => `${k}.jsonl`)]);
+const WHOLE = /\/\.$/;   // `dir/.`: a directory replaced whole, with all it holds (cp -T, a `src/.` copied)
 const lastName = (target) => String(target).replace(/\/+$/, '').split('/').pop();
-function writtenPaths(command) {
+function writtenPaths(command, cwd) {
   const out = new Map();
-  let moved = false;
-  for (const c of rules.shellCommands(command).commands) {
-    for (const t of commandWrites(c)) if (!out.has(t) || !out.get(t)) out.set(t, !moved && !UNRESOLVED.test(t));
-    if (MOVES.has(path.posix.basename(String((c.words[c.at] || {}).value || '')))) moved = true;
+  const put = (t, certain) => { if (!out.has(t) || !out.get(t)) out.set(t, certain); };
+  const parsed = rules.shellCommands(command);
+  if (!isLinear(command, parsed)) {
+    let moved = false;
+    for (const c of parsed.commands) {
+      for (const t of commandWrites(c)) put(t, !moved && !UNRESOLVED.test(t));
+      if (MOVES.has(path.posix.basename(String((c.words[c.at] || {}).value || '')))) moved = true;
+    }
+    return [...out].map(([p, certain]) => ({ path: p, certain }));
+  }
+  const vars = new Map();
+  let here = cwd; let moved = false; let split = true;   // here: null once the directory is unknown
+  const expand = (t) => String(t).replace(EXPAND, (m, a, b) => (split && vars.has(a || b) ? vars.get(a || b) : m));
+  const learn = (word) => {
+    const [, name, value] = ASSIGN.exec(word) || [];
+    if (name === 'IFS') split = false;   // words split otherwise from here on: no expansion is known again
+    else if (name && PLAIN.test(value)) vars.set(name, value);
+    else if (name) vars.delete(name);
+  };
+  for (const c of parsed.commands) {
+    const v = c.words.map((x) => x.value);
+    for (const t of commandWrites(c)) {
+      const e = expand(t);
+      if (UNRESOLVED.test(e)) put(t, false);
+      else if (path.isAbsolute(e)) put(e, true);
+      else if (!moved) put(e, true);
+      else if (here) put(`${here}${path.sep}${e}`, true);   // unnormalized: realish walks a `..` from where a link lands
+      else put(t, false);
+    }
+    const name = v[c.at];
+    if (c.at >= v.length) v.forEach(learn);
+    else if (name === 'export' && v.slice(c.at + 1).every((a) => ASSIGN.test(a))) v.slice(c.at + 1).forEach(learn);
+    else if (name === 'cd' || name === 'pushd') {
+      const to = v.length === c.at + 2 ? expand(v[c.at + 1]) : '';
+      moved = true;
+      if (!here || !/^(?:\/|\.\.?(?:\/|$))/.test(to) || UNRESOLVED.test(to)) here = null;
+      else { const next = path.resolve(here, to); try { here = fs.realpathSync(next); } catch (err) { here = next; } }
+    } else if (LEAVES.has(name)) { here = null; moved = true; vars.clear(); }
+    else if (FORGETS.has(name)) vars.clear();
   }
   return [...out].map(([p, certain]) => ({ path: p, certain }));
 }
@@ -174,22 +228,25 @@ function commandWrites(c) {
   } else if (cmd === 'cp' || cmd === 'install' || cmd === 'mv') {
     // the destination is written, and mv also removes its sources. A destination may be a
     // directory, named with or without its `/`: each source by its name in it.
-    const { sources, dest } = rules.copyTargets(args);
+    const { sources, dest, whole } = rules.copyTargets(args);
     if (cmd === 'mv') sources.filter(looksLikePath).forEach((a) => out.add(a));
-    if (dest) {
+    // -T: the destination itself is replaced, a directory with all it holds (`dest/.`, see WHOLE)
+    if (dest && whole) out.add(`${dest.replace(/\/+$/, '')}/.`);
+    else if (dest) {
       if (looksLikePath(dest)) out.add(dest);
-      if (args.some((a) => a === '-t' || a.startsWith('--target-directory')) || sources.length > 1 || !/\.[A-Za-z0-9]+$/.test(dest)) sources.forEach((src) => out.add(path.posix.join(dest, path.posix.basename(src))));
+      const into = (src) => (path.posix.basename(src) === '.' ? `${dest.replace(/\/+$/, '')}/.` : path.posix.join(dest, path.posix.basename(src)));
+      if (args.some((a) => a === '-t' || a.startsWith('--target-directory')) || sources.length > 1 || !/\.[A-Za-z0-9]+$/.test(dest)) sources.forEach((src) => out.add(into(src)));
     }
   } else if (cmd === 'ln') {
     // A link to a guarded path is write access to it: the link and what it points at are both
     // judged. A symbolic target is relative to the link's directory (to here with -r); joined
     // unnormalized, so checkPath walks a `..` from where a link in it lands. One source and no
     // -t leaves the destination ambiguous (a directory, or the link's name): both are judged.
-    const { sources, dest } = rules.copyTargets(args);
+    const { sources, dest, whole } = rules.copyTargets(args);
     const flags = args.filter((a) => /^-[a-zA-Z]+$/.test(a)).join('');
     const symbolic = /s/.test(flags) || args.includes('--symbolic');
     const relative = /r/.test(flags) || args.includes('--relative');
-    const intoDir = args.some((a) => a === '-t' || a.startsWith('--target-directory')) || sources.length > 1 || (dest || '').endsWith('/');
+    const intoDir = !whole && (args.some((a) => a === '-t' || a.startsWith('--target-directory')) || sources.length > 1 || (dest || '').endsWith('/'));
     if (dest) out.add(dest);
     for (const src of sources) {
       if (dest && intoDir) out.add(`${dest.replace(/\/+$/, '')}/${path.posix.basename(src)}`);
@@ -386,7 +443,9 @@ function evaluate(payload, env) {
     const resolved = realish(raw);
     // The ledger lives in the common git dir, which a linked worktree or a link can name from
     // anywhere: judged by where the write lands, before any reading relative to the tree.
-    if ((ledgerReal && (resolved === ledgerReal || resolved.startsWith(ledgerReal + path.sep))) || sameFileAsProtected(resolved, protectedFiles)) {
+    // A directory replaced whole (`cp -rT x .`, `cp -r x/. .`) holding a protected file overwrites it too.
+    const whole = WHOLE.test(target) && protectedFiles.some((f) => f.startsWith(resolved.replace(/\/*$/, '/')));
+    if (whole || (ledgerReal && (resolved === ledgerReal || resolved.startsWith(ledgerReal + path.sep))) || sameFileAsProtected(resolved, protectedFiles)) {
       const rule = { tier: 'high-risk', glob: '.git/devanity/**', builtin: true };
       const shown = rules.relPath(root, abs) || abs;
       findings.push({ message: pathMessage(tool, shown, rule, via, null), event: { tool, path: shown, rule: { glob: rule.glob, tier: rule.tier } } });
@@ -438,14 +497,14 @@ function evaluate(payload, env) {
     const command = String(input.command || '');
     // one guarded path blocks the command: past 50 found, the rest are only counted
     let more = 0;
-    const written = writtenPaths(command);
+    const written = writtenPaths(command, cwd);
     // one trace per call, its list capped: a flood of targets never costs the hook budget or the ledger more
     const unresolved = written.filter((w) => !w.certain).map((w) => w.path);
     if (unresolved.length) ledger.append(root, 'events', { kind: 'unresolved_write', count: unresolved.length, paths: unresolved.slice(0, 20) }, sid);
     for (const w of written) {
       const name = lastName(w.path);
       if (findings.length >= 50) { more++; continue; }
-      if (!w.certain && PROTECTED_NAMES.has(name)) {
+      if (!w.certain && (PROTECTED_NAMES.has(name) || WHOLE.test(w.path))) {
         const rule = { tier: 'high-risk', glob: name === rules.FILE ? rules.FILE : '.git/devanity/**', builtin: true };
         const event = { tool, path: w.path, rule: { glob: rule.glob, tier: rule.tier } };
         findings.push({ message: pathMessage(tool, w.path, rule, command.slice(0, 120), null), event });

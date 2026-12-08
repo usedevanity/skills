@@ -280,6 +280,14 @@ function git(cwd, args, opts = {}) {
 function reviewedBase(root, start) {
   const declared = declaredRules(root, start);
   if (!declared.rules.paths.some((p) => p.rule && p.rule.write === 'oracle')) return null;
+  const main = remoteMain(root);
+  if (!main) return null;
+  const base = git(root, ['merge-base', start, main]);
+  return base.status === 0 && base.stdout.trim() ? base.stdout.trim() : null;
+}
+// The commit main is at, asked of the remote (reviewedBase): null when it cannot be known. `local`:
+// with no remote, the local main|master; a session can commit there, so it never stands for a review.
+function remoteMain(root, local = true) {
   const remotes = git(root, ['remote']).stdout.split('\n').filter(Boolean);
   const remote = remotes.includes('origin') ? 'origin' : remotes.length === 1 ? remotes[0] : null;
   let main = null;
@@ -289,12 +297,35 @@ function reviewedBase(root, start) {
     if (r.status !== 0) return null;
     const at = new Map(r.stdout.split('\n').map((l) => l.split('\t')).filter((x) => x.length === 2).map(([sha, ref]) => [ref, sha]));
     main = at.get('HEAD') || at.get('refs/heads/main') || at.get('refs/heads/master') || null;
-  } else if (remotes.length === 0) {
+  } else if (remotes.length === 0 && local) {
     main = ['refs/heads/main', 'refs/heads/master'].find((ref) => git(root, ['show-ref', '--verify', '--quiet', ref]).status === 0) || null;
   }
-  if (!main) return null;
-  const base = git(root, ['merge-base', start, main]);
-  return base.status === 0 && base.stdout.trim() ? base.stdout.trim() : null;
+  return main;
+}
+// Whether the working tree's `rel` is the very file `commit` holds. A commit or object this clone
+// lacks, or a file gone from the tree, is not.
+function sameAs(root, commit, rel) {
+  if (!commit) return false;
+  const at = git(root, ['rev-parse', '--verify', '-q', `${commit}:${rel}`]);
+  const now = git(root, ['hash-object', '--', rel]);
+  return at.status === 0 && now.status === 0 && Boolean(at.stdout.trim()) && at.stdout.trim() === now.stdout.trim();
+}
+
+// G-033 = a: a test question closes when its premise is measured gone: the test is back as at the start
+// of the session that asked, or is what main holds (a human merged it). The reason is recorded; the
+// question's records stay. Main is asked only when some question is left open by the first reading.
+function expireTestQuestions(root, sid, main) {
+  const expire = (d, reason) => ledger.append(root, 'decisions', { id: d.id, status: 'expired', reason }, sid);
+  const left = [];
+  for (const d of ledger.pendingDecisions(root).filter(ledger.isTestQuestion)) {
+    const start = d.base || (d.session_id ? ledger.sessionHead(root, d.session_id) : null);
+    if (sameAs(root, start, d.path)) expire(d, 'the test is back as at the session start that asked');
+    else left.push(d);
+  }
+  if (!left.length) return main;
+  const m = main === undefined ? remoteMain(root, false) : main;
+  for (const d of left) if (sameAs(root, m, d.path)) expire(d, `the test is what main holds (${String(m).slice(0, 12)})`);
+  return m;
 }
 function repoInfo(cwd) {
   const top = git(cwd, ['rev-parse', '--show-toplevel']);
@@ -480,11 +511,13 @@ function owe(cwd, owed, sid) {
 function queueTestDecisions(root, frozen, sid, from = 'HEAD') {
   const all = ledger.decisions(root);
   for (const rel of frozen) {
-    if (all.some((d) => d.path === rel)) continue;   // queued, answered or rejected before: not asked again
+    if (all.some((d) => d.path === rel && d.status !== 'expired')) continue;   // queued, answered or rejected before: not asked again
     const base = `T-${rel.replace(/[^A-Za-z0-9_-]+/g, '-')}`;
     let id = base;
     for (let k = 2; all.some((d) => d.id === id); k++) id = `${base}-${k}`;
-    const rec = { id, path: rel, kind: 'human', status: 'pending', by: 'agent', decide_kind: 'scope', question: `A test that existed at the session's start changed: ${rel}. A contract change, or a regression to restore?` };
+    const at = git(root, ['rev-parse', '--verify', '-q', `${from}^{commit}`]).stdout.trim();   // the start it was asked against (G-033)
+    const rec = { id, path: rel, kind: 'human', status: 'pending', by: 'agent', decide_kind: 'scope', ...(at ? { base: at } : {}),
+      question: `A test that existed at the session's start changed: ${rel}. A contract change, or a regression to restore?` };
     const diff = testDiff(root, rel, from);
     if (diff.text) Object.assign(rec, { diff: diff.text, added: diff.added, removed: diff.removed });
     if (ledger.append(root, 'decisions', rec, sid)) all.push(rec);
@@ -645,6 +678,9 @@ const unpermittedNote = (ws) => [
 
 function decide(payload, env = process.env) {
   const out = {};
+  const here = payload.cwd && String(payload.cwd).trim() ? String(payload.cwd) : process.cwd();
+  const top = !nodeId(payload) && rt.readState() !== 'off' ? rt.gitToplevel(here) : null;
+  if (top) out.main = expireTestQuestions(top, payload.session_id || null);
   const d = judge(payload, env, out);
   // judged only on a first stop: with stop_hook_active the host is already re-running the turn
   const unpermitted = payload.stop_hook_active !== true && rt.readState() !== 'off' && !nodeId(payload)
@@ -775,7 +811,9 @@ function judge(payload, env, out) {
   }
 
   const baseline = from ? `${from === info.head ? 'HEAD' : 'session start'}@${from.slice(0, 12)} + tests overlay` : 'empty tree + tests overlay';
-  const frozen = info.head && !unborn ? changedOldTests(root, loaded.rules, anchor || 'HEAD') : [];
+  // A test that is what main holds is no question: a human merged it (G-033).
+  let frozen = info.head && !unborn ? changedOldTests(root, loaded.rules, anchor || 'HEAD') : [];
+  if (frozen.length) { const main = out.main !== undefined ? out.main : remoteMain(root, false); frozen = frozen.filter((rel) => !sameAs(root, main, rel)); }
   if (frozen.length) {
     const status = `NOT_VERIFIED: ${REASONS.oldTestChanged} (${frozen.join(', ')})`;
     ledger.append(root, 'proofs', { ...base, check, failed_before: null, passed_after: null, status, measured: true, reason: REASONS.oldTestChanged, paths: frozen }, sid);

@@ -240,6 +240,23 @@ describe('what the fresh-context verifier broke (1.1.0)', () => {
     assert.match(JSON.parse(r.stdout || '{}').reason || '', /not queued/);
   });
 
+  // The friction rigor costs, measured: a hold a human then lifted for the same path, and the write
+  // targets the guard could not read (each a hold the ceiling may have made for nothing).
+  test('the receipt measures friction: holds a human then allowed, and targets the guard could not read', async () => {
+    const d = repo();
+    const at = (k) => new Date(Date.now() - 60000 + k * 1000).toISOString();
+    ledger.append(d, 'events', { ts: at(1), kind: 'blocked', path: 'billing/x.js' }, 's1');
+    ledger.append(d, 'events', { ts: at(2), kind: 'blocked', path: 'billing/x.js' }, 's1');
+    ledger.append(d, 'events', { ts: at(3), kind: 'blocked', path: 'billing/y.js' }, 's1');
+    ledger.append(d, 'events', { ts: at(4), kind: 'blocked', path: 'infra/z.tf' }, 's1');
+    ledger.append(d, 'decisions', { ts: at(5), id: 'D-billing', path: 'billing/**', status: 'decided', by: 'human', act: 'grant' }, 's1');
+    ledger.append(d, 'events', { ts: at(6), kind: 'blocked', path: 'billing/later.js' }, 's1');   // held after the allow: not lifted by it
+    ledger.append(d, 'events', { kind: 'unresolved_write', count: 3, paths: ['$S/a', '$S/b', '$S/c'] }, 's1');
+    ledger.append(d, 'events', { kind: 'unresolved_write', count: 2, paths: ['~/a', '~/b'] }, 's1');
+    const out = (await say(d, '/devanity status')).stdout;
+    assert.match(out, /receipt .*5 writes held.*2 holds a human then allowed.*5 write targets the guard could not read/);
+  });
+
   test('the receipt counts only proofs the oracle measured', async () => {
     const d = repo();
     ledger.append(d, 'proofs', { kind: 'proof', status: 'VERIFIED', measured: null }, 's1');

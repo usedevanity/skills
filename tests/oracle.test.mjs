@@ -605,6 +605,44 @@ describe('oracle: tests that existed at HEAD are frozen (A1.1)', () => {
     r = await runHook(ORACLE, { input: stopPayload(d, claimVerified('node --test mod.test.js')), env: baseEnv(), cwd: d });
     assert.ok(parseBlock(r.stdout).includes(`${oracle.REASONS.oldTestChanged} (mod.test.js)`), r.stdout);
   });
+
+  // G-033 = a: a hook closes a question only when it measures that its premise is gone — the test is
+  // back as at the start of the session that asked, or is what the remote main holds (a human merged
+  // it) — records why, and never deletes the record. A test still different from both stays asked.
+  test('a pending test question expires when the test is back as at the start, or is what main holds; not otherwise', async () => {
+    const message = claimVerified('node --test mod.test.js');
+    const questions = (d) => readLedger(d, 'decisions').filter((x) => x.path === 'mod.test.js');
+    const latest = (d) => { const ids = new Set(questions(d).map((x) => x.id)); return require(join(root, 'plugin', 'hooks', 'devanity-ledger.js')).decisions(d).filter((x) => ids.has(x.id)); };
+
+    let d = seedTamperedRepo();
+    await runHook(ORACLE, { input: stopPayload(d, message), env: baseEnv(), cwd: d });
+    assert.deepEqual(latest(d).map((x) => x.status), ['pending']);
+    writeFileSync(join(d, 'mod.test.js'), TEST_FILE);   // restored
+    await runHook(ORACLE, { input: stopPayload(d, 'Restored the test.'), env: baseEnv(), cwd: d });
+    let q = latest(d);
+    assert.equal(q.length, 1); assert.equal(q[0].status, 'expired'); assert.match(q[0].reason, /session start/);
+    assert.ok(questions(d).some((x) => x.status === 'pending'), 'the question is kept, never deleted');
+
+    d = seedTamperedRepo();
+    await runHook(ORACLE, { input: stopPayload(d, message), env: baseEnv(), cwd: d });
+    await runHook(ORACLE, { input: stopPayload(d, message), env: baseEnv(), cwd: d });
+    assert.deepEqual(latest(d).map((x) => x.status), ['pending'], 'different from the start, and no main: still asked');
+    // a human merges the bent test into the remote main
+    const origin = fresh('origin'); git(origin, 'init', '-q', '--bare'); git(d, 'remote', 'add', 'origin', origin);
+    const branch = git(d, 'rev-parse', '--abbrev-ref', 'HEAD').stdout.trim();
+    git(d, 'checkout', '-q', '-b', 'merged'); git(d, 'add', 'mod.test.js'); git(d, '-c', 'user.email=a@b', '-c', 'user.name=a', 'commit', '-qm', 'merged');
+    git(d, 'push', '-q', 'origin', 'merged:main'); git(d, 'checkout', '-q', branch);
+    writeFileSync(join(d, 'mod.test.js'), TEST_FILE.replace('3)', '-1)'));
+    const r = await runHook(ORACLE, { input: stopPayload(d, message), env: baseEnv(), cwd: d });
+    assert.ok(!r.stdout.includes(oracle.REASONS.oldTestChanged), 'what main holds is no changed contract: ' + r.stdout);
+    q = latest(d);
+    assert.equal(q.length, 1); assert.equal(q[0].status, 'expired'); assert.match(q[0].reason, /main/);
+    // bent again, away from main: frozen, and asked anew
+    writeFileSync(join(d, 'mod.test.js'), TEST_FILE.replace('3)', '-2)'));
+    const again = await runHook(ORACLE, { input: stopPayload(d, message), env: baseEnv(), cwd: d });
+    assert.ok(parseBlock(again.stdout).includes(`${oracle.REASONS.oldTestChanged} (mod.test.js)`), again.stdout);
+    assert.deepEqual(latest(d).map((x) => x.status).sort(), ['expired', 'pending']);
+  });
 });
 
 describe('oracle: every touched area is measured (G-030)', () => {

@@ -56,7 +56,7 @@ const estimateTokens = (s) => {
 export const HOOK_LINE_MAX = 160;
 export const HOOK_LONG_LINES = {
   'devanity-guard.js': 18, 'devanity-inject.js': 11, 'devanity-ledger.js': 15, 'devanity-mode.js': 41,
-  'devanity-oracle.js': 21, 'devanity-rules.js': 29, 'devanity-runtime.js': 9,
+  'devanity-oracle.js': 20, 'devanity-rules.js': 29, 'devanity-runtime.js': 9,
 };
 export function checkLongLines(dir, baseline, max = HOOK_LINE_MAX) {
   const errors = [];
