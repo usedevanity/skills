@@ -4,7 +4,7 @@ Load: `reference/vocabulary.md`, `reference/quality.md`, `reference/baseline.md`
 
 Fix one approved unit at a time, on the ladder (`reference/quality.md`): a finding, or one instruction surface. The reference is the finding or surface the request names (`/devanity fix G-001 and G-003`); with none, ask. When the human named the unit, that is the approval for that one unit; when you routed here yourself, state how you read the reference and ask before any write. Either way, four exceptions stop with the proposed patch: the high-risk class (kernel rung 4: a permission, `/devanity allow <glob>` or the change's `/devanity go`, never a decision), a trade, a new dependency, or a hook or CI change.
 
-Several references in one invocation (`improve G-001 G-004`, or "the required fixes" of this session's last review: its open P0/P1, never its P2/P3) are several units, run in severity order, each with its own oracle. A unit that hits an exception stops alone; the rest proceed.
+Several references in one invocation (`fix G-001 G-004`, or "the required fixes" of this session's last review: its open P0/P1, never its P2/P3) are several units, run in severity order, each with its own oracle. A unit that hits an exception stops alone; the rest proceed.
 
 ## Resolve
 

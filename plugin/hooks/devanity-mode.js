@@ -44,6 +44,7 @@ function normalize(prompt) {
 // the skill reads (modes/<word>.md) is a goal for the router.
 const GOAL = /^\/(?:devanity:)?devanity\s+(\S[\s\S]*)$/i;
 const ACTS = new Set(['decide', 'accept', 'allow']);
+const FIX_GOAL = /^(?:[Ff][Ii][Xx](?:[Ee][Ss])?|[Ii][Mm][Pp][Rr][Oo][Vv][Ee])\b.*\bG-\d+\b/;   // a review's findings are G-###; `IE-11` or `PR-12` is not one
 // The words the skill takes typed (its argument-hint): a mode only the route reaches (improve, lead)
 // is a goal here, so the router gets the situation.
 function modeWords() {
@@ -135,7 +136,7 @@ function pendingList(cwd) {
   });
   const provisional = pending.filter((d) => d.provisional === true).length;
   const asked = !pending.length ? 'DEVANITY PENDING: no question waiting.'
-    : `DEVANITY PENDING: ${pending.length} question(s) waiting for a human (answer one with \`/devanity decide <id> <option>\`${provisional ? `; \`/devanity accept [--except <id> <option>, …]\` answers the ${provisional} provisional with their recommendation` : ''}):\n${lines.join('\n')}`;
+    : `DEVANITY PENDING: ${pending.length} question(s) waiting for a human (answer one with \`/devanity decide <id> <option>\`${provisional ? `; \`/devanity accept [--except <id> <option>, …]\` answers the ${provisional} provisional with their recommendation` : ''}):\n${lines.join('\n')}${(() => { const { oneLine } = owedNow(cwd); return oneLine ? `\nAll at once, each with its recommendation: ${oneLine}` : ''; })()}`;
   if (!areas.length) return waiting ? `${asked}\n${waiting}` : asked;
   // What the one who allows needs: the area the command will name, the files still blocked under
   // it, and what the map says the area is.
@@ -176,6 +177,20 @@ function decideAll(args, cwd, sessionId, opts = {}) {
     parts.push(a);
   }
   return parts.map((part) => decide(part, pathGlob, cwd, sessionId, opts)).join('\n');
+}
+
+// `<option>` is a placeholder a line prints when it has no label to offer: given as an answer, typed
+// or carried by an `accept`ed recommendation, it answers nothing (as `allow <glob>` grants nothing).
+// One reading of answer and label alike, the ledger's, with the spacing around a comma left out
+// (tokenizing moves it). A lone `<…>` with only punctuation, quotes or spaces around it is the
+// placeholder unless it, or the whole answer, is one of the question's options exactly.
+const canon = (s) => (ledger.optionLabels(s)[0] || '').replace(/\s*,\s*/g, ',');
+function isPlaceholder(known, answer) {
+  const a = canon(answer);
+  const m = /^[^\w<>]*(<[^<>]*>)[^\w<>]*$/.exec(a);
+  if (!m) return false;
+  const labels = known ? ledger.optionLabels(known.options).map(canon) : [];
+  return !labels.includes(a) && !labels.includes(canon(m[1]));
 }
 
 // `/devanity allow <glob> [--standing]`: authority, not a choice. A human names what may be edited,
@@ -253,7 +268,7 @@ function go(cwd, sessionId) {
     grant: true,
     paths: l.globs,
     say: () => [
-      `DEVANITY GO: change ${id} approved, by human. Its scope is the write ceiling while it is open: ${few(l.globs, Infinity, Infinity)}.`,
+      `DEVANITY GO: change ${id} approved, by human. Its scope is the write ceiling while it is open: ${few(l.globs, Infinity, Infinity)}. The permission to write ends 24 h after this \`go\` (P-005).`,
       `  high-risk areas it may write: ${areas.length ? few(areas, Infinity, Infinity) : 'none'}`,
       ...(tests ? [`  tests at HEAD it may rewrite${tests.length ? ` (${tests.length})` : ''}: ${tests.length ? few(tests) : 'none'}`] : []),
       '  Outside the scope a human widens it with `/devanity allow <glob>`; `/devanity reset` ends it. It is not authority to merge or deploy.',
@@ -282,10 +297,12 @@ function accept(args, cwd, sessionId) {
   // A risk is signed one by one (FASE-B 3.3): the batch answers everything else.
   const risks = all.filter((d) => d.decide_kind === 'acceptance');
   const provisional = all.filter((d) => d.decide_kind !== 'acceptance');
-  for (const d of risks) out.push(`DEVANITY ACCEPT: ${rt.clip(d.id, 40)} is a risk acceptance; a human signs it alone with \`/devanity decide ${rt.clip(d.id, 40)} <option>\`.`);
+  for (const d of risks) out.push(`DEVANITY ACCEPT: ${rt.clip(d.id, 40)} is a risk acceptance; a human signs it alone with \`/devanity decide ${rt.clip(d.id, 5000)} <option>\`.`);
   for (const d of provisional) {
-    const label = ledger.labelOf(d.options, d.recommendation) || String(d.recommendation || '').trim().split(/[\s,;:!?.]+/)[0];
-    out.push(label ? decide([d.id, label], null, cwd, sessionId, {}) : `DEVANITY ACCEPT: ${rt.clip(d.id, 40)} names no recommendation; answer it with \`/devanity decide ${rt.clip(d.id, 40)} <option>\`.`);
+    // Only a recommendation that names one of the options answers: free text is never cut to a first
+    // word (`<recommended`), which could record a template unfilled as the human's answer.
+    const label = ledger.labelOf(d.options, d.recommendation);
+    out.push(label ? decide([d.id, label], null, cwd, sessionId, {}) : `DEVANITY ACCEPT: ${rt.clip(d.id, 40)} recommends none of its options; answer it with \`/devanity decide ${rt.clip(d.id, 5000)} <option>\`.`);
   }
   if (!all.length && !m[1]) return 'DEVANITY ACCEPT: no provisional decision pending.';
   return out.join('\n');
@@ -347,6 +364,7 @@ function decide(toks, pathGlob, cwd, sessionId, opts = {}) {
   if (!id || !chosen) return 'DEVANITY DECIDE: usage is `/devanity decide <id> <option> [--path <glob>]`, or several: `<id> <option>, <id> <option> [--path <glob>]`.';
   if (!ledger.ledgerDir(cwd)) return 'DEVANITY DECIDE: no ledger here (not a git repository); nothing recorded.';
   const known = ledger.decisions(cwd).find((d) => d.id === id);
+  if (isPlaceholder(ledger.decisions(cwd).filter((d) => d.id === id).pop(), chosen)) return `DEVANITY DECIDE: ${rt.clip(id, 200)} = ${rt.clip(chosen, 40)} is the placeholder, not an option; nothing recorded. Type one of its options (\`/devanity pending\` lists them).`;
   if (!known && !pathGlob && !opts.paths) {
     const ids = ledger.pendingDecisions(cwd).map((d) => `${rt.clip(d.id, 40)} (${typeof d.path === 'string' && d.path ? rt.clip(d.path, 120) : 'no path'})`);
     return `DEVANITY DECIDE: "${rt.clip(id, 40)}" is not a known decision; a human decision must name what it authorizes. Re-run with \`--path <glob>\`, or pick a pending id: ${ids.length ? ids.join(', ') : 'none pending'}.`;
@@ -385,7 +403,7 @@ function decide(toks, pathGlob, cwd, sessionId, opts = {}) {
     ? ' A risk acceptance is recorded in the ledger only, never written to the map: it lasts as its rule says, and no later case derives from it.'
     : writePrinciple(cwd, known, id, chosen);
   if (!scope) return `DEVANITY DECISION RECORDED: ${id} = ${chosen}, by human. It records the answer and authorizes no edit; \`/devanity allow <glob>\` authorizes edits.${principle}`;
-  const lasts = record.standing ? 'until a human revokes it (standing)' : change ? `while change ${change.id} is open` : `for ${Math.round(ledger.DECISION_TTL_MS / 3600000)} h`;
+  const lasts = record.standing ? 'until a human revokes it (standing)' : change ? `while change ${change.id} is open, and never past ${Math.round(ledger.DECISION_TTL_MS / 3600000)} h` : `for ${Math.round(ledger.DECISION_TTL_MS / 3600000)} h`;
   return `DEVANITY DECISION RECORDED: ${id} = ${chosen}, path ${scope}, by human. Guarded edits under that path are allowed ${lasts}.${principle}`;
 }
 
@@ -413,20 +431,29 @@ function owedNow(cwd) {
   const owedLines = [];
   for (const q of questions.slice(0, 5)) {
     const label = ledger.labelOf(q.options, q.recommendation) || '<option>';
-    owedLines.push(`- owed: ${rt.clip(q.id, 40)}${q.provisional === true ? ' [provisional]' : ''}${typeof q.question === 'string' ? ` (${rt.clip(q.question, 100)})` : ''} → \`/devanity decide ${rt.clip(q.id, 40)} ${label}\``);
+    owedLines.push(`- owed: ${rt.clip(q.id, 40)}${q.provisional === true ? ' [provisional]' : ''}${typeof q.question === 'string' ? ` (${rt.clip(q.question, 100)})` : ''} → \`/devanity decide ${rt.clip(q.id, 5000)} ${label}\``);   // the id in the command whole: the line must answer it
   }
   if (questions.length > 5) owedLines.push(`- owed: … ${questions.length - 5} more (\`/devanity pending\`)`);
-  for (const a of areas.slice(0, 5)) owedLines.push(`- permission asked: ${rt.clip(a.area, 80)} → \`/devanity allow ${rt.clip(a.area, 80)}\``);
+  // Every answer a human owes, in one message: `decide` takes several, comma-separated. A risk
+  // acceptance stays out: it is signed alone (FASE-B 3.3).
+  // An id is never clipped here (the line must answer it); one with no label to offer is named beside
+  // the line, never put in it as a placeholder a human could type as an answer.
+  const answerable = questions.filter((q) => q.decide_kind !== 'acceptance');
+  const batch = answerable.map((q) => [rt.clip(q.id, 5000), ledger.labelOf(q.options, q.recommendation)]).filter(([, label]) => label);
+  const unlabeled = answerable.filter((q) => !ledger.labelOf(q.options, q.recommendation)).map((q) => rt.clip(q.id, 5000));
+  const oneLine = batch.length > 1 ? `\`/devanity decide ${batch.map(([id, label]) => `${id} ${label}`).join(', ')}\`` : null;
+  if (oneLine) owedLines.push(`- all at once, each with its recommendation: ${oneLine}${unlabeled.length ? ` (on their own, no option to recommend: ${unlabeled.join(', ')})` : ''}`);
+  for (const a of areas.slice(0, 5)) owedLines.push(`- permission asked: ${rt.clip(a.area, 80)} → \`/devanity allow ${rt.clip(a.area, 5000)}\``);
   const l = launch(cwd);
   const waiting = launchLine(l);
   if (waiting) owedLines.push(`- launch: ${waiting}`);
-  return { questions, areas, owedLines, l, waiting };
+  return { questions, areas, owedLines, l, waiting, oneLine };
 }
 function situation(cwd, goal) {
   if (!ledger.ledgerDir(cwd)) return 'DEVANITY SITUATION: no ledger here (not a git repository); nothing is tracked. The router collects the state itself.';
   const root = rt.gitToplevel(cwd) || cwd;
   const loaded = rulesMod.loadRules(root);
-  const { questions, areas, owedLines, l, waiting } = owedNow(cwd);
+  const { questions, areas, owedLines, l, waiting, oneLine } = owedNow(cwd);
   const lines = [...owedLines];
   const c = l && l.change;
   if (c) lines.push(`- open change: ${rt.clip(c.id, 40)} in ${rt.clip(c.phase, 20)}${c.intent ? ` (${rt.clip(c.intent, 100)})` : ''}`);
@@ -444,9 +471,11 @@ function situation(cwd, goal) {
   else if (loaded.errors.length) lines.push(`- map: devanity.rules.json does not load (${rt.clip(loaded.errors[0], 120)})`);
   const provisional = questions.filter((q) => q.provisional === true).length;
   let next;
-  if (owedLines.length) next = `owed first: ${provisional && provisional === questions.length && !areas.length && !waiting ? '`/devanity accept` answers them all with their recommendation' : 'answer or grant the lines above'}${provisional && provisional !== questions.length ? '; `/devanity accept` answers the provisional ones' : ''}`;
+  if (owedLines.length) next = `owed first: ${provisional && provisional === questions.length && !areas.length && !waiting ? '`/devanity accept` answers them all with their recommendation' : (oneLine ? `answer them in one message: ${oneLine}` : 'answer or grant the lines above')}${provisional && provisional !== questions.length ? '; `/devanity accept` answers the provisional ones' : ''}`;
   else if (c) next = `resume ${rt.clip(c.id, 40)} at ${rt.clip(c.phase, 20)}`;
   else if (unknown) next = 'state unavailable: collect `git status` and the commits ahead of the base, then take the first rung that holds';
+  // A goal that fixes findings a review named goes on: the dirty diff is what that review judged.
+  else if (goal && FIX_GOAL.test(goal)) next = `goal: ${rt.clip(goal, 200)} (the findings' fix: \`modes/improve.md\`)`;
   else if (dirty || ahead) next = `review the unreviewed work (\`/devanity review\`)${goal ? `; the goal waits for it: ${rt.clip(goal, 200)}` : ''}`;
   else if (goal) next = `goal: ${rt.clip(goal, 200)}`;
   else next = 'ask the goal';

@@ -79,7 +79,7 @@ function read(cwd, kind) {
   const out = [];
   for (const line of text.split('\n')) {
     if (!line.trim()) continue;
-    try { out.push(JSON.parse(line)); } catch (e) { /* torn or foreign line */ }
+    try { const r = JSON.parse(line); if (r && typeof r === 'object' && !Array.isArray(r)) out.push(r); } catch (e) { /* torn or foreign line */ }
   }
   return out;
 }
@@ -248,7 +248,7 @@ function prune(cwd, now = Date.now()) {
 // is the id a human answers with and the one the recommendation names. `labelOf` maps free text
 // (an answer, a recommendation) onto one of those labels: the whole text, or its first word when
 // exactly one label starts with it. Null when nothing matches or the match is ambiguous.
-const norm = (s) => String(s || '').toLowerCase().replace(/[.!?,;:]+$/, '').replace(/\s+/g, ' ').trim();
+const norm = (s) => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim().replace(/[.!?,;:]+$/, '').trim();
 const firstWord = (s) => norm(s).split(/[\s,:;.!?]+/)[0] || '';
 function optionLabels(options) {
   return String(options || '').split('·').map((o) => norm(o.split('→')[0])).filter(Boolean);
@@ -260,6 +260,9 @@ function labelOf(options, text) {
   const exact = labels.find((l) => l === t);
   if (exact) return exact;
   const w = firstWord(t);
+  // A `<…>` word is a template slot, never the start of a label: such a label is named only whole,
+  // then the recommendation's suffix (`, p=0.5`); the longest label named wins.
+  if (/^<[^>]*>$/.test(w)) return labels.filter((l) => t === l || (t.startsWith(l) && /^[\s,;:.!?]/.test(t.slice(l.length)))).sort((a, b) => b.length - a.length)[0] || null;
   const byWord = labels.filter((l) => firstWord(l) === w);
   return byWord.length === 1 ? byWord[0] : null;
 }
@@ -510,7 +513,7 @@ function recordSessionStart(cwd, sid, head, extra = {}) {
 module.exports = {
   sessionHead, sessionBase, recordSessionStart, startedUnborn,
   CONTRACT_PHASES, KINDS,
-  DECISION_TTL_MS, append, approval, contracts, decisions, expiredContracts, humanDecisionFor, inForce, isGrant, labelOf, ledgerDir,
+  DECISION_TTL_MS, append, approval, contracts, decisions, expiredContracts, humanDecisionFor, inForce, isGrant, labelOf, optionLabels, ledgerDir,
   openContract, openContracts, owed, pendingDecisions, prune, read, stats,
 };
 

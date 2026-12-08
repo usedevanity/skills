@@ -1,6 +1,6 @@
 {
   "name": "devanity",
-  "version": "1.0.0-candidate",
+  "version": "1.0.0",
   "description": "Always-on engineering judgment for coding agents: the smallest change that holds, a check that fails before the fix, and no authority spent that was not given.",
   "author": {
     "name": "Ennio Lopes",

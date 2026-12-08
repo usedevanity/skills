@@ -152,6 +152,43 @@ describe('/devanity accept answers the provisional batch', () => {
     assert.equal(none.stdout.trim(), 'DEVANITY ACCEPT: no provisional decision pending.');
     assert.equal((await run(MODE, { input: prompt(d, 'please run /devanity accept for me'), cwd: d })).stdout, '', 'whole message only');
   });
+
+  test('a recommendation that is the placeholder answers nothing and writes no rule', async () => {
+    const d = repo();
+    await run(ORACLE, { input: stopPayload(d, [
+      decideBlock('provisional', 'G-004', 'Retries?', { axis: 'billing/** × retries', rule: 'retries are bounded at 3', recommendation: '<option> p=0.6', acted: 'bounded (src/billing/retry.ts:1)' }),
+      decideBlock('provisional', 'G-005', 'Backoff?', { axis: 'billing/** × backoff', rule: 'backoff doubles', recommendation: '<recommended label>, p=0.6', acted: 'doubles (src/billing/retry.ts:2)' }),
+      decideBlock('provisional', 'G-006', 'Jitter?', { axis: 'billing/** × jitter', rule: 'jitter is full', recommendation: '<the pick and its basis: labeled; p=<0–1>>', acted: 'full (src/billing/retry.ts:3)' }),
+      decideBlock('provisional', 'G-009', 'Keep?', { axis: 'src/api/** × keep', rule: 'nothing changes', options: '<none> → keep it · usd → b', recommendation: '<none>, p=0.6', acted: 'kept (src/billing/retry.ts:6)' }),
+      decideBlock('provisional', 'G-010', 'Unbounded named?', { axis: 'src/api/** × unbounded', rule: 'retries never stop here', options: '<option> unbounded → retry forever · bounded → cap at 3', recommendation: '<option> unbounded, p=0.5', acted: 'forever (src/api/retry.ts:1)' }),
+      decideBlock('provisional', 'G-011', 'Dot label?', { axis: 'src/api/** × dot', rule: 'dots stay', options: '<none>. → keep it · usd → b', recommendation: '<none>.', acted: 'kept (src/api/retry.ts:2)' }),
+      decideBlock('provisional', 'G-008', 'Unbounded?', { axis: 'billing/** × unbounded', rule: 'retries never stop', options: '<option> unbounded → retry forever · bounded → cap at 3', recommendation: '<option>', acted: 'forever (src/billing/retry.ts:5)' }),
+      decideBlock('provisional', 'G-007', 'Cap?', { axis: 'billing/** × cap', rule: 'the cap is 10', recommendation: '`<recommended label>`, p=0.6', acted: 'ten (src/billing/retry.ts:4)' }),
+    ].join('\n')), cwd: d });
+    const r = await run(MODE, { input: prompt(d, '/devanity accept'), cwd: d });
+    for (const id of ['G-010', 'G-011']) assert.ok(ledger.decisions(d).some((x) => x.id === id && x.by === 'human'), `a recommendation naming a <…>-led option is an answer: ${id}\n${r.stdout}`);
+    assert.ok(ledger.decisions(d).some((x) => x.id === 'G-009' && x.by === 'human' && x.option === '<none>'), `a <…> option named whole is an answer:\n${r.stdout}`);
+    for (const id of ['G-004', 'G-005', 'G-006', 'G-007', 'G-008']) assert.ok(!ledger.decisions(d).some((x) => x.id === id && x.by === 'human'), `${id}:\n${r.stdout}`);
+    assert.equal(readMap(d).paths['billing/**'].invariants, undefined, 'no rule written from a placeholder');
+  });
+});
+
+describe('a recap never reopens a question', () => {
+  test('the same id on the same axis, reworded or translated, is the question already asked', async () => {
+    const d = repo();
+    await run(ORACLE, { input: stopPayload(d, decideBlock('blocking', 'G-004', 'Where may a check be declared?', { axis: 'billing/** × check-source' })), cwd: d });
+    await run(MODE, { input: prompt(d, '/devanity decide G-004 prorate'), cwd: d });
+    await run(ORACLE, { input: stopPayload(d, decideBlock('blocking', 'G-004', 'De onde pode vir um check?', { axis: 'billing/** × check-source' })), cwd: d });
+    assert.deepEqual(ledger.pendingDecisions(d).map((x) => x.id), [], 'a recap was queued as a new question');
+    await run(ORACLE, { input: stopPayload(d, decideBlock('blocking', 'G-004', 'Another axis entirely?', { axis: 'billing/** × rounding' })), cwd: d });
+    assert.deepEqual(ledger.pendingDecisions(d).map((x) => x.id), ['G-004-2'], 'a new axis under a reused id is still asked');
+    const e = repo();
+    await run(ORACLE, { input: stopPayload(e, [decideBlock('blocking', 'G-007', 'Q one?', { axis: '' }), decideBlock('blocking', 'G-007', 'Q two?', { axis: '' })].join('\n')), cwd: e });
+    assert.deepEqual(ledger.pendingDecisions(e).map((x) => x.id), ['G-007', 'G-007-2'], 'an empty axis is no axis: two questions stay two');
+    await run(ORACLE, { input: stopPayload(e, decideBlock('blocking', 'G-008', 'Case one?', { axis: 'billing/** × check-source' })), cwd: e });
+    await run(ORACLE, { input: stopPayload(e, decideBlock('blocking', 'G-008', 'Case two?', { axis: 'Billing/** × Check-Source' })), cwd: e });
+    assert.ok(!ledger.pendingDecisions(e).some((x) => x.id === 'G-008-2'), 'an axis read regardless of case');
+  });
 });
 
 describe('/devanity allow is authority, apart from any choice', () => {

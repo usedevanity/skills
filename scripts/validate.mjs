@@ -32,7 +32,7 @@ const parseFrontmatter = (text) => {
 };
 
 // Every unit's SKILL.md is an always-on kernel: it is injected into every session, compaction and
-// subagent, so its cost is paid on every turn, not once per invocation. It is held at ~1.8k tokens
+// subagent, so its cost is paid on every turn, not once per invocation. It is held at ~1.75k tokens
 // (well under the 5,000 tokens compaction re-attaches); depth belongs in modes/ and reference/.
 export const KERNEL_TOKEN_CAP = 1750; // 1800 until FASE-B slice 4 moved four mode rows behind the one entry (kernel ~1715)
 // An approximation: ~4 chars/token holds for prose, but a typographic character (—, →, ≥, ·) is
@@ -49,7 +49,7 @@ const estimateTokens = (s) => {
 // counts stayed green throughout. The honest mechanism is a ratchet, not a cap: the budget sits at
 // the last deliberate size, and the PR that grows the skill raises it in the same diff — growth
 // stays possible and stops being free. Lowering it after a trim is the same deliberate act.
-export const SKILL_TOTAL_BUDGETS = { devanity: 145600 }; // bytes, every file under skills/<name>/: 105176 after the C1 rewrite (205345 with the moved subtrees before it); 114485 after phase V3/V4 (docs merged into audit and improve, the §0.6 fixes, the outer loop in init, audit, debt and improve: +9% over 104907); 124139 after the V acceptance-review fixes (init report template and CI toolchain, the instruction-scope audit example, missing-home improve, debt's unmeasured lane: +7% over 116139); 128574 after A0.4 (the measured subagent facts in reference/claude-code.md: +0.5% over 127898); 132650 after A2/A3 (principles and the entropy ratchet in rules.schema.json, the derivation line in the vocabulary and the five examples, debt's principle lane: +3.2% over 128574), +3% headroom; 137943 after the decision loop as rules (provisional decisions, axis and rule in the block, the axes table in plan, the principle lane in debt: +1% over 136547), +0.2% headroom; 138490 after the instructions audit (the core route in plan and architect, the README's skill-only scope, the mode verbs and the proof gate stated as the code has them, quality.md loaded by debt and init, the verdict order as severity order: +0.3% over 138155), +0.2% headroom; 141216 after the one entry (FASE-B slice 4: modes/lead.md, the route; go in the README and the schema's write field: +2% over 138490), +0.3% headroom; 142525 after slice 5 (options as cases, `if skipped:` in every full finding, the permission examples that were decisions: +0.9%), +0.3% headroom; 143256 after slice 6 (review's defect pass and its Coverage field: +0.5%), +0.3% headroom; 144194 after slice 7 (the order of drivers: mined in audit and init, `kind: order` in the schema and the vocabulary: +0.7%), +0.3% headroom; 145186 after the round-9 review (audit proposes `write: oracle` on mutant evidence, debt's repeated-permission lane, G-009's acceptance form: +0.4%), +0.3% headroom
+export const SKILL_TOTAL_BUDGETS = { devanity: 146700 }; // bytes, every file under skills/<name>/: 105176 after the C1 rewrite (205345 with the moved subtrees before it); 114485 after phase V3/V4 (docs merged into audit and improve, the §0.6 fixes, the outer loop in init, audit, debt and improve: +9% over 104907); 124139 after the V acceptance-review fixes (init report template and CI toolchain, the instruction-scope audit example, missing-home improve, debt's unmeasured lane: +7% over 116139); 128574 after A0.4 (the measured subagent facts in reference/claude-code.md: +0.5% over 127898); 132650 after A2/A3 (principles and the entropy ratchet in rules.schema.json, the derivation line in the vocabulary and the five examples, debt's principle lane: +3.2% over 128574), +3% headroom; 137943 after the decision loop as rules (provisional decisions, axis and rule in the block, the axes table in plan, the principle lane in debt: +1% over 136547), +0.2% headroom; 138490 after the instructions audit (the core route in plan and architect, the README's skill-only scope, the mode verbs and the proof gate stated as the code has them, quality.md loaded by debt and init, the verdict order as severity order: +0.3% over 138155), +0.2% headroom; 141216 after the one entry (FASE-B slice 4: modes/lead.md, the route; go in the README and the schema's write field: +2% over 138490), +0.3% headroom; 142525 after slice 5 (options as cases, `if skipped:` in every full finding, the permission examples that were decisions: +0.9%), +0.3% headroom; 143256 after slice 6 (review's defect pass and its Coverage field: +0.5%), +0.3% headroom; 144194 after slice 7 (the order of drivers: mined in audit and init, `kind: order` in the schema and the vocabulary: +0.7%), +0.3% headroom; 145186 after the round-9 review (audit proposes `write: oracle` on mutant evidence, debt's repeated-permission lane, G-009's acceptance form: +0.4%), +0.3% headroom; 146268 after the final round (the route: hook verbs relayed, every rung bucketed, `fix` past a dirty tree, the contract before `go`; the vocabulary's decide and accept as the hook does them: +0.7%), +0.3% headroom
 export function checkSkillTotal(skillsDir, budgets) {
   const errors = [];
   const sizeOf = (d) => readdirSync(d).reduce((n, f) => {
@@ -288,6 +288,7 @@ export function validate(skillsDir) {
     if (existsSync(modesDir)) {
       const h = (fm?.['argument-hint'] ?? '').replace(/\[[a-z ]+\]/g, ' '); // placeholders ([goal], [args]) are no verbs
       const hintModes = (h.match(/[a-z]+(?:\|[a-z]+)+/)?.[0] ?? h.match(/[a-z]+/)?.[0] ?? '').split('|').filter(Boolean);
+      // deferred: with no mode typed in the argument-hint the reachability and stale-verb checks below do not run (a skill may type none); revisit when a skill with modes ships without a hint.
       for (const v of hintModes) if (!modes.has(v)) err(skill, `argument-hint promises "${v}" but no modes/${v}.md or route exists (modes != argument-hint)`);
       const named = (text) => new Set([...stripFences(text).matchAll(/`modes\/([a-z][a-z-]*)\.md`/g)].map((m) => m[1]));
       const reach = new Set([...hintModes, ...named(raw)]);
@@ -393,7 +394,7 @@ export function checkRepository(root) {
   if (skillDirs.join(',') !== expectedSkills.join(',')) {
     fail(`plugin/skills/ must be the deliberate capability set (${expectedSkills.join(', ')}); found: ${skillDirs.join(', ')}`);
   }
-  // One flat file per verb, the set the kernel's routing table and argument-hint promise.
+  // One flat file per procedure: the modes the argument-hint types, plus the route (lead) and improve, which the route reaches.
   const expectedModes = ['architect.md', 'audit.md', 'debt.md', 'improve.md', 'init.md', 'lead.md', 'plan.md', 'review.md'];
   const modeEntries = existsSync(join(root, 'plugin/skills/devanity/modes')) ? readdirSync(join(root, 'plugin/skills/devanity/modes')).sort() : [];
   if (modeEntries.join(',') !== expectedModes.join(',')) {

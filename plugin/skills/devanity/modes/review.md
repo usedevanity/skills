@@ -43,7 +43,7 @@ The diff adds a permission check with no test.
 ### Verdict BLOCK
 
 ### Your move
-Add the allow/deny tests (`/devanity fix G-001`), then answer G-003: `/devanity decide G-003 accept`.
+Answer G-003 (`/devanity decide G-003 accept`), then add the allow/deny tests: `/devanity fix G-001`.
 
 ### Summary
 New `canDelete()` gate on the delete route: permission behavior altered (high-risk class) with no test. Reviewed 3/3 changed files.

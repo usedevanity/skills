@@ -1,6 +1,6 @@
 # Devanity
 
-One capability, always on, for the engineer who answers for the repository: rigor proportional to what is at stake, every change carries its proof, and authority never exceeds what was granted. `SKILL.md` is the kernel; `modes/` holds one procedure per verb, and `reference/` what the modes share.
+One capability, always on, for the engineer who answers for the repository: rigor proportional to what is at stake, every change carries its proof, and authority never exceeds what was granted. `SKILL.md` is the kernel; `modes/` holds the procedures (one per typed mode, plus the route and `improve`, which the route reaches), and `reference/` what the modes share.
 
 This page is for a skill-only install:
 
@@ -21,4 +21,4 @@ for agent in worker verifier; do
 done
 ```
 
-Status: candidate (`1.0.0-candidate`), measured by the [harness](https://github.com/usedevanity/skills/tree/main/evals/harness) against the field before release.
+Status: `1.0.0`, released without the comparative run of the [harness](https://github.com/usedevanity/skills/tree/main/evals/harness) against the field; it claims no measured gain.

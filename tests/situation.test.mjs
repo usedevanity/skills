@@ -61,6 +61,71 @@ describe('situation: `/devanity` alone states what the router needs, computed by
     assert.ok(out.indexOf('G-1') < out.indexOf('open change'), 'what is owed is listed before the rest');
   });
 
+  test('several owed answers come as one line to type, never one message each; a risk is still signed alone', async () => {
+    const d = repo();
+    for (const id of ['G-1', 'G-2']) ledger.append(d, 'decisions', { id, kind: 'human', status: 'pending', by: 'agent', question: `Pick for ${id}?`, options: 'short → a · long → b', recommendation: 'short, p=0.7' }, 's1');
+    ledger.append(d, 'decisions', { id: 'G-3', kind: 'human', status: 'pending', by: 'agent', decide_kind: 'acceptance', question: 'Accept the risk?', options: 'accept → x · decline → y', recommendation: 'accept, p=0.6' }, 's1');
+    const out = await say(d, '/devanity');
+    assert.ok(out.includes('`/devanity decide G-1 short, G-2 short`'), out);
+    assert.ok(nextLine(out).includes('/devanity decide G-1 short, G-2 short'), nextLine(out));
+    assert.ok(!out.includes('G-2 short, G-3'), 'an acceptance is not in the batch');
+    const long = `G-${'a'.repeat(41)}`;
+    ledger.append(d, 'decisions', { id: long, kind: 'human', status: 'pending', by: 'agent', question: 'Long id?', options: 'short → a · long → b', recommendation: 'short, p=0.7' }, 's1');
+    ledger.append(d, 'decisions', { id: 'G-4', kind: 'human', status: 'pending', by: 'agent', question: 'No label?', recommendation: 'whatever fits' }, 's1');
+    const more = await say(d, '/devanity');
+    assert.ok(more.includes(`${long} short`), 'an id is never clipped in the line to type');
+    const batchLine = more.split('\n').find((l) => l.startsWith('- all at once')) || '';
+    assert.ok(!batchLine.includes('<option>'), `the line to type carries no placeholder:\n${batchLine}`);
+    assert.ok(batchLine.includes('G-4'), 'a question with no label to offer is named beside it, not dropped in silence');
+    const typed = await say(d, '/devanity decide G-4 <option>');
+    assert.match(typed, /<option>/);
+    assert.ok(!ledger.decisions(d).some((x) => x.id === 'G-4' && x.by === 'human'), `a placeholder typed as it stands records nothing:\n${typed}`);
+    ledger.append(d, 'decisions', { id: 'G-5', kind: 'human', status: 'pending', by: 'agent', question: 'Angle option?', options: '<none> → keep it · usd → b', recommendation: '<none>, p=0.6' }, 's1');
+    const angled = await say(d, '/devanity decide G-5 <none>');
+    assert.ok(ledger.decisions(d).some((x) => x.id === 'G-5' && x.by === 'human'), `an option that is itself <…>-shaped is an answer:\n${angled}`);
+    ledger.append(d, 'decisions', { id: 'G-7', kind: 'human', status: 'pending', by: 'agent', question: 'Retry policy?', options: '<option> unbounded → retry forever · bounded → cap at 3' }, 's1');
+    await say(d, '/devanity decide G-7 <option>');
+    assert.ok(!ledger.decisions(d).some((x) => x.id === 'G-7' && x.by === 'human'), 'a placeholder that only starts a label is no answer');
+    for (const [id, options] of [['G-8', '<None> → keep it · usd → b'], ['G-9', '<none>→keep it·usd→b']]) {
+      ledger.append(d, 'decisions', { id, kind: 'human', status: 'pending', by: 'agent', question: 'Labels?', options, recommendation: '<None>, p=0.6' }, 's1');
+      await say(d, `/devanity decide ${id} <none>`);
+      assert.ok(ledger.decisions(d).some((x) => x.id === id && x.by === 'human'), `the label the line offers is an answer: ${options}`);
+    }
+    ledger.append(d, 'decisions', { id: 'G-10', kind: 'human', status: 'pending', by: 'agent', question: 'Comma label?', options: '<a, b> → both · usd → x', recommendation: '<a, b>, p=0.6' }, 's1');
+    await say(d, '/devanity decide G-10 <a, b>');
+    assert.ok(ledger.decisions(d).some((x) => x.id === 'G-10' && x.by === 'human'), 'a <…> label holding a comma is an answer');
+    ledger.append(d, 'decisions', { id: 'G-11', kind: 'human', status: 'pending', by: 'agent', question: 'Spaced comma?', options: '<a , b> → both · usd → x', recommendation: '<a , b>, p=0.6' }, 's1');
+    await say(d, '/devanity decide G-11 <a , b>');
+    assert.ok(ledger.decisions(d).some((x) => x.id === 'G-11' && x.by === 'human'), 'a <…> label with a spaced comma is an answer');
+    for (const typed of ['<option>,', '<option>.', '<option>.,', '<option>)', '`<option>`', '"<option>"', '<option>…']) {
+      ledger.append(d, 'decisions', { id: 'G-12', kind: 'human', status: 'pending', by: 'agent', question: 'Retries?', rule: 'retries are bounded at 3' }, 's1');
+      await say(d, `/devanity decide G-12 ${typed}`);
+      assert.ok(!ledger.decisions(d).some((x) => x.id === 'G-12' && x.by === 'human'), `a placeholder with trailing punctuation answers nothing: ${typed}`);
+    }
+    const t = `T-${'x'.repeat(240)}`;
+    ledger.append(d, 'decisions', { id: t, kind: 'human', status: 'pending', by: 'agent', question: 'Frozen test changed?', options: 'yes → a · no → b', recommendation: 'yes, p=0.7' }, 's1');
+    assert.ok((await say(d, '/devanity')).includes(`${t} yes`), 'a long id is whole in the line');
+  });
+
+  test('one owed question with a long id: its own line is typable as printed', async () => {
+    const d = repo();
+    const t = `T-${'y'.repeat(80)}`;
+    ledger.append(d, 'decisions', { id: t, kind: 'human', status: 'pending', by: 'agent', question: 'Frozen test changed?', options: 'yes → a · no → b', recommendation: 'yes, p=0.7' }, 's1');
+    assert.ok((await say(d, '/devanity')).includes(`\`/devanity decide ${t} yes\``), 'the id inside the command is never clipped');
+  });
+
+  test('a goal that fixes findings a review named goes on with the tree dirty: that diff is what the review judged', async () => {
+    const d = repo();
+    writeFileSync(join(d, 'dirty.txt'), 'x\n');
+    const out = await say(d, '/devanity fix G-001 and G-003');
+    assert.match(nextLine(out), /fix G-001 and G-003/);
+    assert.doesNotMatch(nextLine(out), /review the unreviewed work/);
+    for (const goal of ['FIX G-001', 'fixes G-002', 'IMPROVE G-004']) assert.doesNotMatch(nextLine(await say(d, `/devanity ${goal}`)), /review the unreviewed work/, goal);
+    for (const goal of ['fix the flaky g-3 runner', 'fix the IE-11 layout bug', 'improve startup on node v-18', 'fix PR-12 comments']) assert.match(nextLine(await say(d, `/devanity ${goal}`)), /review the unreviewed work/, goal);
+    const other = await say(d, '/devanity add retries');
+    assert.match(nextLine(other), /review the unreviewed work/);
+  });
+
   test('a permission asked names its `allow`; a change waiting for its approval names `go`', async () => {
     const d = repo();
     ledger.append(d, 'decisions', { id: 'D-billing', path: 'billing/x.py', scope: 'billing/**', kind: 'human', act: 'grant', status: 'pending', by: 'agent' }, 's1');

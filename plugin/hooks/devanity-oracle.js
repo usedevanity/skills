@@ -100,7 +100,7 @@ const DECIDE_HEAD = /^\s*-\s+\*\*\[DECIDE\]\[(blocking|provisional|dormant)\]\[(
 const DECIDE_ANY = /^\s*-\s+\*\*\[DECIDE\]/;   // a headline that reads as a decision but not as the form
 const DECIDE_FIELD = /^\s+-\s+(axis|rule|decision|derivation|context|options|recommendation|acted|if undecided):/;
 const DECIDE_LINE_MAX = 2000;
-const DECIDE_FIELDS_MAX = 10;
+const DECIDE_FIELDS_MAX = 20;   // lines read under a headline: 10 until options could be nested items (one per line)
 const DECIDE_PER_MESSAGE = 20;   // pending records one message may add; the rest are a flood, not questions
 const FENCE_OPEN = /^\s*(?:(`{3,})[^`]*$|(~{3,}))/;   // a backtick fence's info string holds no backtick
 const FENCE_CLOSE = /^\s*(`{3,}|~{3,})\s*$/;
@@ -122,11 +122,17 @@ function findDecideBlocks(text, onUnparsed) {
     const rest = h ? lines[i].slice(h[0].length).trim() : '';
     if (!h || !rest.endsWith('**')) { if (onUnparsed && DECIDE_ANY.test(lines[i])) onUnparsed(lines[i]); continue; }
     const b = { status: h[1], id: h[2], kind: h[3], question: rt.clip(rest.slice(0, -2), 300) };
+    let field = null;
+    let depth = 0;
     for (let j = i + 1; j < lines.length && j <= i + DECIDE_FIELDS_MAX && /^\s+\S/.test(lines[j]); j++) {
       if (lines[j].length > DECIDE_LINE_MAX) continue;
       if (DECIDE_HEAD.test(lines[j])) break;
       const f = DECIDE_FIELD.exec(lines[j]);
-      if (f) b[f[1].replace(' ', '_')] = rt.clip(lines[j].slice(f[0].length), 400);
+      if (f) { field = f[1].replace(' ', '_'); depth = /^\s*/.exec(lines[j])[0].length; b[field] = rt.clip(lines[j].slice(f[0].length).trim(), 400); continue; }
+      // A field written as nested items (`- options:` then one `- a → …` per line) reads as the one-line form, joined by ` · `.
+      const item = /^(\s+)-\s+(.*)$/.exec(lines[j]);
+      if (field && item && item[1].length > depth) b[field] = rt.clip(b[field] ? `${b[field]} · ${item[2].trim()}` : item[2].trim(), 400);
+      else field = null;
     }
     out.push(b);
   }
@@ -138,11 +144,15 @@ function persistDecisions(root, blocks, sid) {
   const ids = new Set(all.map((d) => d.id));
   // Compared as they read: a question stored before clipping, or with other spacing, is the same one.
   const asked = new Set(all.map((d) => rt.clip(d.question, 300)).filter(Boolean));
+  // The same id on the same axis is the same question, reworded or translated: a recap, not a new one.
+  // An axis is read as the ledger stores it: empty is none; spacing and case do not make another.
+  const axisKey = (id, axis) => { const a = typeof axis === 'string' ? axis.replace(/\s+/g, ' ').trim().toLowerCase() : ''; return a ? `${id}\u0000${a}` : null; };
+  const askedAxis = new Set(all.map((d) => axisKey(d.id, d.axis)).filter(Boolean));
   let added = 0;
   for (const b of blocks) {
     if (added >= DECIDE_PER_MESSAGE) break;
     // Asked before, pending or answered: a recap never reopens a question a human already answered.
-    if (!(b.status === 'blocking' || b.status === 'provisional') || !b.question || asked.has(b.question)) continue;
+    if (!(b.status === 'blocking' || b.status === 'provisional') || !b.question || asked.has(b.question) || askedAxis.has(axisKey(b.id, b.axis))) continue;
     // Never append over an id that holds another question or an answer: the latest record per id
     // wins, so reusing it would rewrite a decision a human already made.
     // deferred: no lock, like every ledger write; two Stop hooks in the same instant on one ledger can
@@ -155,7 +165,7 @@ function persistDecisions(root, blocks, sid) {
     const rec = { id, status: 'pending', by: 'agent', kind: 'human', decide_kind: b.kind, question: b.question, ...(b.status === 'provisional' ? { provisional: true } : {}) };
     for (const k of ['axis', 'rule', 'decision', 'derivation', 'context', 'options', 'recommendation', 'acted', 'if_undecided']) if (b[k]) rec[k] = b[k];
     if (!ledger.append(root, 'decisions', rec, sid)) break;   // an unwritable ledger fails the same way for the next one
-    ids.add(id); asked.add(b.question); added++;
+    ids.add(id); asked.add(b.question); if (axisKey(b.id, b.axis)) askedAxis.add(axisKey(b.id, b.axis)); added++;
   }
 }
 
@@ -584,8 +594,30 @@ function decide(payload, env = process.env) {
   // recording there is no authority to block; with no declared check there is nothing the agent
   // could fix, so the claim is recorded as unmeasured and `debt` proposes declaring one.
   // An oracle-granted write is judged by the check of the entry that granted it, whatever more
-  // specific path the diff also touches.
-  const granted = owed.map((e) => rulesMod.ruleFor(loaded.rules, e.path)).filter((r) => r.write === 'oracle').map((r) => r.check);
+  // specific path the diff also touches: the one declared at the reviewed base the grant was read
+  // from (G-015, P-004), never the start commit's, which an unmerged work-branch commit can weaken.
+  // Every oracle-granted write still in the diff counts, paid or not, whichever session it was
+  // granted to: a later Stop, or another session, measures the same changed path. The ledger names
+  // the base commit only; the check is re-read from git there, never run as the string a line
+  // carries (P-008). A base counts only when it existed before this session: its start commit or a
+  // commit that one descends from (the reviewed base always does). A commit the session made, or a
+  // name git cannot show, yields no check. A recorded check only adds to the start commit's (`&&`),
+  // so admitting an older commit never weakens the measurement; dropping one would.
+  const changed = new Set(paths);
+  const startHead = anchor;   // the start the measurement reads: recorded, or HEAD when no tool call ran yet
+  const bases = new Map();
+  const grantedChecks = new Set();
+  for (const e of ledger.read(root, 'events')) {
+    if (!startHead || e.kind !== 'oracle_write' || !changed.has(e.path) || typeof e.base !== 'string' || !/^[0-9a-f]{40,64}$/.test(e.base)) continue;
+    if (!bases.has(e.base)) {
+      const ok = git(root, ['merge-base', '--is-ancestor', e.base, startHead]).status === 0;
+      const r = ok ? declaredRules(root, e.base) : null;
+      bases.set(e.base, r && r.present !== false && !r.errors.length ? r.rules : null);
+    }
+    const at = bases.get(e.base) && rulesMod.ruleFor(bases.get(e.base), e.path);
+    if (at && at.write === 'oracle' && typeof at.check === 'string' && at.check.trim()) grantedChecks.add(at.check);
+  }
+  const granted = [...grantedChecks];
   const check = (info ? [...new Set([...granted, ruleCheckFor(loaded.rules, paths)].filter(Boolean))].join(' && ') : '') || null;
   const oracleNote = owed.length ? `This session wrote to ${owed.slice(0, 5).map((e) => e.path).join(', ')} under \`write: oracle\`: the declared check is measured whatever the block claims.` : '';
   if (!enforce || !info || !check) {

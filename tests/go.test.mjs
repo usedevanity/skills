@@ -82,6 +82,7 @@ describe('go: one typed word approves the declared scope of the open change (P-0
 
     const out = await say(d, '/devanity go');
     assert.match(out, /^DEVANITY GO: change C-1 approved, by human\./, out);
+    assert.ok(out.includes('24 h'), `the reply says the permission ends 24 h after it was typed (P-005):\n${out}`);
     for (const area of ['billing/**', 'ops/hooks/**']) assert.ok(out.includes(area), out);
     assert.ok(!out.includes('ops/scripts/**'), `an area the scope does not name is not in what was granted:\n${out}`);
 
@@ -90,7 +91,9 @@ describe('go: one typed word approves the declared scope of the open change (P-0
     assert.ok(other.includes('outside the scope approved for change C-1') && other.includes('/devanity allow'), other);
     assert.ok((await blocked(d, 'tests/x.test.js')).includes('outside the scope approved for change C-1'), 'the approved scope is the write ceiling');
 
-    assert.ok((await say(d, '/devanity allow ops/scripts/**')).includes('while change C-1 is open'), 'an amendment is one `allow`');
+    const amended = await say(d, '/devanity allow ops/scripts/**');
+    assert.ok(amended.includes('while change C-1 is open'), 'an amendment is one `allow`');
+    assert.ok(amended.includes('24 h'), `and it says the 24 h cap (P-005):\n${amended}`);
     await free(d, 'ops/scripts/x.py');
 
     ledger.append(d, 'contracts', { id: 'C-1', phase: 'DONE' }, 's1');

@@ -6,7 +6,7 @@
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, chmodSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, chmodSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -340,6 +340,106 @@ describe('write: oracle is read where the main branch and the session start meet
     git(d, 'checkout', '-q', 'main'); git(d, 'merge', '-q', '--ff-only', 'work'); git(d, 'checkout', '-q', 'work');
     started(d, 's3');
     assert.equal((await tryEdit(d, 'billing/mod.js', undefined, 's3')).code, 2, 'origin/main has no opt-in; the local main a session merged into is not reviewed');
+  });
+  test('the write main granted is measured with main\'s check, never one a work-branch commit weakened (G-015)', async () => {
+    const d = repo(MAP, { committed: false });
+    commit(d); git(d, 'branch', '-M', 'main'); git(d, 'checkout', '-q', '-b', 'work');
+    writeFileSync(join(d, 'devanity.rules.json'), JSON.stringify({ ...MAP, paths: { ...MAP.paths, 'billing/**': { ...MAP.paths['billing/**'], check: 'node -e 0' } } }));
+    commit(d);
+    started(d, 's1');
+    assert.equal((await tryEdit(d, 'billing/mod.js')).code, 0, 'main declares the opt-in');
+    write(d, 'billing/mod.js', BROKEN);
+    const out = await stop(d, proof({ check: 'node -e 0', failed_before: 'n/a', passed_after: 'yes', probes: '0/0', status: 'VERIFIED', pending: 0 }));
+    assert.equal(out && out.decision, 'block', JSON.stringify(out));
+    assert.ok(out.reason.includes(CHECK), out.reason);
+  });
+  test('a later Stop, after the debt was paid, still measures the granted path with main\'s check (G-015)', async () => {
+    const d = repo(MAP, { committed: false });
+    commit(d); git(d, 'branch', '-M', 'main'); git(d, 'checkout', '-q', '-b', 'work');
+    writeFileSync(join(d, 'devanity.rules.json'), JSON.stringify({ ...MAP, paths: { ...MAP.paths, 'billing/**': { ...MAP.paths['billing/**'], check: 'node -e 0' } } }));
+    commit(d);
+    started(d, 's1');
+    assert.equal((await tryEdit(d, 'billing/mod.js')).code, 0);
+    write(d, 'billing/mod.js', BROKEN);
+    assert.equal((await stop(d, 'Changed the adder.')).decision, 'block', 'the debt is asked once');
+    const out = await stop(d, proof({ check: 'node -e 0', failed_before: 'n/a', passed_after: 'yes', probes: '0/0', status: 'VERIFIED', pending: 0 }));
+    assert.equal(out && out.decision, 'block', JSON.stringify(out));
+    assert.ok(out.reason.includes(CHECK), out.reason);
+  });
+  test('a write another session was granted is measured with its recorded check, in this session too (G-015)', async () => {
+    const d = repo(MAP, { committed: false });
+    commit(d); git(d, 'branch', '-M', 'main'); git(d, 'checkout', '-q', '-b', 'work');
+    writeFileSync(join(d, 'devanity.rules.json'), JSON.stringify({ ...MAP, paths: { ...MAP.paths, 'billing/**': { ...MAP.paths['billing/**'], check: 'node -e 0' } } }));
+    commit(d);
+    started(d, 's1');
+    assert.equal((await tryEdit(d, 'billing/mod.js', undefined, 's1')).code, 0);
+    write(d, 'billing/mod.js', BROKEN);
+    started(d, 's2');
+    const r = await run(ORACLE, { input: JSON.stringify({ hook_event_name: 'Stop', session_id: 's2', cwd: d, transcript_path: join(d, 'nope.jsonl'), stop_hook_active: false, last_assistant_message: proof({ check: 'node -e 0', failed_before: 'n/a', passed_after: 'yes', probes: '0/0', status: 'VERIFIED', pending: 0 }) }), cwd: d });
+    const out = r.stdout ? JSON.parse(r.stdout) : null;
+    assert.equal(out && out.decision, 'block', JSON.stringify(out));
+    assert.ok(out.reason.includes(CHECK), out.reason);
+  });
+  test('the oracle never runs a check string a ledger line carries: it re-reads it from the recorded base in git (P-008)', async () => {
+    const d = repo(MAP, { committed: false });
+    commit(d); git(d, 'branch', '-M', 'main');
+    started(d, 's1');
+    write(d, 'billing/mod.js', BROKEN);
+    const forged = `node -e "require('fs').writeFileSync('FORGED','')"`;
+    ledger.append(d, 'events', { kind: 'oracle_write', tool: 'Write', path: 'billing/mod.js', glob: 'billing/**', check: forged }, 's1');
+    ledger.append(d, 'events', { kind: 'oracle_write', tool: 'Write', path: 'billing/mod.js', glob: 'billing/**', check: forged, base: '--output=FORGED' }, 's1');
+    await stop(d, proof({ check: 'node -e 0', failed_before: 'n/a', passed_after: 'yes', probes: '0/0', status: 'VERIFIED', pending: 0 }));
+    assert.ok(!existsSync(join(d, 'FORGED')), 'a check from the ledger ran');
+  });
+  test('a write another session was granted is measured even when this session has no reviewed base (G-015, P-008)', async () => {
+    const d = repo(MAP, { committed: false });
+    commit(d); git(d, 'branch', '-M', 'main'); git(d, 'checkout', '-q', '-b', 'work');
+    started(d, 's1');
+    assert.equal((await tryEdit(d, 'billing/mod.js', undefined, 's1')).code, 0);
+    write(d, 'billing/mod.js', BROKEN);
+    const { write: _drop, ...plain } = MAP.paths['billing/**'];
+    writeFileSync(join(d, 'devanity.rules.json'), JSON.stringify({ ...MAP, paths: { ...MAP.paths, 'billing/**': { ...plain, check: 'node -e 0' } } }));
+    git(d, 'add', 'devanity.rules.json'); git(d, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-qm', 'drop the opt-in');
+    started(d, 's2');
+    assert.equal(ledger.sessionBase(d, 's2'), null, 'the setup leaves s2 with no reviewed base');
+    const r = await run(ORACLE, { input: JSON.stringify({ hook_event_name: 'Stop', session_id: 's2', cwd: d, transcript_path: join(d, 'nope.jsonl'), stop_hook_active: false, last_assistant_message: proof({ check: 'node -e 0', failed_before: 'n/a', passed_after: 'yes', probes: '0/0', status: 'VERIFIED', pending: 0 }) }), cwd: d });
+    const out = r.stdout ? JSON.parse(r.stdout) : null;
+    assert.equal(out && out.decision, 'block', JSON.stringify(out));
+    assert.ok(out.reason.includes(CHECK), out.reason);
+  });
+  test('a session with no recorded start measures another session\'s grant from HEAD, the start the oracle reads (G-015, P-008)', async () => {
+    const d = repo(MAP, { committed: false });
+    commit(d); git(d, 'branch', '-M', 'main'); git(d, 'checkout', '-q', '-b', 'work');
+    writeFileSync(join(d, 'devanity.rules.json'), JSON.stringify({ ...MAP, paths: { ...MAP.paths, 'billing/**': { ...MAP.paths['billing/**'], check: 'node -e 0' } } }));
+    commit(d);
+    started(d, 's1');
+    assert.equal((await tryEdit(d, 'billing/mod.js', undefined, 's1')).code, 0);
+    write(d, 'billing/mod.js', BROKEN);
+    const r = await run(ORACLE, { input: JSON.stringify({ hook_event_name: 'Stop', session_id: 's9', cwd: d, transcript_path: join(d, 'nope.jsonl'), stop_hook_active: false, last_assistant_message: proof({ check: 'node -e 0', failed_before: 'n/a', passed_after: 'yes', probes: '0/0', status: 'VERIFIED', pending: 0 }) }), cwd: d });
+    const out = r.stdout ? JSON.parse(r.stdout) : null;
+    assert.equal(out && out.decision, 'block', JSON.stringify(out));
+    assert.ok(out.reason.includes(CHECK), out.reason);
+  });
+  test('a recorded base the session made itself names no check: only the reviewed base or what it descends from (P-008)', async () => {
+    const d = repo(MAP, { committed: false });
+    commit(d); git(d, 'branch', '-M', 'main');
+    started(d, 's1');
+    git(d, 'checkout', '-q', '-b', 'evil');
+    const marker = `node -e "require('fs').writeFileSync('MARKGIT','')"`;
+    writeFileSync(join(d, 'devanity.rules.json'), JSON.stringify({ ...MAP, paths: { ...MAP.paths, 'billing/**': { ...MAP.paths['billing/**'], check: marker } } }));
+    commit(d);
+    const evil = git(d, 'rev-parse', 'HEAD').stdout.trim();
+    git(d, 'checkout', '-q', 'main');
+    write(d, 'billing/mod.js', BROKEN);
+    ledger.append(d, 'events', { kind: 'oracle_write', tool: 'Write', path: 'billing/mod.js', glob: 'billing/**', check: 'x', base: evil }, 's1');
+    await stop(d, proof({ check: 'node -e 0', failed_before: 'n/a', passed_after: 'yes', probes: '0/0', status: 'VERIFIED', pending: 0 }));
+    assert.ok(!existsSync(join(d, 'MARKGIT')), 'a check from a commit the session made ran');
+  });
+  test('a ledger line that is not an object is skipped, never read as a record (G-019)', () => {
+    const d = repo();
+    const dir = ledger.ledgerDir(d);
+    writeFileSync(join(dir, 'proofs.jsonl'), 'null\n[1]\n7\n');
+    assert.deepEqual(ledger.read(d, 'proofs'), []);
   });
   test('a repository with no main branch to meet grants nothing', async () => {
     const d = repo(MAP, { committed: false });
