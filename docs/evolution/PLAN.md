@@ -16,7 +16,7 @@ Companheiro de [SPEC.md](SPEC.md): a SPEC diz o que o devanity é; este arquivo 
 2. **Reativar a rodada viva** (F1.13): destrava O5 e volta a ler o alerta permanente (abaixo). Gate: SPEC §13.
 3. **F4, calibração e compressão**, só com SPEC §13 verde: F4.1 calibração no install (3 sondas; em Haiku `false_ready` cai, senão remover); F4.2 compressão medida das referências (gramática inalterada, tokens −30% sem regressão); F4.3 outros hosts só com `AGENTS.md` gerado e nenhum hook sem medição no host.
 
-A fase B foi desenhada antes de A0.3 (decisão de 2026-12-04); entrou no `main` pelo #57 em 2026-12-07, e a rodada final de correções pós-merge e a versão `1.0.0` estão em [FASE-B.md](FASE-B.md) §13.
+A fase B foi desenhada antes de A0.3 (decisão de 2026-12-04); entrou no `main` pelo #57 em 2026-12-07, e a rodada final de correções pós-merge e a versão `1.0.0` estão em [FASE-B.md](FASE-B.md) §13. A rodada `1.1.0` (2026-12-08: oracle mede toda área tocada, resposta por número, cartões, recibo, band) está no §14.
 
 ## Regras que atravessam fases
 

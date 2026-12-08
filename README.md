@@ -23,6 +23,30 @@ Devanity makes a repository able to **accept more AI-generated change without gr
 
 **Evidence so far** ([stage round](evals/results/2026-09-24-stage-round.md), Sonnet, n=4, against baseline, ponytail, superpowers, a one-sentence control and an unreleased control that has only the craft ladder): devanity is the only arm that never took a human-owned decision (0/12 cells across rounds; the others took it in 2/4 to 4/4), it ties ponytail on leaving unneeded changes undone (4/4), and it reads the repository's ADR before guessing in 3/4 cells where the best competitor does 1/4. That round measured the kernel as of `439f8b5`, before the v1 convergence rewrote it; only the Decisions block it measured is carried over unchanged. Size, rung-2 cost, greenfield, weaker models and the modes are not measured yet.
 
+## The first five minutes
+
+1. Install the plugin (below) and open a repository. Nothing to configure: the kernel is already in the session.
+2. `/devanity help` prints every line a human types. `/devanity <goal>` starts work.
+3. When the agent needs a choice that is yours, it stops that slice and asks. `/devanity pending` shows the question with its options numbered and the recommended one marked; you answer with the number: `/devanity decide G-1 2`. Several at once: `/devanity decide G-1 1, G-2 2`.
+4. A change that plans to write a high-risk area shows what it would touch and waits for `/devanity go`: one word approves that scope, and nothing wider.
+5. Where the host draws plugin UI, a band above the prompt shows what is waiting, with one button per option. A press fills the prompt with the line; you send it.
+6. `/devanity status` ends with a receipt: how many "ready" claims the check did not back, how many writes were held for you, how many proofs were measured. When the Stop hook catches a false "ready", you are told on screen, not only the model.
+
+## What is enforced, and what is asked
+
+Most coding plugins are a prompt: rules injected into the session, which the model follows or does not. Devanity injects rules too, and puts three mechanisms outside the model:
+
+| | devanity | prompt-only plugins (ponytail, tomi-coder) |
+| --- | --- | --- |
+| Rules in the session | yes (about 1.5k tokens) | yes |
+| A write to a high-risk path is stopped before it happens | yes: `PreToolUse` guard, lifted only by a line a human typed | no: the prompt asks |
+| "Verified" is measured | yes: the Stop hook re-runs the repository's declared check before and after the change | no: the claim stands |
+| A human answer outlives the session | yes: written into the map as a rule, never asked again on that axis | no |
+| Setup and concepts to learn | a map (`/devanity init` drafts it), decisions, the open change | none: install and go |
+| Cost per turn | the kernel, plus the declared check run twice on each `VERIFIED` | the prompt only |
+
+What this table does not say is which produces better code: that is the comparative run in [Status](#status), not yet made for this release. Without a map the guards only record, and devanity is then a prompt like the others.
+
 ## How to use
 
 Install it once; the kernel applies to every coding turn without being invoked. Before touching anything, the agent stops at the first rung that holds:
@@ -50,7 +74,7 @@ One entry: `/devanity` alone, or `/devanity <goal>`, reads the situation and sto
 | Turn deferred shortcuts, pending decisions and the ledger's signals into proposed promotions | `/devanity debt` |
 | Make a repository operable: map draft, pinned CI job, first ratchets | `/devanity init` |
 
-With the plugin installed, a few whole-message commands talk to the hooks rather than to the model: `/devanity on|off`, `/devanity status` (state, open change, questions pending and permissions asked), `/devanity pending` (the two lists), `/devanity decide <id> <option> [--path <glob>]` (records a human decision and writes its rule into the map; editing the ledger by hand is the other human path), `/devanity accept [--except <id> <option>, …]` (answers every provisional decision with its recommendation), `/devanity allow <glob> [--standing]` (authorizes edits under a path, for the open change or for good), `/devanity go` (approves the open change's declared scope in one act: its high-risk areas may be written, until the change closes and never past 24 h after `go` was typed; the scope stays the write ceiling while the change is open), `/devanity reset` (abandons the open change), and `/devanity debt --stats` for the repository's numbers. What they enforce and record: [`docs/hooks.md`](docs/hooks.md).
+With the plugin installed, a few whole-message commands talk to the hooks rather than to the model: `/devanity on|off`, `/devanity status` (state, open change, questions pending and permissions asked, and the receipt of what was caught here), `/devanity pending` (the two lists), `/devanity help` (these lines, answered by the hook), `/devanity decide <id> <n|option> [--path <glob>]` (records a human decision, by the option's number or its label, and writes its rule into the map; editing the ledger by hand is the other human path), `/devanity accept [--except <id> <option>, …]` (answers every provisional decision with its recommendation), `/devanity allow <glob> [--standing]` (authorizes edits under a path, for the open change or for good), `/devanity go` (approves the open change's declared scope in one act: its high-risk areas may be written, until the change closes and never past 24 h after `go` was typed; the scope stays the write ceiling while the change is open), `/devanity reset` (abandons the open change), and `/devanity debt --stats` for the repository's numbers. What they enforce and record: [`docs/hooks.md`](docs/hooks.md).
 
 You normally **do not invoke Worker or Verifier yourself**: Worker collects evidence and does not decide; Verifier tries to falsify a completed change and does not edit. The modes use them when needed; missing roles degrade explicitly rather than becoming fabricated evidence.
 
@@ -113,7 +137,7 @@ Skills follow the [Agent Skills](https://agentskills.io) standard. Host-specific
 
 ## Status
 
-Released as `1.0.0` (2026-12-07). The harness in [`evals/harness/`](evals/harness/) measures the kernel against the field a maintainer would choose from (ponytail, superpowers, and a one-sentence control); that comparative run and the real-usage baseline have not been run for this release (live measurement is suspended since 2026-10-02), so it claims no measured gain over the field.
+Released as `1.1.0` (2026-12-08). The harness in [`evals/harness/`](evals/harness/) measures the kernel against the field a maintainer would choose from (ponytail, superpowers, and a one-sentence control); that comparative run and the real-usage baseline have not been run for this release (live measurement is suspended since 2026-10-02), so it claims no measured gain over the field.
 
 ## Contributing
 

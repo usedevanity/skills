@@ -273,3 +273,16 @@ O `review` pós-merge (hooks, superfícies da skill, scripts, evals e docs, com 
 Fica de fora, por depender de uso real e não de código: A0.3, a rodada viva e F4 (PLAN.md).
 
 Para o mantenedor: o invariante antigo de `plugin/hooks/**` em `devanity.rules.json` ("the oracle runs only checks declared at the session's start commit") ficou mais estreito que `P-008`, que o refina; só um humano edita o mapa.
+
+## 14. Rodada 1.1.0 (2026-12-08): a prova que se enxerga
+
+A avaliação do `1.0.0` como produto apontou três perdas para os plugins só-prompt: o humano não via o que foi imposto, responder custava digitação exata, e o oracle tinha um furo de medição. Cada mudança de comportamento entrou com o check que falha antes.
+
+- **G-030 (`todas`, respondida em 2026-12-08):** toda área high-risk ou `core` tocada é medida pelo próprio check, unidos por `&&`. Antes, o check do glob mais específico julgava o diff inteiro: um diff em `plugin/hooks/**` e `plugin/.claude-plugin/**` era medido só pelo `validate.mjs`.
+- **Responder custa um caractere:** `decide <id> <n>`, sozinho ou em lote; opções separadas por `·` ou ` | `; pergunta de teste congelado (`T-…`) some sob um `allow`/`go` humano que cobre o caminho; recap de pergunta sufixada (`asked_as`) não reenfileira; um `[DECIDE]` com id real fora da forma para o turno e mostra a forma (antes era descartado em silêncio, e aconteceu nesta própria rodada).
+- **O que o humano lê:** `pending` com opções numeradas, a recomendada marcada e a linha que responde; diff de teste como contagem e linhas; `/devanity help`; `status` com o recibo (o que foi pego, retido, respondido e provado aqui); um VERIFIED falso chega ao humano por `systemMessage`.
+- **Band** (experimental): módulo de hooks em arquivo próprio; lê `devanity-mode.js --band` e só preenche a caixa do prompt, então a mensagem digitada continua a única âncora humana. Validada e testada com `claude plugin validate|test`, fora do CI; não foi vista desenhada em toda superfície.
+- **Ratchet de linhas** nos hooks (`HOOK_LONG_LINES` em `scripts/validate.mjs`): legado congelado em 160 colunas, só pode cair; arquivo novo começa em zero.
+- **Versão `1.1.0`** `[DECIDE][provisional]`: derivada de `P-007` (a versão é declaração do mantenedor) e do plano aprovado com `go`; reverte em uma linha por arquivo (`plugin.json`, `SKILL.md`, os dois README, `kernel-sentences.md`).
+
+Risco residual novo: a âncora "mensagem digitada" vale contra o agente, não contra outro plugin instalado, que pode reescrever `prompt.submit`; é a fronteira de confiança do host. Continua fora: a rodada comparativa e A0.3. "Melhor que os plugins só-prompt" é afirmado como mecanismo (o que é imposto), não como eficácia medida.
