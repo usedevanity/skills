@@ -131,8 +131,9 @@ const MOVES = new Set(['cd', 'pushd', 'popd']);
 const UNRESOLVED = /[$`*?[]|^~/;
 // The protected files by name: the map and the ledger's. The ledger lives in .git, outside every diff the
 // Stop reads: an unresolved target whose last name is one of them blocks, ceiling or not.
-// deferred: an unresolved target still meets the ceiling (G-032 pending): the parser loses subshells and
-// grouping, so no relaxation was found that keeps the ledger out of reach (verifier, three rounds).
+// deferred: an unresolved target still meets the ceiling (G-032 = a): the parser loses subshells, grouping
+// and `cp -T`, so no relaxation kept the ledger out of reach (verifier, three rounds). Revisit when the
+// parser carries those boundaries.
 const PROTECTED_NAMES = new Set([rules.FILE, ...ledger.KINDS.map((k) => `${k}.jsonl`)]);
 const lastName = (target) => String(target).replace(/\/+$/, '').split('/').pop();
 function writtenPaths(command) {
