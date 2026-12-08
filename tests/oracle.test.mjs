@@ -764,6 +764,23 @@ describe('oracle: the Stop judges the diff a guard could not name (G-031)', () =
     assert.equal((await stop(d)).stdout, '');
   });
 
+  // A path that is the very file the remote's main holds came by a merge a human made, not by this
+  // session: a base merged into the branch mid-session is no unpermitted write (G-033's reading).
+  test('a path as the remote main holds it is no unpermitted write; one that differs still is', async () => {
+    const d = started();
+    const origin = fresh('origin'); git(origin, 'init', '-q', '--bare'); git(d, 'remote', 'add', 'origin', origin);
+    const branch = git(d, 'rev-parse', '--abbrev-ref', 'HEAD').stdout.trim();
+    git(d, 'stash', '-q', '-u');
+    git(d, 'checkout', '-q', '-b', 'merged');
+    writeFileSync(join(d, 'billing', 'm.py'), 'merged\n'); git(d, 'add', '-A');
+    git(d, '-c', 'user.email=a@b', '-c', 'user.name=a', 'commit', '-qm', 'merged by a human');
+    git(d, 'push', '-q', 'origin', 'merged:main'); git(d, 'checkout', '-q', branch); git(d, 'stash', 'pop', '-q');
+    writeFileSync(join(d, 'billing', 'm.py'), 'merged\n');   // the merge brings it in, with a fresh mtime
+    assert.equal((await stop(d)).stdout, '', 'what main holds is no write of this session');
+    writeFileSync(join(d, 'billing', 'm.py'), 'changed after\n');
+    assert.ok(parseBlock((await stop(d)).stdout).includes('billing/m.py'), 'changed past what main holds: judged');
+  });
+
   test('a write outside the approved ceiling stops the turn; inside it, nothing', async () => {
     const d = started();
     ledgerMod.append(d, 'contracts', { id: 'C-1', phase: 'EXECUTE', intent: 'x', scope: 'src/**', proof: 'true' }, 's1');
