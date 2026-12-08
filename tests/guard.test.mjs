@@ -664,8 +664,14 @@ describe('guard: the approved scope is the write ceiling (A1.4)', () => {
     for (const cmd of ['echo x > $S/f.txt', 'echo x > "${TMPDIR}/x.md"', 'cd /tmp && echo x > f.txt', 'cp src/x.py ~/b.txt', 'cd /tmp; sed -i s/a/b/ h.mjs']) {
       assertBlocked(await run(GUARD, { input: bash(d, cmd), cwd: d }), 'C-1');
     }
-    const traced = events(d).filter((e) => e.kind === 'unresolved_write').map((e) => e.path);
+    const traced = events(d).filter((e) => e.kind === 'unresolved_write').flatMap((e) => e.paths);
     for (const p of ['$S/f.txt', '${TMPDIR}/x.md', 'f.txt', '~/b.txt', 'h.mjs']) assert.ok(traced.includes(p), `${p} traced: ${traced}`);
+    // one event per call, its list capped: a flood of targets costs the guard and the ledger nothing more (verifier, round 4)
+    const before = events(d).length;
+    const many = Array.from({ length: 500 }, (_, k) => `$d/${k}`).join(' ');
+    assertBlocked(await run(GUARD, { input: bash(d, `rm -f ${many}`), cwd: d }), 'C-1');
+    const added = events(d).slice(before).filter((e) => e.kind === 'unresolved_write');
+    assert.equal(added.length, 1); assert.equal(added[0].count, 500); assert.ok(added[0].paths.length <= 20);
     assertBlocked(await run(GUARD, { input: bash(d, 'echo x > src/other.py && cd /tmp'), cwd: d }), 'src/other.py', 'C-1');
     assertBlocked(await run(GUARD, { input: bash(d, 'cd /tmp && echo x > billing/x.py'), cwd: d }), 'billing/x.py', '/devanity allow billing/**');
   });

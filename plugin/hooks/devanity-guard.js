@@ -438,9 +438,12 @@ function evaluate(payload, env) {
     const command = String(input.command || '');
     // one guarded path blocks the command: past 50 found, the rest are only counted
     let more = 0;
-    for (const w of writtenPaths(command)) {
+    const written = writtenPaths(command);
+    // one trace per call, its list capped: a flood of targets never costs the hook budget or the ledger more
+    const unresolved = written.filter((w) => !w.certain).map((w) => w.path);
+    if (unresolved.length) ledger.append(root, 'events', { kind: 'unresolved_write', count: unresolved.length, paths: unresolved.slice(0, 20) }, sid);
+    for (const w of written) {
       const name = lastName(w.path);
-      if (!w.certain) ledger.append(root, 'events', { kind: 'unresolved_write', path: w.path }, sid);
       if (findings.length >= 50) { more++; continue; }
       if (!w.certain && PROTECTED_NAMES.has(name)) {
         const rule = { tier: 'high-risk', glob: name === rules.FILE ? rules.FILE : '.git/devanity/**', builtin: true };
