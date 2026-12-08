@@ -1,0 +1,161 @@
+# Devanity — Fase C: a costura com o Balance
+
+Status: proposta em 2026-12-08, nenhuma fatia implementada; C-1, C-2 e C-3 respondidas pelo mantenedor na mesma data (§6), C-4, C-5 e C-6 abertas · Classe de arquitetura: `A2` (cria a fronteira entre dois sistemas e decide quem é dono de cada declaração e de cada afirmação) · `architecture.status`: `open`.
+
+Companheiro de [SPEC.md](SPEC.md), [PLAN.md](PLAN.md) e [FASE-B.md](FASE-B.md). Cobre os dois repositórios, `usedevanity/skills` e `usedevanity/balance`; o que muda no Balance está descrito aqui e vira issue lá quando esta fase for aceita. Onde conflita com a SPEC, vale o que o mantenedor aceitar em §6.
+
+## 1. Propósito e escopo
+
+**A razão de existir dos dois, em uma frase:** delegar a escrita sem abdicar da posse. O dono confia no repositório sem confiar no agente e sem ler cada linha, porque "parece certo" foi trocado por "foi mostrado certo, por quem não é o autor".
+
+**O problema desta fase, em uma frase:** os dois sistemas não se conhecem, então quem escreve ainda é quem classifica o risco da própria mudança e quem certifica a própria prova.
+
+Evidência, de um marco real de 2026-12-08: uma sessão longa num repositório privado, com o plugin e o Balance ativos, que cruzou módulos e criou uma superfície de rede. O ledger bruto fica naquele repositório; aqui estão só as contagens e a forma das falhas.
+
+- **A prova se autocertificou.** O agente emitiu `devanity-proof` com `status: VERIFIED` e `probes: 0/0` num commit que criava um servidor HTTP sem autenticação. O `review` seguinte deu `BLOCK` com um P0 de segurança, e o verifier de contexto limpo deu `FAILED` (7 sondas, 3 resistiram). O `ledger stats` da sessão conta `6 VERIFIED · 2 NOT_VERIFIED · 0 false_ready`: o oráculo mediu o check, o check passava, e nada mede a falta de sonda.
+- **O degrau foi escolhido por quem escreve.** A mudança era da classe de alto risco (segurança, superfície de rede nova). O arquivo novo não estava no mapa, então o guard, que decide por caminho, não tinha o que barrar, e o agente não parou no degrau 4.
+- **O Balance aprovou o mesmo commit.** Os quatro vereditos do `compare` passaram minutos antes do `BLOCK`. Os dois estavam certos: um mede estrutura, o outro julga comportamento. Faltou o fio: nenhum fato do diff chegou ao Devanity, e nenhum achado do `review` virou medição.
+- **A mesma fronteira estava declarada em quatro lugares:** `balance.json`, `devanity.rules.json`, uma regra de lint e um documento de arquitetura, todos editados à mão. Um diretório novo entrou no mapa do Devanity e não no `balance.json`; nenhum dos dois percebeu.
+- **O estado decidido não estava no repositório.** O ledger vive em `<git-common-dir>/devanity/`: não vai no clone nem no push. Uma decisão respondida ficou "só no ledger" porque o eixo nomeava a área por um apelido e `writePrinciple` (`plugin/hooks/devanity-mode.js`) só aceita a chave literal do mapa; o aviso só aparece depois que o humano respondeu. Um achado já fechado foi roteado como trabalho novo: decisões têm registro, achados não.
+- **A sessão inteira correu fora de um contrato:** `contracts: 0 open · 0 done`, `cost: 1 change · median 52 files`. Os sinais de atenção por mudança fechada (FASE-B §9) não tiveram o que contar.
+
+**Propósito da fase:** fazer o Balance ser o sensor do Devanity e o Devanity ser a fonte do que o Balance passa a medir, de modo que cada afirmação sobre uma mudança carregue quem a fez.
+
+**Não objetivos:** frase nova no kernel; mudar a gramática do bloco `devanity-proof` (lei medida); tornar o Balance uma dependência; uma nota agregada no Balance; o Balance julgar comportamento ou executar o código do alvo; afirmar melhora de eficácia (a medição viva segue suspensa); host novo.
+
+## 2. Drivers, em ordem
+
+Quando dois conflitam, vence o de cima.
+
+1. **Quem afirma nunca certifica** (restrição rígida): uma afirmação do autor nunca conta como verificação, nem no Devanity nem no Balance.
+2. **Autoridade nunca nasce dentro da sessão** (herdado de FASE-B §2).
+3. **O estado mora no repositório:** o que uma sessão sem memória precisa para chegar ao mesmo julgamento está na árvore.
+4. **Uma declaração, um dono:** nenhum fato sobre o repositório é escrito à mão em dois arquivos.
+5. **Atenção:** nenhuma fatia acrescenta um ato humano por mudança; a que acrescentar uma parada mostra o que ela protege.
+6. **Cada sistema funciona sozinho:** sem o outro instalado, cada um se comporta como hoje.
+
+Cenários críticos, cada um com a resposta esperada:
+
+| # | Estímulo | Resposta esperada |
+|---|---|---|
+| T1 | diff cria um listener de rede fora de qualquer caminho do mapa; testes verdes; prova do autor com `probes: 0/0` | o job de CI recusa a prova: a classe exige sonda; o autor não consegue certificar sozinho |
+| T2 | o mesmo diff, na sessão, com o Balance instalado | a Situação traz o fato "superfície de rede nova"; a rota para no degrau 4 antes do `Stop` |
+| T3 | o mesmo diff, sem o Balance instalado | comportamento de hoje, e a Situação diz que não houve sensor |
+| T4 | diretório novo importa de um módulo e nenhuma fronteira o cobre | o Balance mede a cobertura de fronteiras e ela cai; o `compare` mostra o diretório em `added` |
+| T5 | uma fronteira é declarada no `balance.json` e o mapa do Devanity nada diz sobre o caminho | `audit` aponta o caminho sem dono de autoridade; nada é copiado à mão |
+| T6 | o humano responde uma decisão cujo eixo nomeia a área por apelido | o bloco é recusado ao ser renderizado, antes de chegar ao humano, com a chave do mapa que resolveria |
+| T7 | sessão nova, clone novo, pergunta por um achado fechado na sessão anterior | a Situação o mostra como fechado, com o commit |
+| T8 | um verifier de contexto limpo dá `VERIFIED` num commit | existe um atestado assinado por chave de fora da sessão; o Balance o conta como `attested` |
+| T9 | o `compare` falha ou não está construído | o Devanity segue e deixa rastro (invariante existente: um hook que falha permite) |
+
+## 3. Modelo
+
+### 3.1 Estado e transição
+
+O Balance responde em que estado o repositório está num commit. O Devanity responde como uma mudança pode acontecer. Um merge é uma transição admissível entre dois estados medidos.
+
+| | Balance | Devanity | Humano |
+|---|---|---|---|
+| Responde | o que é verdade neste commit | o que esta mudança pode fazer, e com que prova | o que se quer, e que risco se aceita |
+| Natureza | determinístico: o mesmo commit dá a mesma resposta | julgamento do agente, disciplinado | autoridade |
+| Lê | o snapshot | o diff, o mapa, a Situação | decisões, vereditos, atestados |
+| Nunca | julga comportamento, executa o alvo, soma indicadores | certifica a si mesmo, concede autoridade a si mesmo | precisa ler o diff para confiar |
+
+### 3.2 As três origens são os três poderes
+
+O Balance já carrega a origem de cada medição. Esta fase aplica a mesma distinção às afirmações do Devanity:
+
+| Origem (Balance) | Quem fala | No Devanity |
+|---|---|---|
+| `extracted` | a máquina leu do snapshot | os fatos do diff que escolhem o degrau (§4, C2) |
+| `claimed` | o repositório ou o autor disse | o bloco `devanity-proof` do autor; `check` e `invariants` do mapa |
+| `attested` | uma chave de fora assinou | o resultado do verifier de contexto limpo |
+
+### 3.3 Quem é dono de cada declaração
+
+| Declaração | Dono | O outro |
+|---|---|---|
+| fronteiras entre diretórios, perfil e limiares | `balance.json` | o Devanity lê, nunca repete |
+| tier, `check`, `invariants`, princípios, envelope de autonomia | `devanity.rules.json` | o Balance lê como `claimed` |
+| fatos do diff | Balance (`compare`) | o Devanity consome na Situação |
+| decisões respondidas e achados fechados | Devanity, na árvore | o Balance lê como `claimed` |
+| atestados | quem assina, com chave de fora da sessão | os dois contam |
+
+### 3.4 A catraca
+
+Todo achado mecanizável do `review` tem um destino na escada de `reference/quality.md`. Esta fase acrescenta o último degrau: quando o achado é uma propriedade do repositório, e não de uma mudança, ele vira indicador do Balance. O julgamento, caro e variável, vira medição, barata e igual a cada leitura.
+
+## 4. Fatias
+
+Cada fatia tem um aceite por replay: uma fixture sintética que reproduz a forma de uma falha do marco de 2026-12-08, onde o estado de hoje deixa passar e o da fatia não. A fixture entra no harness como tarefa (SPEC §9), junto com o critério que ela serve.
+
+### C0. Guardar o marco
+
+- **Skills:** o marco de 2026-12-08 conta como um dos marcos de A0.3 (cruza módulos, tem um caso de segurança). O rótulo novo/derivável de cada decisão continua manual.
+- **Aceite:** o ledger bruto está versionado no repositório do marco; as contagens entram em `evals/results/<data>-attention-baseline.md` quando o mantenedor fechar A0.3.
+- **Estado:** a cópia do ledger foi feita em 2026-12-08.
+
+### C1. Origem da prova
+
+- **Skills:** `devanity-rules-ci.mjs` passa a recusar `status: VERIFIED` com `probes: 0/0` quando o diff altera a classe de alto risco (pelo mapa, e por C2 quando houver sensor). O oráculo do `Stop` registra a mesma coisa como `false_ready`. O bloco não muda de gramática. O verifier, quando roda na CI, produz um atestado assinado sobre o commit.
+- **Balance:** lê o bloco de prova do autor como `claimed` e o atestado como `attested`. Indicador novo, `software.verification.high-risk-attested`: das mudanças na linha principal que tocam caminho de alto risco declarado, a parte que tem atestado. `not_measurable` quando nada declara o que é alto risco, com o `declare` como remédio.
+- **Aceite (T1, T8):** na fixture, a prova do autor é recusada; com o atestado do verifier, passa. `false_ready` da fixture é 1 hoje e 0 depois.
+
+### C2. O sensor escolhe o degrau
+
+- **Balance:** o `compare` passa a trazer, em `added`, fatos de superfície: listener de rede novo, dependência nova, ponto de entrada novo, diretório novo fora de qualquer fronteira. Indicador novo, `software.architecture.boundary-coverage`: a parte dos imports entre diretórios que alguma fronteira declarada cobre.
+- **Skills:** a Situação (FASE-B §3.1, que já calcula a pegada `high-risk` do escopo) passa a incluir esses fatos quando o `compare` está construído. Fato da classe de alto risco fora do mapa leva a rota ao degrau 4. Sem o Balance, a Situação diz `sensor: none`.
+- **Aceite (T2, T3, T4, T9):** a fixture para no degrau 4 com o sensor e segue como hoje sem ele; o `compare` quebrado não trava nada e deixa rastro.
+
+### C3. Uma declaração
+
+- **Skills:** o mapa deixa de ter invariantes que repetem fronteira; `init` e `audit` leem o `balance.json` e apontam caminho com fronteira e sem entrada de autoridade, e o inverso. `init` e o `declare` do Balance propõem os dois arquivos numa passada só.
+- **Balance:** lê `check` e `invariants` do `devanity.rules.json` como `claimed`. Indicador novo, `software.verification.declared-checks-run`: dos caminhos `high-risk` ou `core` declarados, a parte cujo `check` existe como script e roda na CI.
+- **Aceite (T5):** declarar um diretório num arquivo só gera um achado no `audit` e move o indicador.
+
+### C4. O estado na árvore
+
+- **Skills:** decisões respondidas e achados fechados passam a ter um arquivo versionado, identificados pela `Key` (que já é estrutural); pendentes continuam locais. O eixo de um bloco `[DECIDE]` é resolvido contra as chaves do mapa ao ser renderizado: apelido que não resolve é recusado ali, com a chave que resolveria. A Situação lê o arquivo e mostra achado fechado como fechado.
+- **Balance:** lê achados P0 e P1 abertos como `claimed`.
+- **Aceite (T6, T7):** num clone novo, a Situação conhece o achado fechado; a regra de uma decisão respondida chega ao mapa sem edição à mão.
+
+### C5. Um só fechamento
+
+- **Balance e Skills:** os dois têm hook de `Stop` medindo desde o começo da sessão. O do Balance roda primeiro e entrega o `compare`; o oráculo do Devanity o consome em vez de recalcular o que já foi lido.
+- **Aceite:** atos por mudança fechada e tempo de `Stop` não sobem, pelo `ledger stats`. Sem linha de base A0.3, a fatia não afirma melhora.
+
+## 5. Ordem e dependências
+
+```
+A0.3 (com C0) → C1 → C2 → C3 → C4 → C5
+```
+
+- C1 primeiro: é a menor e fecha a autocertificação mesmo sem o Balance.
+- C2 em seguida: é a que teria parado o marco antes de construir.
+- C3 depende de C2 só no indicador de cobertura; pode andar em paralelo.
+- C4 não depende das anteriores, mas vem depois para não mexer em `plugin/hooks/**` em duas frentes.
+- C5 só simplifica, e só com C2 pronto.
+
+`plugin/hooks/**`, `plugin/scripts/**` e `scripts/**` são `high-risk` (PLAN, regras que atravessam fases): cada fatia é uma PR aprovada pelo mantenedor, com `devanity-proof`, verifier de contexto limpo e `review`. No Balance, cada indicador novo entra com id que nunca muda e versão.
+
+## 6. Decisões
+
+C-1, C-2 e C-3, as que bloqueavam o começo, foram respondidas pelo mantenedor em 2026-12-08, as três pela opção recomendada. C-4, C-5 e C-6 seguem abertas: nelas a coluna "recomendação" não é resposta, e cada uma bloqueia só a fatia que nomeia.
+
+| # | Pergunta | Opções | Recomendação | Bloqueia | Resposta |
+|---|---|---|---|---|---|
+| C-1 | O Devanity pode depender do Balance? | sensor opcional · dependência · nenhuma ligação | sensor opcional (driver 6; PLAN proíbe dependência nova) | C2, C5 | **sensor opcional** (2026-12-08) |
+| C-2 | Onde mora o estado decidido e fechado? | arquivo na árvore · ref do git empurrada · só o ledger local | arquivo na árvore, como o Balance já faz com atestados; só o que está respondido ou fechado | C4 | **arquivo na árvore** (2026-12-08) |
+| C-3 | Quem assina o atestado? | chave da CI · chave do mantenedor · chave da sessão | chave da CI; a da sessão nunca (driver 1 e 2) | C1 (metade do atestado) | **chave da CI** (2026-12-08) |
+| C-4 | A prova do autor muda de palavra? | manter `VERIFIED` e recusar por sonda na classe · renomear o status do autor | manter: o bloco é lei medida; a regra entra no job e no oráculo | C1 | aberta |
+| C-5 | Quem é dono das fronteiras? | `balance.json` · `devanity.rules.json` · os dois | `balance.json`; o mapa fica com autoridade (§3.3) | C3 | aberta |
+| C-6 | Que fatos do diff contam como classe de alto risco? | lista fechada, cada item com um replay que o justifica · heurística aberta | lista fechada, começando por listener de rede e dependência nova | C2 | aberta |
+
+## 7. Riscos e o que esta fase não afirma
+
+- **Medição nenhuma garante que a intenção estava certa.** O Balance diz isso de si: uma declaração confirmada é um texto que bate, não um comportamento que se sustenta. A fase reduz o que ninguém mediu e o deixa à vista; não o zera.
+- **Falso positivo do sensor vira parada a mais** (driver 5). Por isso C-6 é uma lista fechada, e cada fato novo entra com o replay que mostra o que ele teria pegado.
+- **O estado na árvore gera ruído em diffs e conflitos de merge.** Só o que está respondido ou fechado entra, uma linha por `Key`.
+- **Dois repositórios, uma fase.** O contrato entre eles é o JSON do `compare` e o formato do atestado; os dois já existem. Um campo novo no `compare` é opcional para quem lê.
+- **Versão de runtime.** O Balance pede Node 24 e nunca constrói no hook; o Devanity só lê o `compare` se ele já estiver construído.
+- **A evidência é de um marco só.** Vale como motivo para propor, não como medida. Os critérios de §4 entram no harness, e nenhuma fatia afirma melhora de eficácia enquanto a medição viva estiver suspensa.
