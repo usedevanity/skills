@@ -104,7 +104,11 @@ function matchesFile(glob, file) {
   return at(0, 0);
 }
 // true, false, or null when this reading cannot tell.
+// A file path has no empty segment, so a glob with one (`lib/`, `a//b`) names no file and speaks of
+// no place; every file is under the root, so the root speaks of every other glob.
 function speaksOf(glob, place) {
+  if (glob.split('/').includes('')) return false;
+  if (place === '.') return true;
   if (quick(glob) && rulesMod.globFollowed(under(place))) return rulesMod.globsMeet(glob, under(place)) || (place !== '.' && matchesFile(glob, place));
   const g = literalStart(glob); const p = place === '.' ? '' : `${place}/`;
   return p.startsWith(g) || g.startsWith(p) ? null : false;
@@ -115,7 +119,8 @@ const PAIRS_MAX = 250000; const TIME_MS = 4000;
 const started = Date.now();
 let stopped = both && paths.length * balance.places.length > PAIRS_MAX ? `${paths.length} path(s) against ${balance.places.length} place(s) is more than is compared here` : null;
 const late = () => { if (!stopped && Date.now() - started > TIME_MS) stopped = `it did not finish in ${TIME_MS / 1000} s`; return Boolean(stopped); };
-const judged = paths.filter((p) => p.rule.tier === 'high-risk' || p.rule.core === true);
+// An entry with no tier has the default's, as the loader reads it.
+const judged = paths.filter((p) => (p.rule.tier || loaded.rules.defaults.tier) === 'high-risk' || p.rule.core === true);
 // What one side tells of the other: 'yes' when one pair speaks, 'no' when every pair says no,
 // 'unknown' when no pair speaks and one cannot tell. The clock is read at every pair.
 const verdict = (items, speaks) => {
