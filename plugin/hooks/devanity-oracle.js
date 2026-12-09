@@ -146,29 +146,68 @@ function findReview(text) {
 // printable line, no bracket; anything else names nothing.
 const FIXED_HEAD = /^ {0,3}#{1,6}[ \t]+Finding fixed\b(.*)$/;
 const FIXED_PER_MESSAGE = 10;
-// A fence also opens after list markers (`- ```, `1. ```), as in a list item. Columns count as
-// CommonMark counts them: a tab to the next multiple of four, a no-break space as text. A fence
-// closes on its character, at least as long, alone on a line indented at most three columns past
-// the opener; one opened in a list item also ends where a line less indented than the item's text
-// begins (the item ends, and that line is read again).
-const ITEM_FENCE = /^([ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)+)(?:(`{3,})[^`]*$|(~{3,}))/;
-const FENCE_RUN = /^([ \t]*)(`{3,}|~{3,})[ \t]*$/;
+// What a fix's report closes is read with the containers CommonMark reads it with: list items
+// (each with the column its text begins at), fences (opened at an item's column, closed by a run of
+// their character, at least as long, indented zero to three columns past it), thematic breaks and
+// the paragraph a line may continue. Columns count a tab to the next multiple of four and a
+// no-break space as text. A fence line whose indentation holds a tab is one this reading does not
+// follow: the message then closes nothing (the closure is left to the next report).
+const FENCE_RUN = /^(`{3,}|~{3,})(.*)$/;
+const LIST_ITEM = /^([-*+]|\d{1,9}[.)])( +|\t|$)/;
+const BREAK = /^([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
 const columns = (ws) => { let c = 0; for (const ch of ws) c = ch === '\t' ? c + 4 - (c % 4) : c + 1; return c; };
 function findFixed(text) {
-  let fence = null;
   const keys = new Map();   // by identity: a Key in another case is the same record
-  for (const line of String(text || '').replace(/\r/g, '').split('\n')) {
+  const items = [];   // the columns the open list items' text begins at
+  let fence = null;
+  let para = false;   // the line before was paragraph text a new block may have to interrupt
+  const lines = String(text || '').replace(/\r/g, '').split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const ws = /^[ \t]*/.exec(line)[0];
+    const lead = columns(ws);
+    const rest = line.slice(ws.length);
+    const found = FENCE_RUN.exec(rest);
+    const run = found && !(found[1][0] === '`' && found[2].includes('`')) ? found : null;   // a backtick run with a backtick after it is inline code
+    if (run && ws.includes('\t')) return [];
     if (fence) {
-      const lead = columns(/^[ \t]*/.exec(line)[0]);
-      const c = FENCE_RUN.exec(line);
-      if (c && lead <= fence.col + 3 && lead >= fence.col && c[2][0] === fence.mark[0] && c[2].length >= fence.mark.length) { fence = null; continue; }
-      if (!(fence.col > 0 && line.trim() !== '' && lead < fence.col)) continue;
-      fence = null;   // the list item ended: this line is read as any other
+      if (rest === '') continue;
+      if (lead < fence.col) { fence = null; while (items.length && items[items.length - 1] > lead) items.pop(); }   // the item ended, and its fence
+      else {
+        if (run && lead <= fence.col + 3 && run[1][0] === fence.mark[0] && run[1].length >= fence.mark.length && !run[2].trim()) fence = null;
+        continue;
+      }
     }
-    const o = AT_MARGIN.test(line) ? FENCE_OPEN.exec(line) : null;
-    if (o) { fence = { mark: o[1] || o[2], col: 0 }; continue; }
-    const item = ITEM_FENCE.exec(line);
-    if (item) { fence = { mark: item[2] || item[3], col: columns(item[1].replace(/[^ \t]/g, ' ')) }; continue; }
+    if (rest === '') { para = false; continue; }
+    const li = LIST_ITEM.exec(rest);
+    const empty = Boolean(li) && rest.slice(li[0].length).trim() === '';
+    const starts = Boolean(li) && !(para && (empty || (/\d/.test(li[1]) && !/^1[.)]$/.test(li[1]))));   // what may interrupt a paragraph
+    // A marker that may not interrupt the paragraph before it may still continue a list: not followed.
+    if (li && !starts && lead - (items.length ? items[items.length - 1] : 0) < 4) return [];
+    // A line less indented than an item's text ends it, unless it continues that item's paragraph.
+    const lazy = para && !run && !BREAK.test(rest) && !/^#{1,6}([ \t]|$)/.test(rest) && !starts && !rest.startsWith('>');
+    if (!lazy) while (items.length && items[items.length - 1] > lead) items.pop();
+    const base = items.length ? items[items.length - 1] : 0;
+    if (lead - base >= 4) { if (!para) continue; }   // indented code, or the paragraph it continues
+    else if (run) { fence = { mark: run[1], col: base }; para = false; continue; }
+    else if (BREAK.test(rest)) { para = false; continue; }
+    else if (rest.startsWith('>')) {
+      // A quote is followed only as a paragraph of text: any other block in it is a reading not followed.
+      if (/^>[ \t]*(?:$|`{3}|~{3}|[-*+>#]|\d{1,9}[.)])/.test(rest)) return [];
+      para = true; continue;
+    } else if (starts) {
+      const gap = li[2].length;
+      if (li[2] === '\t' || empty) return [];   // an empty item, or one whose text a tab places: a reading not followed
+      const col = lead + li[1].length + (gap > 4 ? 1 : gap);
+      const body = rest.slice(li[1].length + (gap > 4 ? 1 : gap));
+      if (gap <= 4 && (LIST_ITEM.test(body) || BREAK.test(body) || body.startsWith('>'))) return [];   // a list in a list's first line
+      items.push(col);
+      const r = FENCE_RUN.exec(body);
+      if (r && gap <= 4 && !(r[1][0] === '`' && r[2].includes('`'))) { fence = { mark: r[1], col }; para = false; continue; }
+      para = gap <= 4;
+      continue;
+    }
+    para = !/^#{1,6}([ \t]|$)/.test(rest) || lead - base >= 4;
     const h = line.length <= DECIDE_LINE_MAX ? FIXED_HEAD.exec(line) : null;
     if (!h) continue;
     // The Key runs to the last closing mark of its form: a path may hold `[id]` or `(group)`.

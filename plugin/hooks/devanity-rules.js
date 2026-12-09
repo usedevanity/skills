@@ -506,8 +506,9 @@ function commandAt(v) {
   for (;;) {
     while (k < v.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(v[k])) k++;
     const name = base(v[k]);   // `/usr/bin/env bash` as `env bash`
-    if (name === 'command' && !/^-[vV]$/.test(v[k + 1] || '')) { k++; while (/^-p$/.test(v[k] || '')) k++; continue; }   // `command -v x` names x
-    if (name === 'builtin') { k++; continue; }   // `builtin cd` is `cd`
+    // `command -v x` names x; `command [-p] [--] x` and `builtin [--] x` run x
+    if (name === 'command' && !/^-[vV]$/.test(v[k + 1] || '')) { k++; while (/^-p$/.test(v[k] || '')) k++; if (v[k] === '--') k++; continue; }
+    if (name === 'builtin') { k++; if (v[k] === '--') k++; continue; }
     if (!PREFIXES.has(name)) return k;
     const [valued, operands] = PREFIXES.get(name); k++;
     while (k < v.length && v[k].startsWith('-')) k += valued && valued.test(v[k]) ? 2 : 1;

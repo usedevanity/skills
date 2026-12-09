@@ -533,3 +533,42 @@ describe('C4, what the tenth verifier round found', () => {
     }
   });
 });
+
+describe('C4, what the eleventh verifier round found', () => {
+  const { findFixed } = require(join(hooks, 'devanity-oracle.js'));
+  const K = 'src/a.js:fn:loop:rule';
+  const H = `### Finding fixed [G-001] (Key: ${K})`;
+
+  test('a fix report is read with the containers CommonMark reads it with (each case as micromark renders it)', () => {
+    const cases = [
+      // [lines, CommonMark renders the heading]
+      [['- item', '', '  ```', '  code', '```', H, '```'], false],
+      [['- item', '  ```', '  code', '```', H, '```'], false],
+      [['Some text', '2. ```', '   ```', H, '```'], false],
+      [['- item', '', '  ```', '  code', '    ```', H], true],
+      [['- a', '  - b', '', '    ```', '    x', '  ```', H, '```'], true],
+      [['```', 'x', '```', H], true],
+      [['- ```', '  x', H], true],
+      [['- Quoting the earlier report, not claiming it:', '  ```', '  old log', '```', '### Finding fixed [G-009] (Key: billing/charge.js:charge:verification-loop:missing-auth)', '```', H], true],
+    ];
+    for (const [lines, heading] of cases) {
+      const keys = findFixed(lines.join('\n'));
+      assert.deepEqual(keys, heading ? [K] : [], JSON.stringify(lines));
+    }
+  });
+
+  test('a message whose structure the reading does not follow closes nothing', () => {
+    for (const lines of [['-', '   ~~~', H], ['* * * x', '```', H], ['> ```', H], ['text', '- ', H], ['- x', '\t```', H]]) {
+      assert.deepEqual(findFixed(lines.join('\n')), [], JSON.stringify(lines));
+    }
+  });
+
+  test('the guard holds `builtin --` and `command --` before a `cd` into `.devanity`', async () => {
+    const d = repo();
+    const env = cleanEnv({ DEVANITY_GUARDS: 'enforce' });
+    for (const command of ['builtin -- cd .devanity && echo x > closed/a.json', 'command -- cd .devanity && echo x > a.json', 'command -p -- cd .devanity && echo x > a.json']) {
+      const g = await run(GUARD, d, { hook_event_name: 'PreToolUse', session_id: 's1', cwd: d, tool_name: 'Bash', tool_input: { command } }, env);
+      assert.equal(g.code, 2, command);
+    }
+  });
+});
