@@ -729,25 +729,31 @@ function decide(payload, env = process.env) {
 const DIFF_FILES_MAX = 20000;                    // files inside one change's listed directories
 const DIFF_BYTES_MAX = 1024 * 1024 * 1024;       // read inside the hook's time, and never held whole
 const ABSENT = new Set(['ENOENT', 'ENOTDIR']);
-function hashFile(abs, size, left) {
-  if ((left.bytes -= size) < 0) throw new Error('too much to read');
+// Opened without waiting (a pipe put where a file was must not hold the hook) and read only while
+// it is a regular file; what is counted is what was read, never the size the file states.
+function hashFile(abs, left) {
   const hash = crypto.createHash('sha256');
-  const fd = fs.openSync(abs, 'r');
+  const fd = fs.openSync(abs, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
   try {
+    const st = fs.fstatSync(fd);
+    if (!st.isFile()) throw new Error('not a file');
+    if (st.size > left.bytes) throw new Error('too much to read');
     const chunk = Buffer.allocUnsafe(1024 * 1024);
     for (let n = fs.readSync(fd, chunk, 0, chunk.length, null); n > 0; n = fs.readSync(fd, chunk, 0, chunk.length, null)) {
+      if ((left.bytes -= n) < 0) throw new Error('too much to read');
       hash.update(n === chunk.length ? chunk : chunk.subarray(0, n));
     }
   } finally { fs.closeSync(fd); }
   return hash.digest('hex');
 }
+const LINK_ALONE = new Set(['ENOENT', 'ENOTDIR', 'ELOOP']);   // dangling, or a loop: the link is all there is
 function heldAt(abs, left, inside) {
   let st;
   try { st = fs.lstatSync(abs); } catch (e) { if (ABSENT.has(e && e.code)) return null; throw e; }   // gone, or not readable
   if (st.isSymbolicLink()) {
     let behind = null;
-    try { behind = fs.statSync(abs); } catch (e) { /* dangling or a loop: the link alone */ }
-    return ['link', fs.readlinkSync(abs), behind && behind.isFile() ? hashFile(abs, behind.size, left) : null];
+    try { behind = fs.statSync(abs); } catch (e) { if (!LINK_ALONE.has(e && e.code)) throw e; }
+    return ['link', fs.readlinkSync(abs), behind && behind.isFile() ? hashFile(abs, left) : null];
   }
   if (st.isDirectory()) {
     const names = fs.readdirSync(abs).filter((n) => n !== '.git').sort();
@@ -756,7 +762,7 @@ function heldAt(abs, left, inside) {
   }
   if (!st.isFile()) return 'other';
   if (inside && --left.files < 0) throw new Error('too many files');
-  return hashFile(abs, st.size, left);
+  return hashFile(abs, left);
 }
 function diffId(root, paths) {
   const sorted = [...paths].sort();

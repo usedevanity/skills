@@ -449,6 +449,24 @@ describe('C2, Stop oracle: a surface the sensor names owes a review once it is p
     assert.equal(ledger(d, 'proofs').at(-1).status, 'VERIFIED');
   });
 
+  test('what is read is bounded by the bytes read, never by the size a file states: a link to a file with no end', { skip: !existsSync('/proc/self/pagemap') }, async () => {
+    const d = repo();
+    symlinkSync('/proc/self/pagemap', join(d, 'p.lnk'));
+    const began = Date.now();
+    await say(d, sensed(koa()), REVIEW('PASS'));
+    assert.ok(Date.now() - began < 20000, 'the read ends');
+    assert.equal(events(d, 'review').at(-1).diff, null);
+  });
+
+  test('more files than the bound inside one listed directory is a change that cannot be read whole', async () => {
+    const d = repo();
+    mkdirSync(join(d, 'sub'));
+    git(d, '-C', 'sub', 'init', '-q');
+    for (let i = 0; i < 20001; i++) writeFileSync(join(d, 'sub', `f${i}.txt`), '');
+    await say(d, sensed(koa()), REVIEW('PASS'));
+    assert.equal(events(d, 'review').at(-1).diff, null);
+  });
+
   test('a change too large to read inside the hook\'s time is taken for unreviewed, and read without holding it', async () => {
     const d = repo();
     for (const name of ['a.bin', 'b.bin']) spawnSync('truncate', ['-s', '600M', join(d, name)]);
