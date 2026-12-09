@@ -722,30 +722,48 @@ function decide(payload, env = process.env) {
 
 // What a change is, as one name: every path it touches with what is there now, read from the disk
 // itself so a name is the file it names however git would write it. A directory git lists as one
-// entry (a repository inside the tree) is named by everything it holds. A review is of the change
-// it read, so one that moved since is another change. Null when the change cannot be read whole:
-// nothing is then taken for reviewed.
+// entry (a repository inside the tree) is named by everything it holds, and a link by where it
+// points and by the file behind it. A review is of the change it read, so one that moved since is
+// another change. Null when the change cannot be read whole: nothing is then taken for reviewed.
 // deferred: a name that is not UTF-8 reads as no name, so no review counts there; revisit when one is met.
-const DIFF_FILES_MAX = 20000;
-function heldAt(abs, left) {
+const DIFF_FILES_MAX = 20000;                    // files inside one change's listed directories
+const DIFF_BYTES_MAX = 1024 * 1024 * 1024;       // read inside the hook's time, and never held whole
+const ABSENT = new Set(['ENOENT', 'ENOTDIR']);
+function hashFile(abs, size, left) {
+  if ((left.bytes -= size) < 0) throw new Error('too much to read');
+  const hash = crypto.createHash('sha256');
+  const fd = fs.openSync(abs, 'r');
+  try {
+    const chunk = Buffer.allocUnsafe(1024 * 1024);
+    for (let n = fs.readSync(fd, chunk, 0, chunk.length, null); n > 0; n = fs.readSync(fd, chunk, 0, chunk.length, null)) {
+      hash.update(n === chunk.length ? chunk : chunk.subarray(0, n));
+    }
+  } finally { fs.closeSync(fd); }
+  return hash.digest('hex');
+}
+function heldAt(abs, left, inside) {
   let st;
-  try { st = fs.lstatSync(abs); } catch (e) { return null; }   // gone
-  if (st.isSymbolicLink()) return `link ${fs.readlinkSync(abs)}`;
+  try { st = fs.lstatSync(abs); } catch (e) { if (ABSENT.has(e && e.code)) return null; throw e; }   // gone, or not readable
+  if (st.isSymbolicLink()) {
+    let behind = null;
+    try { behind = fs.statSync(abs); } catch (e) { /* dangling or a loop: the link alone */ }
+    return ['link', fs.readlinkSync(abs), behind && behind.isFile() ? hashFile(abs, behind.size, left) : null];
+  }
   if (st.isDirectory()) {
     const names = fs.readdirSync(abs).filter((n) => n !== '.git').sort();
     if (names.some((n) => n.includes('\uFFFD'))) throw new Error('unreadable name');
-    return names.map((n) => [n, heldAt(path.join(abs, n), left)]);
+    return names.map((n) => [n, heldAt(path.join(abs, n), left, true)]);
   }
   if (!st.isFile()) return 'other';
-  if (--left.files < 0) throw new Error('too many files');
-  return crypto.createHash('sha256').update(fs.readFileSync(abs)).digest('hex');
+  if (inside && --left.files < 0) throw new Error('too many files');
+  return hashFile(abs, st.size, left);
 }
 function diffId(root, paths) {
   const sorted = [...paths].sort();
   if (sorted.some((rel) => rel.includes('\uFFFD'))) return null;
-  const left = { files: DIFF_FILES_MAX };
+  const left = { files: DIFF_FILES_MAX, bytes: DIFF_BYTES_MAX };
   try {
-    return crypto.createHash('sha256').update(JSON.stringify(sorted.map((rel) => [rel, heldAt(path.join(root, rel), left)]))).digest('hex');
+    return crypto.createHash('sha256').update(JSON.stringify(sorted.map((rel) => [rel, heldAt(path.join(root, rel), left, false)]))).digest('hex');
   } catch (e) { return null; }
 }
 // Where the session's change is measured from: its start commit, or nothing before a first commit.
