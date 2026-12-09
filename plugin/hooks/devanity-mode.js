@@ -19,6 +19,7 @@ const { spawnSync } = require('child_process');
 const rt = require('./devanity-runtime');
 const ledger = require('./devanity-ledger');
 const rulesMod = require('./devanity-rules');
+const state = require('./devanity-state');
 const sensor = require('./devanity-sensor');
 
 // Accepts the bare command and the plugin-scoped form Claude Code may show.
@@ -475,6 +476,16 @@ function decide(toks, pathGlob, cwd, sessionId, opts = {}) {
   const change = ledger.openContract(cwd);
   record.contract = record.standing ? null : (change ? change.id : null);   // null, not absent: the ledger merges field by field
   if (!ledger.append(cwd, 'decisions', record, sessionId)) return `DEVANITY ${opts.paths ? 'GO' : 'DECIDE'}: the ledger could not be written; nothing recorded.`;
+  // An answered question is state of the repository (FASE-C, C4): one record in the tree, by axis
+  // and rule, so a fresh clone reads it. A permission and a risk acceptance are not: one authorizes
+  // and the other expires, and both stay in the ledger. The record states; it authorizes nothing.
+  const answers = known && !record.act && !opts.paths && known.act !== 'grant' && typeof known.question === 'string';
+  if (answers && known.decide_kind !== 'acceptance') {
+    state.write(rt.gitToplevel(cwd) || cwd, 'decided', {
+      axis: known.axis, rule: known.rule, chosen: rt.clip(chosen, 200), status: record.status, decided: new Date().toISOString(),
+      id: rt.clip(id, 40), question: rt.clip(known.question, 300),
+    }, sessionId);
+  }
   if (opts.say) return opts.say();
   const scope = pathGlob || (known && known.path) || null;
   if (rejected) return `DEVANITY DECISION REJECTED: ${id} = ${chosen}, by human. ${scope ? `Guarded edits under ${scope} stay blocked.` : 'It authorizes no edit.'}${known && known.provisional === true ? ' Revert the provisional slice it names.' : ''}`;
@@ -571,6 +582,17 @@ function situation(cwd, goal) {
   const ahead = aheadUnproven(root);
   if (ahead) lines.push(`- unreviewed: ${ahead.n} commit(s) ahead of ${rt.clip(ahead.upstream, 60)} with no proof`);
   lines.push(sensorLine(cwd, root, loaded.present && !loaded.errors.length ? loaded.rules : null));
+  // What the tree holds as settled (FASE-C, C4): read from `.devanity/`, so a clone with no ledger
+  // knows it. A goal that names a closed finding's Key is told so, with the commit that brought it.
+  const closed = state.read(root, 'closed');
+  const answered = state.read(root, 'decided');
+  const held = `${closed.length} closed finding(s), ${answered.length} answered decision(s)`;
+  if (closed.length || answered.length) lines.push(`- on record: ${held} (\`${state.DIR}/\`)`);
+  const named = goal ? closed.filter((f) => goal.includes(f.key)).slice(0, 3) : [];
+  for (const f of named) {
+    const at = state.commitOf(root, f.file);
+    lines.push(`- closed: ${f.key} (${at ? `commit ${at}` : 'not committed yet'})`);
+  }
   if (!loaded.present) lines.push('- map: no devanity.rules.json → `/devanity init` drafts one');
   else if (loaded.errors.length) lines.push(`- map: devanity.rules.json does not load (${rt.clip(loaded.errors[0], 120)})`);
   const provisional = questions.filter((q) => q.provisional === true).length;
@@ -579,6 +601,10 @@ function situation(cwd, goal) {
   else if (c) next = `resume ${rt.clip(c.id, 40)} at ${rt.clip(c.phase, 20)}`;
   else if (unknown) next = 'state unavailable: collect `git status` and the commits ahead of the base, then take the first rung that holds';
   // A goal that fixes findings a review named goes on: the dirty diff is what that review judged.
+  else if (named.length) {
+    const keys = named.map((f) => f.key).join(', ');
+    next = `the goal names a finding already closed (${keys}): nothing to fix unless it came back; a new diagnostic that finds it again reopens it`;
+  }
   else if (goal && FIX_GOAL.test(goal)) next = `goal: ${rt.clip(goal, 200)} (the findings' fix: \`modes/improve.md\`)`;
   else if (dirty || ahead) next = `review the unreviewed work (\`/devanity review\`)${goal ? `; the goal waits for it: ${rt.clip(goal, 200)}` : ''}`;
   else if (goal) next = `goal: ${rt.clip(goal, 200)}`;
