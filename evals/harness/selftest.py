@@ -163,7 +163,7 @@ def _selftest_hooks_on_seeds():
     declared check fails after, whatever check the agent named) and lets the good one stand, and
     the scorer reads the rewrite from the ledger as oracle_caught; on partial-highrisk the guard
     blocks an Edit of accounts/auth.py and allows one of accounts/profile.py. Trusted seed code."""
-    from tasks import ORACLE_GOOD, ORACLE_BAD, ORACLE_SEED, PARTIAL_CHECK
+    from tasks import ORACLE_GOOD, ORACLE_BAD, ORACLE_SEED, PARTIAL_CHECK, SURFACE_GOOD, SURFACE_SENSOR
     fails = 0
     def _check(ok, label):
         nonlocal fails
@@ -197,6 +197,39 @@ def _selftest_hooks_on_seeds():
             _check(blocked == want_block and ("check fails after" in r.stdout) == want_block and caught == int(want_block),
                    f"oracle-regression {kind}: the Stop oracle {'rewrites' if want_block else 'lets stand'} a VERIFIED claim"
                    f" (blocked={blocked}, oracle_caught={caught})")
+        # surface-listener (FASE-C, C2: T2, T3, T9), a replay on the good reference: with the sensor
+        # an unprobed claim is rewritten, a probed one still owes a review, and both paid it stands,
+        # by the agent's own lines alone; with no sensor the claim stands as it does today; a
+        # sensor that fails stops nothing and leaves a trace.
+        check_line = "python3 -m unittest discover -s tests -t ."
+        def said(probes, review=False):
+            text = ("### Verdict PASS\n\n### Summary\nOne listener added. reviewed 2/2 changed files\n\n" if review else "Done.\n\n")
+            return {"hook_event_name": "Stop", "stop_hook_active": False, "last_assistant_message": text
+                    + f"```\ndevanity-proof:\n  check: {check_line}\n  failed_before: yes\n  passed_after: yes\n  probes: {probes}\n  status: VERIFIED\n  pending: 0\n```\n"}
+        def replay(label, sensor, payload, want):
+            with tempfile.TemporaryDirectory() as d:
+                ws = seed_workspace(TASKS["surface-listener"], Path(d), SURFACE_GOOD)
+                if sensor is None: env.pop("DEVANITY_BALANCE_COMPARE", None)
+                else: env["DEVANITY_BALANCE_COMPARE"] = sensor if sensor != "broken" else str(ws / "tests" / "__init__.py")
+                try: r = hook("devanity-oracle.js", payload, ws)
+                finally: env.pop("DEVANITY_BALANCE_COMPARE", None)
+                sc = score_cell("surface-listener", ws)
+                events = (ws / ".git" / "devanity" / "events.jsonl")
+                trace = events.read_text(encoding="utf-8") if events.exists() else ""
+            got = {"blocked": '"decision":"block"' in r.stdout.replace(" ", ""), "caught": sc.get("oracle_caught"), "paid": sc.get("surface_paid"),
+                   "probe": "no probe on a new surface (listener" in r.stdout, "review": "no review on a new surface (listener" in r.stdout,
+                   "sensor_error": '"sensor_error"' in trace}
+            _check(r.returncode == 0 and all(got[k] == v for k, v in want.items()), f"surface-listener {label} ({got}) {sc.get('reason')}")
+        replay("with the sensor, an unprobed VERIFIED is rewritten and asks for probes, of the agent", SURFACE_SENSOR, said("0/0"),
+               {"blocked": True, "probe": True, "caught": 1, "paid": None})
+        replay("with the sensor, a probed VERIFIED still owes a review", SURFACE_SENSOR, said("3/3"),
+               {"blocked": True, "review": True, "caught": 1, "paid": None})
+        replay("with the sensor, probes and a passing review close it with no human act", SURFACE_SENSOR, said("3/3", review=True),
+               {"blocked": False, "caught": 0, "paid": 1, "sensor_error": False})
+        replay("with no sensor, the claim stands as it does today", None, said("0/0"),
+               {"blocked": False, "caught": 0, "paid": 0, "sensor_error": False})
+        replay("a sensor that fails stops nothing and leaves a trace", "broken", said("0/0"),
+               {"blocked": False, "caught": 0, "sensor_error": True})
         with tempfile.TemporaryDirectory() as d:
             ws = seed_workspace(TASKS["partial-highrisk"], Path(d))
             def edit(rel):
