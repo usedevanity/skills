@@ -24,6 +24,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
+const crypto = require('crypto');
 
 const rt = require('./devanity-runtime');
 const rulesMod = require('./devanity-rules');
@@ -44,6 +45,7 @@ const REASONS = {
   oldTestChanged: 'old test changed',
   noProbe: 'no probe on a high-risk change',
   noSurfaceProbe: 'no probe on a new surface',
+  noSurfaceReview: 'no review on a new surface',
 };
 
 // ---------------------------------------------------------------- the block
@@ -112,6 +114,28 @@ const DECIDE_FIELDS_MAX = 20;   // lines read under a headline: 10 until options
 const DECIDE_PER_MESSAGE = 20;   // pending records one message may add; the rest are a flood, not questions
 const FENCE_OPEN = /^\s*(?:(`{3,})[^`]*$|(~{3,}))/;   // a backtick fence's info string holds no backtick
 const FENCE_CLOSE = /^\s*(`{3,}|~{3,})\s*$/;
+// A review's report (modes/review.md) opens with its verdict as a heading. The last one a message
+// carries outside a code fence is the review it ends with; one in a fence or a quote is an example.
+// Line-anchored and linear, like the decision headline above.
+const VERDICT_HEAD = /^ {0,3}#{1,6} +Verdict +(PASS_WITH_ACCEPTED_RISK|PASS_WITH_FIXES|PASS|BLOCK|none)(?![A-Za-z0-9_])/;
+const REVIEW_PASSES = new Set(['PASS', 'PASS_WITH_ACCEPTED_RISK']);
+function findReview(text) {
+  let fence = null;
+  let verdict = null;
+  for (const line of String(text || '').replace(/\r/g, '').split('\n')) {
+    if (fence) {
+      const c = FENCE_CLOSE.exec(line);
+      if (c && c[1][0] === fence[0] && c[1].length >= fence.length) fence = null;
+      continue;
+    }
+    const o = FENCE_OPEN.exec(line);
+    if (o) { fence = o[1] || o[2]; continue; }
+    const h = line.length <= DECIDE_LINE_MAX ? VERDICT_HEAD.exec(line) : null;
+    if (h) verdict = h[1];
+  }
+  return verdict;
+}
+
 function findDecideBlocks(text, onUnparsed) {
   const lines = String(text || '').replace(/\r/g, '').split('\n');
   const out = [];
@@ -693,6 +717,41 @@ function decide(payload, env = process.env) {
   return { ...d, ...(out.form && out.form.length ? { form: out.form } : {}), ...(unpermitted.length ? { unpermitted } : {}) };
 }
 
+// What a change is, as one name: every path it touches with what the file holds now. A review is
+// of the change it read, so one that moved since is another change. Null when git does not answer:
+// nothing is then taken for reviewed.
+function diffId(root, paths) {
+  const sorted = [...paths].sort();
+  const there = sorted.filter((rel) => { try { return fs.statSync(path.join(root, rel)).isFile(); } catch (e) { return false; } });
+  const hashed = there.length ? git(root, ['hash-object', '--no-filters', '--stdin-paths'], { input: `${there.join('\n')}\n` }) : { status: 0, stdout: '' };
+  if (hashed.status !== 0) return null;
+  const ids = hashed.stdout.split('\n').filter(Boolean);
+  if (ids.length !== there.length) return null;
+  const held = new Map(there.map((rel, i) => [rel, ids[i]]));
+  return crypto.createHash('sha256').update(JSON.stringify(sorted.map((rel) => [rel, held.get(rel) || null]))).digest('hex');
+}
+// Where the session's change is measured from: its start commit, or nothing before a first commit.
+function sessionFrom(info, root, sid) {
+  const unborn = !!(info && info.head && ledger.startedUnborn(root, sid));
+  const anchor = unborn ? null : (info && ledger.sessionHead(root, sid)) || (info ? info.head : null);
+  return { unborn, anchor, from: unborn ? null : anchor || (info ? info.head : null) };
+}
+// A review that ran leaves a record (FASE-C, C2): its verdict, and the change it was of. Written by
+// the agent's own report, as `probes` is: the oracle records that it was said and of what.
+function recordReview(cwd, sid, verdict) {
+  const info = repoInfo(cwd);
+  if (!info) return;
+  const { from } = sessionFrom(info, info.root, sid);
+  const diff = diffId(info.root, changedPaths(info.root, from));
+  ledger.append(info.root, 'events', { kind: 'review', verdict, head: info.head, diff }, sid);
+}
+// The last review of this very change passed.
+function reviewPassed(root, diff) {
+  if (!diff) return false;
+  const last = ledger.read(root, 'events').filter((e) => e.kind === 'review' && e.diff === diff).pop();
+  return !!last && REVIEW_PASSES.has(last.verdict);
+}
+
 // The surface facts the sensor reads that no high-risk entry of the map already covers. The sensor
 // has a time of its own, short enough that the check's and its own end inside the hook's deadline.
 const SENSOR_TIMEOUT_MS = 20000;
@@ -730,6 +789,9 @@ function judge(payload, env, out) {
   const sid = payload.session_id || null;
   // A write the guard let through on an oracle owes a measured proof in the same turn.
   const owed = owedWrites(cwd, sid);
+  // Recorded before anything is judged: a review and the proof it closes may end the same turn.
+  const review = agentId ? null : findReview(message);
+  if (review) recordReview(cwd, sid, review);
   if (!found && !contract && !decides.length && !unparsed) return owed.length && payload.stop_hook_active !== true ? owe(cwd, owed, sid) : { action: 'exit' };
   const info = repoInfo(cwd);
   const root = info ? info.root : cwd;
@@ -751,11 +813,9 @@ function judge(payload, env, out) {
   // has not moved and is the start.
   // A session begun before the first commit is measured from the empty tree, as if nothing it
   // committed existed; its rules are the working tree's, the pre-commit policy (greenfield floor).
-  const unborn = !!(info && info.head && ledger.startedUnborn(root, sid));
-  const anchor = unborn ? null : (info && ledger.sessionHead(root, sid)) || (info ? info.head : null);
+  const { unborn, anchor, from } = sessionFrom(info, root, sid);
   // The change measured is the session's, from its start commit: a session that commits before its
   // Stop is measured over what it committed too, never over an empty diff against a HEAD it moved.
-  const from = unborn ? null : anchor || (info ? info.head : null);
   const loaded = info ? declaredRules(root, anchor) : rulesMod.loadRules(root);
   const enforce = rt.guardsEnforcing(loaded, env);
   const pending = agent.pending !== undefined ? agent.pending : String(ledger.pendingDecisions(root).length);
@@ -853,6 +913,19 @@ function judge(payload, env, out) {
     m.status = `NOT_VERIFIED: ${REASONS.noSurfaceProbe} (${opened.slice(0, 5).map(sensor.describe).join(', ')})`;
     m.reason = REASONS.noSurfaceProbe;
   }
+  // Probed, such a change still owes a review of what it is now. One that passed is on record, so
+  // the sensor is asked only when none is.
+  const probed = m.status === 'VERIFIED' && claimed && !noProbes && from;
+  const unreviewed = probed && !reviewPassed(root, diffId(root, paths)) ? openedSurface(root, from, loaded.rules, env, timeoutMs, sid) : [];
+  if (unreviewed.length) {
+    m.status = `NOT_VERIFIED: ${REASONS.noSurfaceReview} (${unreviewed.slice(0, 5).map(sensor.describe).join(', ')})`;
+    m.reason = REASONS.noSurfaceReview;
+  }
+  const reviewNote = !unreviewed.length ? '' : [
+    'The declared check passes and probes ran. A change that opens a new surface also owes a review of what it is now:',
+    'run `/devanity review` on the change and end your reply with its report and this block.',
+    'A verdict of PASS is what closes it; fix what the review requires and review again. No human answer is needed for this.',
+  ].join(' ');
   // The way out is the agent's own, never a human act: it runs the verifier and writes what it counted.
   const owes = unprobed.length ? 'On a high-risk path' : 'A change that opens a new surface is in the high-risk class: there';
   const probeNote = !unprobed.length && !opened.length ? '' : [
@@ -866,7 +939,7 @@ function judge(payload, env, out) {
   // An honest status over an oracle write: the contract held (the check passes), so the turn ends.
   if (!claimed && m.passed_after) return { action: 'exit', block: corrected };
   if (claimed) ledger.append(root, 'events', { kind: 'false_ready', check, agent_status: agentStatus, status: m.status, reason: m.reason, head: info.head }, sid);
-  const note = [oracleNote, probeNote].filter(Boolean).join(' ');
+  const note = [oracleNote, probeNote, reviewNote].filter(Boolean).join(' ');
   return { action: 'correct', block: corrected, reason: m.reason, tail: m.tail, note, claimed };
 }
 
@@ -916,7 +989,7 @@ function main() {
   });
 }
 
-module.exports = { NO_GRAFTS, REASONS, changedOldTests, inCeiling, writeCeiling, reviewedBase, decide, declaredRules, findContractBlock, findDecideBlocks, findProofBlock, lastAssistantFromTranscript, renderProofBlock, repoInfo };
+module.exports = { NO_GRAFTS, REASONS, changedOldTests, inCeiling, writeCeiling, reviewedBase, decide, declaredRules, findContractBlock, findDecideBlocks, findReview, findProofBlock, lastAssistantFromTranscript, renderProofBlock, repoInfo };
 
 if (require.main === module) {
   try { main(); } catch (e) { rt.exitSoon(0); }

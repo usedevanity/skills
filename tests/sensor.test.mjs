@@ -71,6 +71,9 @@ function repo(more = {}) {
 const claim = (probes) => 'Done.\n\n```\n' + proof({ failed_before: 'yes', passed_after: 'yes', ...(probes === undefined ? {} : { probes }), status: 'VERIFIED', pending: 0 }) + '\n```\n';
 const stop = (d, env, probes) => run(ORACLE, env, d, { hook_event_name: 'Stop', session_id: 's1', cwd: d, transcript_path: join(d, 'nope.jsonl'), stop_hook_active: false, last_assistant_message: claim(probes) });
 const sensed = (cli) => cleanEnv({ DEVANITY_BALANCE_COMPARE: cli });
+// What a turn ends with, whatever it is: a proof, a review, or both.
+const say = (d, env, text) => run(ORACLE, env, d, { hook_event_name: 'Stop', session_id: 's1', cwd: d, transcript_path: join(d, 'nope.jsonl'), stop_hook_active: false, last_assistant_message: text });
+const REVIEW = (verdict) => `### Verdict ${verdict}\n\n### Your move\nnothing: ship\n\n### Summary\nOne dependency added. reviewed 3/3 changed files`;
 
 describe('C2, Stop oracle: a surface the sensor names owes a probe', () => {
   test('a new dependency with no probe run is corrected, counted, and paid by the agent', async () => {
@@ -173,9 +176,9 @@ describe('C2, Stop oracle: a surface the sensor names owes a probe', () => {
     }
   });
 
-  test('with probes run, the same change ends as before', async () => {
+  test('with probes run and a review that passed, the change ends verified', async () => {
     const d = repo();
-    const r = await stop(d, sensed(compare(comparison([dependency('koa')]))), '4/4');
+    const r = await say(d, sensed(compare(comparison([dependency('koa')]))), `${REVIEW('PASS')}\n\n${claim('4/4')}`);
     assert.doesNotMatch(r.stdout, /new surface/, r.stdout);
     assert.equal(ledger(d, 'proofs').at(-1).status, 'VERIFIED');
     assert.equal(events(d, 'false_ready').length, 0);
@@ -309,5 +312,83 @@ describe('C2, situation: the sensor is named, with what the working tree opens',
     const d = repo();
     assert.match(await say(d, sensed(compare('not json'))), /- sensor: unavailable/);
     assert.equal(events(d, 'sensor_error').length, 1);
+  });
+});
+
+describe('C2, Stop oracle: a surface the sensor names owes a review once it is probed', () => {
+  const koa = () => compare(comparison([dependency('koa')]));
+  const called = (cli) => existsSync(join(dirname(cli), 'args.json'));
+
+  test('probes run and no review: corrected, counted, and paid by the agent', async () => {
+    const d = repo();
+    const r = await stop(d, sensed(koa()), '4/4');
+    assert.match(r.stdout, /NOT_VERIFIED: no review on a new surface \(dependency koa in package\.json\)/, r.stdout);
+    assert.match(r.stdout, /\/devanity review/, r.stdout);
+    assert.match(r.stdout, /No human answer is needed/, r.stdout);
+    assert.equal(events(d, 'false_ready').length, 1);
+    assert.equal(events(d, 'review').length, 0);
+  });
+
+  test('a review that passed in an earlier turn counts while the change stands as it was read', async () => {
+    const d = repo();
+    const cli = koa();
+    const first = await say(d, sensed(cli), REVIEW('PASS'));
+    assert.equal(first.stdout.trim(), '', first.stdout);
+    const [seen] = events(d, 'review');
+    assert.equal(seen.verdict, 'PASS');
+    assert.match(seen.diff, /^[0-9a-f]{64}$/);
+    assert.equal(called(cli), false, 'a review alone asks nothing of the sensor');
+    await stop(d, sensed(cli), '4/4');
+    assert.equal(ledger(d, 'proofs').at(-1).status, 'VERIFIED');
+    assert.equal(called(cli), false, 'a reviewed change asks nothing of the sensor');
+    assert.equal(events(d, 'false_ready').length, 0);
+  });
+
+  test('a review of what the change was before it moved does not count', async () => {
+    for (const move of [(d) => write(d, 'mod.js', 'module.exports = (a, b) => b + a;\n'), (d) => write(d, 'new.js', '1;\n')]) {
+      const d = repo();
+      await say(d, sensed(koa()), REVIEW('PASS'));
+      move(d);
+      const r = await stop(d, sensed(koa()), '4/4');
+      assert.match(r.stdout, /NOT_VERIFIED: no review on a new surface/, r.stdout);
+    }
+  });
+
+  test('only a verdict that passes counts, and a verdict quoted in a fence is no review', async () => {
+    const said = ['BLOCK', 'PASS_WITH_FIXES', 'none — scope decision owed', 'PASSED', 'PASS_WITH_FIXES_LATER'].map(REVIEW);
+    for (const text of [...said, '```md\n' + REVIEW('PASS') + '\n```', 'The template says `### Verdict PASS`.', '> ### Verdict PASS']) {
+      const d = repo();
+      const r = await say(d, sensed(koa()), `${text}\n\n${claim('4/4')}`);
+      assert.match(r.stdout, /NOT_VERIFIED: no review on a new surface/, `${text}: ${r.stdout}`);
+    }
+    for (const verdict of ['PASS', 'PASS_WITH_ACCEPTED_RISK', 'PASS (trivial: docs; checked: not misleading)']) {
+      const d = repo();
+      await say(d, sensed(koa()), `${REVIEW(verdict)}\n\n${claim('4/4')}`);
+      assert.equal(ledger(d, 'proofs').at(-1).status, 'VERIFIED', verdict);
+    }
+  });
+
+  test('a verdict that does not pass is recorded as what it is', async () => {
+    const d = repo();
+    await say(d, sensed(koa()), REVIEW('BLOCK'));
+    assert.deepEqual(events(d, 'review').map((e) => e.verdict), ['BLOCK']);
+  });
+
+  test('with no sensor, or one that fails, a probed change owes no review', async () => {
+    const quiet = repo();
+    await stop(quiet, cleanEnv(), '4/4');
+    assert.equal(ledger(quiet, 'proofs').at(-1).status, 'VERIFIED');
+    const broken = repo();
+    await stop(broken, sensed(compare('not json')), '4/4');
+    assert.equal(ledger(broken, 'proofs').at(-1).status, 'VERIFIED');
+    assert.equal(events(broken, 'sensor_error').length, 1);
+  });
+
+  test('a probed change that opens nothing, or only under a high-risk entry, owes no review', async () => {
+    for (const added of [[], [dependency('koa', 'vault/package.json')]]) {
+      const d = repo();
+      await stop(d, sensed(compare(comparison(added))), '4/4');
+      assert.equal(ledger(d, 'proofs').at(-1).status, 'VERIFIED', JSON.stringify(added));
+    }
   });
 });
