@@ -23,7 +23,7 @@ let root = process.cwd();
 let json = false;
 for (let i = 0; i < argv.length; i++) {
   if (argv[i] === '--json') json = true;
-  else if (argv[i] === '--root') { if (!argv[i + 1]) usage('--root needs a directory'); root = resolve(argv[++i]); }
+  else if (argv[i] === '--root') { if (!argv[i + 1] || argv[i + 1].startsWith('--')) usage('--root needs a directory'); root = resolve(argv[++i]); }
   else usage(`unknown argument ${String(argv[i]).replace(/[^\x20-\x7e]/g, '?').slice(0, 80)}`);
 }
 
@@ -50,8 +50,13 @@ function boundaries() {
 }
 
 // A map that throws while it loads is a map that does not read.
+// One past the size this script reads is left unread here; the hooks still load it.
 let loaded;
-try { loaded = rulesMod.loadRules(root); } catch (e) { loaded = { present: true, errors: [String(e && e.message)], rules: { paths: [], defaults: {} } }; }
+try {
+  const file = join(root, RULES_FILE);
+  if (existsSync(file) && statSync(file).isFile() && statSync(file).size > MAX_BYTES * 4) throw new Error('too large to compare');
+  loaded = rulesMod.loadRules(root);
+} catch (e) { loaded = { present: true, errors: [String(e && e.message)], rules: { paths: [], defaults: {} } }; }
 const rulesState = !loaded.present ? 'none' : loaded.errors.length ? 'unread' : 'read';
 const paths = rulesState === 'read' ? loaded.rules.paths : [];
 const balance = boundaries();
@@ -64,10 +69,31 @@ const under = (place) => (place === '.' ? '**' : `${place}/**`);
 // literal start: the two can only meet when one start is the start of the other. That reading may
 // say two meet that do not; it never says a glob covers what its own text rules out.
 const quick = (glob) => rulesMod.globFollowed(glob) && glob.split('/').every((seg) => (seg.match(/[*?]/g) || []).length <= 2);
-const literalStart = (glob) => glob.slice(0, glob.search(/[*?[\]{}]|$/));
+const literalStart = (glob) => glob.slice(0, glob.search(/[*?]|$/));   // a bracket or a brace is a character of the name, as the map reads it
 // A path of the map speaks of a place when some file may lie under both, or the place is one file it matches.
+// Whether a followed glob matches one path, segment by segment: `**` before a `/` is no directory
+// or more, at the end one name or more, as the map's own expression reads it. Each pair of
+// positions is judged once, so the time is the product of the two lengths, never of the ways a
+// wildcard could be spread across segments.
+const segmentRe = new Map();
+const segmentOf = (seg) => { if (!segmentRe.has(seg)) segmentRe.set(seg, rulesMod.globToRegExp(seg)); return segmentRe.get(seg); };
+function matchesFile(glob, file) {
+  const g = glob.split('/'); const p = file.split('/');
+  const seen = new Map();
+  const at = (i, j) => {
+    const key = i * (p.length + 1) + j;
+    if (seen.has(key)) return seen.get(key);
+    let ok;
+    if (i === g.length) ok = j === p.length;
+    else if (g[i] === '**') ok = i === g.length - 1 ? j < p.length : (at(i + 1, j) || (j < p.length && at(i, j + 1)));
+    else ok = j < p.length && segmentOf(g[i]).test(p[j]) && at(i + 1, j + 1);
+    seen.set(key, ok);
+    return ok;
+  };
+  return at(0, 0);
+}
 function speaksOf(glob, place) {
-  if (quick(glob) && rulesMod.globFollowed(under(place))) return rulesMod.globsMeet(glob, under(place)) || (place !== '.' && rulesMod.globToRegExp(glob).test(place));
+  if (quick(glob) && rulesMod.globFollowed(under(place))) return rulesMod.globsMeet(glob, under(place)) || (place !== '.' && matchesFile(glob, place));
   const g = literalStart(glob); const p = place === '.' ? '' : `${place}/`;
   return p.startsWith(g) || g.startsWith(p);
 }
@@ -92,21 +118,22 @@ const restated = rulesState === 'read'
   ? paths.flatMap((p) => (p.rule.invariants || []).map((inv) => rulesMod.invariantText(inv)).filter((t) => /\bimports?\b/i.test(t)).map((invariant) => ({ glob: p.glob, invariant })))
   : [];
 
+// Written and left to drain: an exit right after a write cuts what a pipe had not yet taken.
 if (json) {
   process.stdout.write(`${JSON.stringify({ rules: { state: rulesState, paths: paths.length }, balance: { state: balance.state, boundaries: balance.places.length }, compared, ...(stopped ? { stopped } : {}), unowned, unbounded, restated }, null, 2)}\n`);
-  process.exit(0);
+} else {
+  const clip = (s) => String(s).replace(/[^\x20-\x7e]/g, '?').slice(0, 160);
+  const section = (title, rows) => (rows.length ? [`${title} (${rows.length}):`, ...rows.map((r) => `  ${clip(r)}`)] : [`${title}: none`]);
+  const out = [
+    `${RULES_FILE}: ${rulesState}${rulesState === 'read' ? ` (${paths.length} path(s))` : ''}`,
+    `${BALANCE_FILE}: ${balance.state}${balance.state === 'read' ? ` (${balance.places.length} place(s) a boundary is declared from)` : ''}`,
+  ];
+  if (!both) out.push('compared: nothing (both files must be present and read whole)');
+  else if (stopped) out.push(`compared: nothing (${stopped})`);
+  else {
+    out.push(...section('boundary with no path of the map', unowned));
+    out.push(...section('high-risk or core path with no boundary', unbounded.map((u) => `${u.glob}  ${u.core ? 'core' : u.tier}`)));
+  }
+  if (rulesState === 'read') out.push(...section('invariant that speaks of imports (a boundary may already state it)', restated.map((r) => `${r.glob}  ${r.invariant}`)));
+  process.stdout.write(`${out.join('\n')}\n`);
 }
-const clip = (s) => String(s).replace(/[^\x20-\x7e]/g, '?').slice(0, 160);
-const section = (title, rows) => (rows.length ? [`${title} (${rows.length}):`, ...rows.map((r) => `  ${clip(r)}`)] : [`${title}: none`]);
-const out = [
-  `${RULES_FILE}: ${rulesState}${rulesState === 'read' ? ` (${paths.length} path(s))` : ''}`,
-  `${BALANCE_FILE}: ${balance.state}${balance.state === 'read' ? ` (${balance.places.length} place(s) a boundary is declared from)` : ''}`,
-];
-if (!both) out.push('compared: nothing (both files must be present and read whole)');
-else if (stopped) out.push(`compared: nothing (${stopped})`);
-else {
-  out.push(...section('boundary with no path of the map', unowned));
-  out.push(...section('high-risk or core path with no boundary', unbounded.map((u) => `${u.glob}  ${u.core ? 'core' : u.tier}`)));
-}
-if (rulesState === 'read') out.push(...section('invariant that speaks of imports (a boundary may already state it)', restated.map((r) => `${r.glob}  ${r.invariant}`)));
-process.stdout.write(`${out.join('\n')}\n`);

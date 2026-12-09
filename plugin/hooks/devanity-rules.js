@@ -193,17 +193,16 @@ function normalize(raw) {
 function loadRules(root) {
   const file = path.join(root || process.cwd(), FILE);
   if (!fs.existsSync(file)) return { present: false, errors: [], rules: normalize({ version: 1 }), file };
-  // Read only as a file of a size a map has: a directory, a pipe or a file past it is a map that
-  // does not read, said as an error like any other, never thrown and never waited on.
+  // Read only as a file: a directory or a pipe is a map that does not read, said as an error like
+  // any other, never thrown and never waited on. No size is refused here: a map that loaded keeps
+  // loading, since a map that does not load is one the guard cannot hold anything to.
   let text;
   try {
-    const st = fs.statSync(file);
-    if (!st.isFile() || st.size > RULES_BYTES_MAX) throw new Error(st.isFile() ? `larger than ${RULES_BYTES_MAX} bytes` : 'not a file');
+    if (!fs.statSync(file).isFile()) throw new Error('not a file');
     text = fs.readFileSync(file, 'utf8');
   } catch (e) { return { present: true, errors: [`${FILE} could not be read: ${e.message}`], rules: normalize({ version: 1 }), file }; }
   return { ...parseRules(text), file };
 }
-const RULES_BYTES_MAX = 4 * 1024 * 1024;
 
 // The same result from the file's text (the Stop oracle reads the rules committed at HEAD).
 function parseRules(text) {

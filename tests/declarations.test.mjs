@@ -164,4 +164,44 @@ describe('C3, the two declarations read against each other', () => {
     assert.deepEqual(r.unowned, []);   // the glob may match the place: it speaks of it
     assert.equal(run(repo({}), '--root').code, 1);
   });
+
+  // The second verification (2026-12-09): each of these broke the first fix.
+  test('a result larger than a pipe takes at once still arrives whole', () => {
+    const d = repo({ 'devanity.rules.json': map({ 'src/**': { invariants: [`never imports ${'x'.repeat(400000)}`] } }), 'balance.json': { boundaries: [{ from: 'src', only: [] }] } });
+    for (let i = 0; i < 3; i++) assert.equal(read(d).restated.length, 1);
+    const many = repo({ 'devanity.rules.json': map({ 'zz/**': {} }), 'balance.json': { boundaries: Array.from({ length: 30000 }, (_, i) => ({ from: `place${i}`, only: [] })) } });
+    assert.equal(read(many).unowned.length, 30000);
+  });
+
+  test('a glob with wildcards in many segments is compared in the time of its length, never of its combinations', () => {
+    const d = repo({ 'devanity.rules.json': map({ [`${'*a*/'.repeat(20)}zz`]: { tier: 'high-risk' } }), 'balance.json': { boundaries: [{ from: `${'aaaa/'.repeat(20)}b`, only: [] }] } });
+    const t = Date.now();
+    const said = read(d);
+    assert.ok(Date.now() - t < 5000, `took ${Date.now() - t} ms`);
+    assert.equal(said.compared, true);
+    assert.deepEqual(said.unowned, [`${'aaaa/'.repeat(20)}b`]);
+    // the same reading still finds the one file a glob names
+    const file = repo({ 'devanity.rules.json': map({ 'src/*a*/x?.js': {}, 'lib/**/deep/*.js': {} }), 'balance.json': { boundaries: [{ from: 'src/bab/x1.js', only: [] }, { from: 'src/bab/x12.js', only: [] }, { from: 'lib/deep/a.js', only: [] }, { from: 'lib/a/b/deep/a.js', only: [] }, { from: 'other/deep', only: [] }] } });
+    assert.deepEqual(read(file).unowned, ['other/deep', 'src/bab/x12.js']);
+  });
+
+  test('a bracket or a brace in a glob is a character of its name, as the map reads it', () => {
+    const d = repo({ 'devanity.rules.json': map({ 'src[1]/**.md': { tier: 'high-risk' }, '{a,b}/**.md': {} }), 'balance.json': { boundaries: [{ from: 'src', only: [] }, { from: 'tools', only: [] }, { from: 'src[1]', only: [] }] } });
+    const said = read(d);
+    assert.equal(said.balance.state, 'unread', 'a place holds plain characters only');
+    const plain = repo({ 'devanity.rules.json': map({ 'src[1]/**.md': { tier: 'high-risk' }, '{a,b}/**.md': {} }), 'balance.json': { boundaries: [{ from: 'src', only: [] }, { from: 'tools', only: [] }] } });
+    assert.deepEqual(read(plain).unowned, ['src', 'tools']);
+    assert.deepEqual(read(plain).unbounded.map((u) => u.glob), ['src[1]/**.md']);
+  });
+
+  test('a large valid map still loads for every hook: only this script declines to read one past its size', () => {
+    const rulesMod = createRequire(import.meta.url)(join(root, 'plugin', 'hooks', 'devanity-rules.js'));
+    const paths = {}; for (let i = 0; i < 60000; i++) paths[`some/long/directory/name/number${i}/and/more/of/the/path/to/make/it/big/**`] = { tier: 'high-risk' };
+    const d = repo({ 'devanity.rules.json': map(paths), 'balance.json': { boundaries: [] } });
+    const loaded = rulesMod.loadRules(d);
+    assert.deepEqual(loaded.errors, []);
+    assert.equal(loaded.rules.paths.length, 60000);
+    assert.equal(read(d).rules.state, 'unread');
+    assert.equal(run(d, '--root', '--json').code, 1, 'an option is never taken for the directory');
+  });
 });
