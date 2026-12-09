@@ -5,7 +5,7 @@
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync, existsSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -415,6 +415,67 @@ describe('C2, Stop oracle: a surface the sensor names owes a review once it is p
       const r = await stop(d, sensed(koa()), '4/4');
       assert.match(r.stdout, /NOT_VERIFIED: no review on a new surface/, `${JSON.stringify(name.toString('latin1'))}: ${r.stdout}`);
     }
+  });
+
+  test('what a link points at is part of the change: the file behind it, edited after the review', async () => {
+    const d = repo();
+    const outside = join(fresh('out'), 'cfg.js');
+    writeFileSync(outside, 'one\n');
+    symlinkSync(outside, join(d, 'cfg.js'));
+    await say(d, sensed(koa()), REVIEW('PASS'));
+    writeFileSync(outside, 'two\n');
+    const r = await stop(d, sensed(koa()), '4/4');
+    assert.match(r.stdout, /NOT_VERIFIED: no review on a new surface/, r.stdout);
+  });
+
+  test('a part of a changed directory that cannot be reached is not read as absent', async () => {
+    const d = repo();
+    write(d, 'sub/a.js', '1;\n');
+    git(d, '-C', 'sub', 'init', '-q');
+    const deep = (text) => spawnSync('sh', ['-c', `d=$(printf 'a%.0s' $(seq 240)); for i in $(seq 16); do mkdir -p $d && cd $d; done; printf '${text}' > $d.js`], { cwd: join(d, 'sub') });
+    assert.equal(deep('one').status, 0);
+    await say(d, sensed(koa()), REVIEW('PASS'));
+    deep('two');
+    const r = await stop(d, sensed(koa()), '4/4');
+    spawnSync('rm', ['-rf', join(d, 'sub')]);   // a path this long is beyond the suite's own cleanup
+    assert.match(r.stdout, /NOT_VERIFIED: no review on a new surface/, r.stdout);
+  });
+
+  test('the count of files bounds what a listed directory holds, never the files the change names one by one', async () => {
+    const d = repo();
+    for (let i = 0; i < 20001; i++) writeFileSync(join(d, `f${i}.txt`), '');
+    await say(d, sensed(koa()), REVIEW('PASS'));
+    await stop(d, sensed(koa()), '4/4');
+    assert.equal(ledger(d, 'proofs').at(-1).status, 'VERIFIED');
+  });
+
+  test('what is read is bounded by the bytes read, never by the size a file states: a link to a file with no end', { skip: !existsSync('/proc/self/pagemap') }, async () => {
+    const d = repo();
+    symlinkSync('/proc/self/pagemap', join(d, 'p.lnk'));
+    const began = Date.now();
+    await say(d, sensed(koa()), REVIEW('PASS'));
+    assert.ok(Date.now() - began < 20000, 'the read ends');
+    assert.equal(events(d, 'review').at(-1).diff, null);
+  });
+
+  test('more files than the bound inside one listed directory is a change that cannot be read whole', async () => {
+    const d = repo();
+    mkdirSync(join(d, 'sub'));
+    git(d, '-C', 'sub', 'init', '-q');
+    for (let i = 0; i < 20001; i++) writeFileSync(join(d, 'sub', `f${i}.txt`), '');
+    await say(d, sensed(koa()), REVIEW('PASS'));
+    assert.equal(events(d, 'review').at(-1).diff, null);
+  });
+
+  test('a change too large to read inside the hook\'s time is taken for unreviewed, and read without holding it', async () => {
+    const d = repo();
+    for (const name of ['a.bin', 'b.bin']) spawnSync('truncate', ['-s', '600M', join(d, name)]);
+    const began = Date.now();
+    await say(d, sensed(koa()), REVIEW('PASS'));
+    assert.equal(events(d, 'review').at(-1).diff, null);
+    assert.ok(Date.now() - began < 10000, 'not read');
+    const r = await stop(d, sensed(koa()), '4/4');
+    assert.match(r.stdout, /NOT_VERIFIED: no review on a new surface/, r.stdout);
   });
 
   test('a file that went away after the review is a change that moved, and the last review of a change is the one read', async () => {
