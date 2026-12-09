@@ -455,3 +455,23 @@ describe('C4, what the eighth verifier round found', () => {
     }
   });
 });
+
+describe('C4, what the ninth verifier round found', () => {
+  test('a fence opened in a list item hides what it quotes, and the heading after it closes', async () => {
+    for (const marker of ['-', '1.']) {
+      const d = repo();
+      const msg = [`${marker} \`\`\``, '  ### Finding fixed [G-9] (Key: src/q.js:fn:loop:quoted)', '  ```', '', `### Finding fixed [G-1] (Key: ${KEY})`, '', fixedReport('')].join('\n');
+      assert.equal((await stop(d, msg)).stdout, '');
+      assert.deepEqual(state.read(d, 'closed').map((r) => r.key), [KEY], marker);
+    }
+  });
+
+  test('a Key repeated in another case takes one place among the ten', async () => {
+    const d = repo();
+    const keys = Array.from({ length: 10 }, (_, i) => `mod.js:add:verification-loop:case-${i}`);
+    const heads = [...keys, keys[0].toUpperCase()].map((k, i) => `### Finding fixed [G-${i}] (Key: ${k})`);
+    heads.splice(1, 0, heads.pop());
+    assert.equal((await stop(d, `${heads.join('\n')}\n${fixedReport('')}`)).stdout, '');
+    assert.equal(state.read(d, 'closed').length, 10);
+  });
+});

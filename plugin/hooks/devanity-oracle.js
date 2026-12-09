@@ -146,25 +146,31 @@ function findReview(text) {
 // printable line, no bracket; anything else names nothing.
 const FIXED_HEAD = /^ {0,3}#{1,6}[ \t]+Finding fixed\b(.*)$/;
 const FIXED_PER_MESSAGE = 10;
+// A fence also opens after list markers (`- ```, `1. ```), as in a list item; it closes on its
+// character, at least as long, alone on a line indented at most three past the opener.
+const ITEM_FENCE = /^([ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)+)(?:(`{3,})[^`]*$|(~{3,}))/;
 function findFixed(text) {
   let fence = null;
-  const keys = new Set();
+  const keys = new Map();   // by identity: a Key in another case is the same record
   for (const line of String(text || '').replace(/\r/g, '').split('\n')) {
     if (fence) {
-      const c = AT_MARGIN.test(line) ? FENCE_CLOSE.exec(line) : null;
-      if (c && c[1][0] === fence[0] && c[1].length >= fence.length) fence = null;
+      const c = FENCE_CLOSE.exec(line);
+      const lead = line.length - line.trimStart().length;
+      if (c && lead <= fence.col + 3 && c[1][0] === fence.mark[0] && c[1].length >= fence.mark.length) fence = null;
       continue;
     }
     const o = AT_MARGIN.test(line) ? FENCE_OPEN.exec(line) : null;
-    if (o) { fence = o[1] || o[2]; continue; }
+    if (o) { fence = { mark: o[1] || o[2], col: 0 }; continue; }
+    const item = ITEM_FENCE.exec(line);
+    if (item) { fence = { mark: item[2] || item[3], col: item[1].length }; continue; }
     const h = line.length <= DECIDE_LINE_MAX ? FIXED_HEAD.exec(line) : null;
     if (!h) continue;
     // The Key runs to the last closing mark of its form: a path may hold `[id]` or `(group)`.
     const m = /\(Key:\s*(.+)\)/.exec(h[1]) || /\[[^\],[\]]*,\s*(.+)\]/.exec(h[1]);
     const key = m ? m[1].trim() : '';
-    if (state.isKey(key) && keys.size < FIXED_PER_MESSAGE) keys.add(key);
+    if (state.isKey(key) && !keys.has(key.toLowerCase()) && keys.size < FIXED_PER_MESSAGE) keys.set(key.toLowerCase(), key);
   }
-  return [...keys];
+  return [...keys.values()];
 }
 // A finding is closed in the tree when the proof that ends its fix was measured: the session's own
 // turn, a `VERIFIED` the declared check backed. The record carries the commit the fix stood on; the
