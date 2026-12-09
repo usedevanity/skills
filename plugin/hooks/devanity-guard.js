@@ -153,7 +153,10 @@ const isLinear = (command, parsed) => !parsed.dynamic && !parsed.remote.length &
 // An unresolved target still meets the ceiling (G-032 = a): only an exact reading (a linear command,
 // below) lifts a block.
 const PROTECTED_NAMES = new Set([rules.FILE, ...ledger.KINDS.map((k) => `${k}.jsonl`)]);
-const STATE_PATH = /(^|\/)\.devanity(\/|$)/;   // the state in the tree (devanity-state.js), wherever a target names it
+// The state in the tree (devanity-state.js), wherever a word names it: as a path segment, or in a
+// brace list (`{.devanity,.}`) the shell expands.
+const STATE_PATH = /(^|[/{,])\.devanity([/,}]|$)/;
+const MOVES_INTO = /^(cd|pushd)$/;
 const WHOLE = /\/\.$/;   // `dir/.`: a directory replaced whole, with all it holds (cp -T, a `src/.` copied)
 const lastName = (target) => String(target).replace(/\/+$/, '').split('/').pop();
 function writtenPaths(command, cwd) {
@@ -502,6 +505,19 @@ function evaluate(payload, env) {
     // one guarded path blocks the command: past 50 found, the rest are only counted
     let more = 0;
     const written = writtenPaths(command, cwd);
+    // A command run inside `.devanity/`, or one that moves there first, writes there whatever its
+    // targets read as: every write it makes, a `mkdir` included, is held as one there.
+    const inState = root && STATE_PATH.test(rules.relPath(root, cwd) || '');
+    const intoState = rules.shellCommands(command).commands.some((c) => MOVES_INTO.test(String((c.words[c.at] || {}).value || ''))
+      && c.words.slice(c.at + 1).some((w) => STATE_PATH.test(String(w.value || ''))));
+    const mkdirs = rules.shellCommands(command).commands.some((c) => String((c.words[c.at] || {}).value || '') === 'mkdir');
+    // a brace list the shell expands into `.devanity` (`{.devanity,.}/x`) reads as a literal path here
+    const braced = written.some((w) => /\{[^}]*\.devanity/.test(w.path));
+    if ((inState || intoState || braced) && (written.length || mkdirs)) {
+      const rule = { tier: 'high-risk', glob: '.devanity/**', builtin: true };
+      const event = { tool, path: '.devanity/', rule: { glob: rule.glob, tier: rule.tier } };
+      findings.push({ message: pathMessage(tool, '.devanity/', rule, command.slice(0, 120), null), event });
+    }
     // one trace per call, its list capped: a flood of targets never costs the hook budget or the ledger more
     const unresolved = written.filter((w) => !w.certain).map((w) => w.path);
     if (unresolved.length) ledger.append(root, 'events', { kind: 'unresolved_write', count: unresolved.length, paths: unresolved.slice(0, 20) }, sid);
