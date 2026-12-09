@@ -97,10 +97,17 @@ function directory(kind, item) {
 }
 
 // The facts no high-risk entry of the map already covers: those are the map's, and owe what it says.
-// A directory is asked as a file would be under it: an entry written `dir/**` covers it, one that
-// names only some of its files does not, and the directory then owes on its own.
-const asked = (f) => (f.directory ? (f.path === '.' ? '_' : `${f.path}/_`) : f.path);
-const outsideHighRisk = (rules, facts) => facts.filter((f) => rulesMod.ruleFor(rules, asked(f)).tier !== 'high-risk');
+// A directory is the map's only when one high-risk entry covers all of it: the entry that answers
+// for a file under it must hold everything under it. An entry that names only some of its files
+// leaves the directory owing on its own.
+function covered(rules, f) {
+  if (!f.directory) return rulesMod.ruleFor(rules, f.path).tier === 'high-risk';
+  const root = f.path === '.';
+  const rule = rulesMod.ruleFor(rules, root ? '_' : `${f.path}/_`);
+  if (rule.tier !== 'high-risk') return false;
+  return rule.glob === null || rulesMod.globWithin(root ? '**' : `${f.path}/**`, rule.glob);
+}
+const outsideHighRisk = (rules, facts) => facts.filter((f) => !covered(rules, f));
 
 // Each fact short, so that five of them stay a line.
 const describe = (fact) => (fact.name === null
