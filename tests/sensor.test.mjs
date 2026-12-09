@@ -146,6 +146,20 @@ describe('C2, Stop oracle: a surface the sensor names owes a probe', () => {
     assert.equal(left({ paths: { '**': { tier: 'high-risk' } } }), 0);
     assert.equal(left({ defaults: { tier: 'high-risk' } }), 0);
     assert.equal(left({ defaults: { tier: 'high-risk' }, paths: { '_': { tier: 'normal' } } }), 1, 'the entry that answers is not high-risk');
+    assert.equal(left({ defaults: { tier: 'high-risk' }, paths: { 'admin/**': { tier: 'normal' } } }), 1, 'part of it is given to another tier');
+  });
+
+  test('a directory part of which another tier takes back is not the map\'s', () => {
+    const { outsideHighRisk } = require(join(root, 'plugin', 'hooks', 'devanity-sensor.js'));
+    const { parseRules } = require(join(root, 'plugin', 'hooks', 'devanity-rules.js'));
+    const at = (path) => ({ kind: 'directory outside every boundary', name: null, path, directory: true });
+    const left = (paths, path) => outsideHighRisk(parseRules(JSON.stringify({ version: 1, paths })).rules, [at(path)]).length;
+    const risky = { tier: 'high-risk' };
+    assert.equal(left({ 'vault/**': risky, 'vault/*.js': { tier: 'normal' } }, 'vault'), 1);
+    assert.equal(left({ 'vault/**': risky, '**/*.test.mjs': { tier: 'trivial' } }, 'vault'), 1);
+    assert.equal(left({ 'vault/**': risky, 'vault/docs/**': { tier: 'normal' } }, 'vault'), 1);
+    assert.equal(left({ 'vault/**': risky, 'vault/docs/**': { tier: 'normal' } }, 'vault/keys'), 0, 'the other tier is beside it');
+    assert.equal(left({ 'vault/**': risky, 'vault/keys/**': risky, 'src/**': { tier: 'normal' } }, 'vault/keys'), 0);
   });
 
   test('a directory that does not read as a place makes the whole answer unavailable', async () => {

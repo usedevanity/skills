@@ -98,14 +98,17 @@ function directory(kind, item) {
 
 // The facts no high-risk entry of the map already covers: those are the map's, and owe what it says.
 // A directory is the map's only when one high-risk entry covers all of it: the entry that answers
-// for a file under it must hold everything under it. An entry that names only some of its files
-// leaves the directory owing on its own.
+// for a file under it must hold everything under it, and no entry of another tier may reach under
+// it. An entry that names only some of its files, or a carve-out, leaves the directory owing on its
+// own. Where the globs cannot be followed the directory owes: listed twice is cheap, dropped is not.
 function covered(rules, f) {
   if (!f.directory) return rulesMod.ruleFor(rules, f.path).tier === 'high-risk';
   const root = f.path === '.';
+  const all = root ? '**' : `${f.path}/**`;
   const rule = rulesMod.ruleFor(rules, root ? '_' : `${f.path}/_`);
   if (rule.tier !== 'high-risk') return false;
-  return rule.glob === null || rulesMod.globWithin(root ? '**' : `${f.path}/**`, rule.glob);
+  if (rule.glob !== null && !rulesMod.globWithin(all, rule.glob)) return false;
+  return !rules.paths.some((p) => (p.rule.tier || rules.defaults.tier) !== 'high-risk' && rulesMod.globsMeet(all, p.glob));
 }
 const outsideHighRisk = (rules, facts) => facts.filter((f) => !covered(rules, f));
 
