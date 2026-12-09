@@ -194,6 +194,31 @@ describe('C3, the two declarations read against each other', () => {
     assert.deepEqual(read(plain).unbounded.map((u) => u.glob), ['src[1]/**.md']);
   });
 
+  // The third verification (2026-12-09).
+  test('a glob the comparison cannot follow is never read as covering: what it may name is said undetermined, never "none"', () => {
+    const d = repo({ 'devanity.rules.json': map({ 'src/c*x/**.js': { tier: 'high-risk' }, '*z*z*z/**': { core: true } }), 'balance.json': { boundaries: [{ from: 'src/cli', only: [] }, { from: 'tools', only: [] }] } });
+    const said = read(d);
+    assert.deepEqual([said.unowned, said.unbounded], [[], []]);
+    assert.deepEqual(said.undetermined, { places: ['src/cli', 'tools'], paths: ['src/c*x/**.js', '*z*z*z/**'] });
+    const text = run(d).out;
+    assert.match(text, /boundary not told by a glob that is not compared \(2\):\n  src\/cli\n  tools/);
+    assert.match(text, /boundary with no path of the map: none for certain/);
+    assert.doesNotMatch(text, /boundary with no path of the map: none\n/);
+    // a literal start that rules the place out is still a "no"
+    const apart = repo({ 'devanity.rules.json': map({ 'lib/**.js': { tier: 'high-risk' } }), 'balance.json': { boundaries: [{ from: 'src', only: [] }] } });
+    const a = read(apart);
+    assert.deepEqual([a.unowned, a.unbounded.map((u) => u.glob), a.undetermined], [['src'], ['lib/**.js'], { places: [], paths: [] }]);
+  });
+
+  test('the time is bounded inside one place too: many slow keys against one long place stop with nothing named', () => {
+    const paths = {}; for (let i = 0; i < 60000; i++) paths[`*a*c/${i}`] = {};
+    const d = repo({ 'devanity.rules.json': map(paths), 'balance.json': { boundaries: [{ from: 'a'.repeat(399), only: [] }] } });
+    const t = Date.now();
+    const said = read(d);
+    assert.ok(Date.now() - t < 8000, `took ${Date.now() - t} ms`);
+    assert.ok(said.compared === false || Date.now() - t < 5000, JSON.stringify(said).slice(0, 200));
+  });
+
   test('a large valid map still loads for every hook: only this script declines to read one past its size', () => {
     const rulesMod = createRequire(import.meta.url)(join(root, 'plugin', 'hooks', 'devanity-rules.js'));
     const paths = {}; for (let i = 0; i < 60000; i++) paths[`some/long/directory/name/number${i}/and/more/of/the/path/to/make/it/big/**`] = { tier: 'high-risk' };
