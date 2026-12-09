@@ -195,6 +195,15 @@ describe('rules: matching', () => {
     assert.ok(Date.now() - t < 500, `${Date.now() - t} ms`);
   });
 
+  test('a glob is matched about as fast as the expression it spells', () => {
+    const t = Date.now();
+    for (const [g, s] of [['**/src/**/*.test.js', 'packages/foo/src/lib/deep/dir/thing.test.js'], [`**/a*/b?/**/c*d*e*f*/**/*.js${'x'.repeat(20)}`, `${'a1/b2/'.repeat(5)}cdef/z.jsx`], ['billing/**', 'src/a/b/c.js']]) {
+      const re = rules.globToRegExp(g);
+      for (let i = 0; i < 100000; i++) re.test(s);
+    }
+    assert.ok(Date.now() - t < 1500, `${Date.now() - t} ms`);
+  });
+
   test('the matcher answers as the glob read as a regular expression, on every glob and path', () => {
     const old = (glob) => {
       let re = '';
@@ -214,6 +223,12 @@ describe('rules: matching', () => {
     for (let n = 0; n < 20000; n++) {
       const g = Array.from({ length: 1 + rnd(6) }, () => G[rnd(G.length)]).join('');
       const s = Array.from({ length: rnd(7) }, () => S[rnd(S.length)]).join('');
+      assert.equal(rules.globToRegExp(g).test(s), old(g).test(s), JSON.stringify([g, s]));
+    }
+    // past thirty places the walk is the general one
+    for (let n = 0; n < 3000; n++) {
+      const g = Array.from({ length: 28 + rnd(14) }, () => ['a', '/', '?', '*', 'b'][rnd(5)]).join('').replace(/\*{3,}/g, '**');
+      const s = Array.from({ length: 20 + rnd(20) }, () => S[rnd(4)]).join('');
       assert.equal(rules.globToRegExp(g).test(s), old(g).test(s), JSON.stringify([g, s]));
     }
   });

@@ -322,6 +322,15 @@ describe('the axis of a [DECIDE] is resolved against the map when it is rendered
     assert.ok(Date.now() - t < 600, `${Date.now() - t} ms`);
   });
 
+  test('a key holding any character keeps its own pairs: the ranking is the same before and after other maps', () => {
+    const rank = (first) => spawnSync(process.execPath, ['-e', `const r = require(${JSON.stringify(join(hooksDir, 'devanity-rules.js'))});
+      for (const keys of ${JSON.stringify(first)}) r.keysNamed(keys, 'x');
+      process.stdout.write(JSON.stringify(r.keysNamed(['x\\0*', 'q.x'], 'x')));`], { encoding: 'utf8' }).stdout;
+    const cold = rank([]);
+    assert.ok(cold.length > 2, cold);
+    assert.equal(rank([['q.x\0x', '*']]), cold);
+  });
+
   test('the narrower key comes first whatever the file order, and a covering key before one that only carries the word', () => {
     const k = rulesMod.keysNamed;
     const seen = k(['a/b/*', '*/b/c.ts', 'a/**/*/**', '*/*/c.ts'], 'a/b/c.ts');

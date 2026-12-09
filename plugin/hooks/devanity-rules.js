@@ -71,7 +71,55 @@ function globToRegExp(glob) {
     } else if (c === '?') { re += '[^/]'; toks.push({ k: 'Q' }); }
     else { re += '.+^${}()|[]\\'.includes(c) ? '\\' + c : c; toks.push({ k: 'L', c }); }
   }
-  return { source: `^${re}$`, test: (s) => globMatch(toks, String(s)) };
+  return { source: `^${re}$`, test: matcher(toks) };
+}
+// The fastest walk that answers the same: a glob with no wildcard is the string itself; else its
+// literal head and tail are checked first, and up to 30 places are walked as bits of one number.
+function matcher(toks) {
+  const m = toks.length;
+  if (toks.every((t) => t.k === 'L')) { const lit = toks.map((t) => t.c).join(''); return (s) => String(s) === lit; }
+  let h = 0; while (toks[h].k === 'L') h++;
+  let t = m; while (toks[t - 1].k === 'L') t--;
+  const head = toks.slice(0, h).map((x) => x.c).join('');
+  const tail = toks.slice(t).map((x) => x.c).join('');
+  const walk = m <= 30 ? bitWalk(toks) : (s) => globMatch(toks, s);
+  return (v) => { const s = String(v); return s.length >= head.length + tail.length && s.startsWith(head) && s.endsWith(tail) && walk(s); };
+}
+function bitWalk(toks) {
+  const m = toks.length;
+  const lit = new Map();
+  let q = 0; let star = 0; let any = 0; let dirs = 0;
+  toks.forEach((t, p) => {
+    const b = 1 << p;
+    if (t.k === 'L') lit.set(t.c, (lit.get(t.c) || 0) | b);
+    else if (t.k === 'Q') q |= b;
+    else if (t.k === 'S') star |= b;
+    else if (t.k === 'A') any |= b;
+    else dirs |= b;
+  });
+  const skip = star | any | dirs;
+  const end = 1 << m;
+  const ascii = new Int32Array(128);
+  for (const [c, b] of lit) if (c.charCodeAt(0) < 128) ascii[c.charCodeAt(0)] = b;
+  // Places before a wildcard that matches nothing reach the place after it; a `**/` at p also enters its inside.
+  const close = (pl) => { for (;;) { const add = (pl & skip) << 1; if (!(add & ~pl)) return pl; pl |= add; } };
+  return (s) => {
+    let pl = close(1);
+    let ins = pl & dirs;
+    for (let i = 0; i < s.length; i++) {
+      const code = s.charCodeAt(i);
+      const lineEnd = code === 10 || code === 13 || code === 0x2028 || code === 0x2029;
+      let np = (pl & (code < 128 ? ascii[code] : (lit.get(s[i]) || 0))) << 1;
+      if (code !== 47) np |= ((pl & q) << 1) | (pl & star);
+      if (!lineEnd) np |= pl & any;
+      const kept = lineEnd ? 0 : ins;
+      if (code === 47) np |= ins << 1;
+      if (!np && !kept) return false;
+      pl = close(np);
+      ins = kept | (pl & dirs);
+    }
+    return (pl & end) !== 0;
+  };
 }
 // States 0..m are the places before each token; m+1+p is inside the `.*` of a `**/` at p.
 function globMatch(toks, s) {
@@ -852,11 +900,15 @@ const HITS_RANKED = 50;
 // Whether one key lies inside another, kept for the process: every name a message carries ranks
 // the same keys against each other, so a pair is walked once.
 const PAIRS_MAX = 20000;
-const pairs = new Map();
+const pairs = new Map();   // a → (b → answer): no joined string, so no key can stand for another pair
+let paired = 0;
 function inside(a, b) {
-  const id = `${a}\0${b}`;
-  let v = pairs.get(id);
-  if (v === undefined) { v = globWithin(a, b); if (pairs.size < PAIRS_MAX) pairs.set(id, v); }
+  const row = pairs.get(a);
+  let v = row && row.get(b);
+  if (v === undefined) {
+    v = globWithin(a, b);
+    if (paired < PAIRS_MAX) { if (row) row.set(b, v); else pairs.set(a, new Map([[b, v]])); paired++; }
+  }
   return v;
 }
 function keysNamed(keys, name, deadline = Infinity) {
