@@ -131,19 +131,21 @@ function commitOf(root, rel) {
   return bounds.split('\n').includes(full) ? SHALLOW : sha;
 }
 
-// Whether a path is a record this module's hooks wrote as it now stands: its content is the one
-// the last `state_write` for that path recorded.
+// Whether a path is a record this module's hooks wrote as it now stands: its content is one a
+// `state_write` for that path recorded.
 function isOwn(root, rel, events) {
   if (!rel.startsWith(`${DIR}/`)) return false;
-  const last = (events || ledger.read(root, 'events')).filter((e) => e.kind === 'state_write' && e.path === rel).pop();
-  if (!last) return false;
+  // Any content a hook wrote there, not only the latest: worktrees share one ledger, and another
+  // session's write of the same record must not make this one foreign.
+  const shas = new Set((events || ledger.read(root, 'events')).filter((e) => e.kind === 'state_write' && e.path === rel).map((e) => e.sha));
+  if (!shas.size) return false;
   try {
     const file = path.join(root, rel);
     const st = fs.lstatSync(file);
-    return st.isFile() && st.size <= BYTES_MAX && sha256(fs.readFileSync(file, 'utf8')) === last.sha;
+    return st.isFile() && st.size <= BYTES_MAX && shas.has(sha256(fs.readFileSync(file, 'utf8')));
   } catch (e) { return false; }
 }
 
 const isState = (rel) => typeof rel === 'string' && (rel === DIR || rel.startsWith(`${DIR}/`));
 
-module.exports = { DIR, KINDS, commitOf, isKey, isOwn, isState, plain, read, write };
+module.exports = { DIR, KINDS, SHALLOW, commitOf, isKey, isOwn, isState, plain, read, write };

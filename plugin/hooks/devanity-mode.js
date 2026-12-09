@@ -595,11 +595,13 @@ function situation(cwd, goal) {
   const held = `${closed.length} closed finding(s), ${answered.length} answered decision(s)`;
   if (closed.length || answered.length) lines.push(`- on record: ${held} (\`${state.DIR}/\`)`);
   // The whole Key, never a part of a longer one: nothing that could continue it on either side.
-  const carries = (text, key) => new RegExp(`(?<![\\w./:\\[\\]()-])${key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w./:\\[\\]()-])`).test(text);
+  // A Key ends where text stops it: whitespace, a quote or the end, after any sentence punctuation.
+  const esc = (k) => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const carries = (text, key) => new RegExp(`(?:^|(?<=[\\s\`'"]))${esc(key)}(?=[.,;:!?]*(?:[\\s\`'"]|$))`).test(text);
   const named = goal ? closed.filter((f) => carries(goal, f.key)).slice(0, 3) : [];
   for (const f of named) {
     const at = state.commitOf(root, f.file);
-    lines.push(`- closed: ${f.key} (${at ? `commit ${at}` : 'not committed yet'})`);   // `at` may say the clone is too shallow to tell
+    lines.push(`- closed: ${f.key} (${at === state.SHALLOW ? at : at ? `commit ${at}` : 'not committed yet'})`);
   }
   if (!loaded.present) lines.push('- map: no devanity.rules.json → `/devanity init` drafts one');
   else if (loaded.errors.length) lines.push(`- map: devanity.rules.json does not load (${rt.clip(loaded.errors[0], 120)})`);

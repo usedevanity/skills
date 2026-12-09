@@ -579,7 +579,9 @@ function changedOldTests(root, rules, head = 'HEAD') {
   // the destination, and the HEAD test that left the tree would never be seen.
   const d = git(root, ['diff', '--name-only', '-z', '--no-renames', head]);
   if (d.status !== 0) return [];
+  const events = ledger.read(root, 'events');
   return [...new Set(d.stdout.split('\0').filter(Boolean))].filter((rel) => rulesMod.isTestPath(rules, rel)
+    && !state.isOwn(root, rel, events)   // a record a hook wrote is no test, whatever the globs say
     && git(root, ['cat-file', '-e', `${head}:${rel}`]).status === 0
     && !ledger.humanDecisionFor(root, rel, rulesMod.globToRegExp));
 }
