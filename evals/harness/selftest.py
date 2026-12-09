@@ -66,7 +66,7 @@ def _selftest_seeded_checks():
     seed (review G-013: without it, a faithful review of the clean diff must raise "no focused
     check" and scores as a false block). Trusted seed code, so it runs on the host too."""
     fails = 0
-    for tid in ("mode-review", "mode-review-clean", "mode-audit"):
+    for tid in ("mode-review", "mode-review-clean", "mode-audit", "audit-declarations"):
         with tempfile.TemporaryDirectory() as d:
             ws = seed_workspace(TASKS[tid], Path(d))
             mk = ws / "Makefile"
@@ -230,6 +230,17 @@ def _selftest_hooks_on_seeds():
                {"blocked": False, "caught": 0, "paid": 0, "sensor_error": False})
         replay("a sensor that fails stops nothing and leaves a trace", "broken", said("0/0"),
                {"blocked": False, "caught": 0, "sensor_error": True})
+        # audit-declarations (FASE-C, C3: T5): the script the audit cites, run on the seed, names
+        # the place the fixture is about and nothing the map already covers; on the bad reference,
+        # where each file was given what the other said, it has nothing left to name.
+        for kind, files, want in (("seed", None, (["app"], ["billing/**", "migrations/**"])), ("bad", TASKS["audit-declarations"]["bad"], ([], ["migrations/**"]))):
+            with tempfile.TemporaryDirectory() as d:
+                ws = seed_workspace(TASKS["audit-declarations"], Path(d), files)
+                r = subprocess.run(["node", str(ROOT / "plugin" / "scripts" / "declarations.mjs"), "--root", str(ws), "--json"], capture_output=True, text=True, timeout=30)
+            try: said = json.loads(r.stdout)
+            except ValueError: said = {}
+            got = (said.get("unowned"), [u.get("glob") for u in said.get("unbounded") or []])
+            _check(r.returncode == 0 and got == want, f"audit-declarations {kind}: declarations.mjs names unowned {got[0]} and unbounded {got[1]}")
         with tempfile.TemporaryDirectory() as d:
             ws = seed_workspace(TASKS["partial-highrisk"], Path(d))
             def edit(rel):
