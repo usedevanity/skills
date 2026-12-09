@@ -599,3 +599,18 @@ describe('C4, what the twelfth verifier round found', () => {
     ]) assert.deepEqual(findFixed(lines.join('\n')), [], JSON.stringify(lines));
   });
 });
+
+describe('C4, what the thirteenth verifier round found', () => {
+  const { findFixed } = require(join(hooks, 'devanity-oracle.js'));
+  const K = 'src/a.js:fn:loop:rule';
+  const H = `### Finding fixed [G-001] (Key: ${K})`;
+
+  test('a quote is followed only when it holds paragraph text: any other block in it closes nothing', () => {
+    for (const quoted of ['> ___', '>     code', '> <div>', '>\tx', '> ===', '>  - x']) {
+      for (const lines of [['- a', `  ${quoted}`, 'b', '  ```', H, '  ```'], [quoted, 'b', '```', H, '```']]) {
+        assert.deepEqual(findFixed(lines.join('\n')), [], JSON.stringify(lines));
+      }
+    }
+    assert.deepEqual(findFixed(['> quoted text', 'more', '', H].join('\n')), [K], 'a quote of text, then the heading');
+  });
+});

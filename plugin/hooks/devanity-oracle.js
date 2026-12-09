@@ -199,7 +199,9 @@ function findFixed(text) {
     else if (BREAK.test(rest)) { para = false; continue; }
     else if (rest.startsWith('>')) {
       // A quote is followed only as a paragraph of text: any other block in it is a reading not followed.
-      if (/^>[ \t]*(?:$|`{3}|~{3}|[-*+>#]|\d{1,9}[.)])/.test(rest)) return [];
+      const q = rest.slice(1); const c = q.startsWith(' ') ? q.slice(1) : q;
+      const block = /^[ \t]/.test(c) || BLANK.test(c) || FENCE_RUN.test(c) || LIST_ITEM.test(c) || c.startsWith('>') || /^#{1,6}([ \t]|$)/.test(c);
+      if (block || BREAK.test(c) || HTML_START.test(c) || SETEXT.test(c)) return [];
       para = true; continue;
     } else if (starts) {
       const gap = li[2].length;
