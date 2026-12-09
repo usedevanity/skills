@@ -320,6 +320,37 @@ describe('C4, what the fifth verifier round found', () => {
     const shallow = fresh('shallow');
     git(temp, 'clone', '-q', '--depth', '1', `file://${d}`, shallow);
     const r = await say(shallow, `/devanity fix ${KEY}`);
-    assert.ok(r.stdout.includes(`- closed: ${KEY} (commit not in this shallow clone)`), r.stdout);
+    assert.ok(r.stdout.includes(`- closed: ${KEY} (not in this shallow clone)`), r.stdout);
+  });
+});
+
+describe('C4, what the sixth verifier round found', () => {
+  test('a record a hook wrote stays its own in every worktree that shares the ledger, and is never an old test changed', async () => {
+    const d = repo();
+    assert.equal((await stop(d, fixedReport(`### Finding fixed [G-001] (Key: ${KEY})`))).stdout, '');
+    const rel = state.read(d, 'closed')[0].file;
+    // another session's write of the same record, with other content, is the latest in the shared ledger
+    ledgerMod.append(d, 'events', { kind: 'state_write', path: rel, sha: 'f'.repeat(64) }, 's2');
+    assert.ok(state.isOwn(d, rel), 'a content any hook wrote is the hook\'s');
+    // a map whose test globs cover the record: the hook rewriting its committed record changes no verdict
+    const e = repo();
+    write(e, 'devanity.rules.json', JSON.stringify({ ...MAP, tests: ['*.test.js', '*.json'] }, null, 2) + '\n');
+    await stop(e, fixedReport(`### Finding fixed [G-001] (Key: ${KEY})`));
+    commitAll(e, 'closed once');
+    write(e, 'mod.js', 'module.exports = (a, b) => a - b;\n'); commitAll(e, 'regressed');
+    write(e, 'mod.js', 'module.exports = (a, b) => b + a;\n');
+    const again = await stop(e, fixedReport(`### Finding fixed [G-002] (Key: ${KEY})`));
+    assert.equal(again.stdout, '', again.stdout);
+  });
+
+  test('a Key is whole only where text around it stops it: a longer Key is not the closed one', async () => {
+    const d = repo();
+    await stop(d, fixedReport(`### Finding fixed [G-001] (Key: ${KEY})`));
+    for (const goal of [`${KEY}+edge`, `${KEY}#2`, `${KEY}=x`, `+${KEY}`, `@${KEY}`]) {
+      assert.ok(!(await say(d, `/devanity fix ${goal}`)).stdout.includes('- closed:'), goal);
+    }
+    for (const goal of [`${KEY}.`, `\`${KEY}\``, `"${KEY}", then the rest`]) {
+      assert.ok((await say(d, `/devanity fix ${goal}`)).stdout.includes(`- closed: ${KEY}`), goal);
+    }
   });
 });
