@@ -1,5 +1,5 @@
 // Phase C, slice C2 (docs/evolution/FASE-C.md): the sensor picks the rung. When Balance's `compare`
-// is built, the surface a change opens (a new dependency) is read from it: the Stop oracle makes the
+// is built, the surface a change opens (a new dependency, listener or entry point) is read from it: the Stop oracle makes the
 // change owe a probe, the situation names it, and with no sensor, or a broken one, nothing changes
 // and nothing stops. node:test, no dependencies; the compare is a stand-in script.
 import { test, describe, before, after } from 'node:test';
@@ -91,6 +91,28 @@ describe('C2, Stop oracle: a surface the sensor names owes a probe', () => {
     const r = await stop(d, sensed(compare(body)), '0/0');
     assert.match(r.stdout, /NOT_VERIFIED: no probe on a new surface \(listener listen in src\/server\.js\)/, r.stdout);
     assert.equal(events(d, 'false_ready').length, 1);
+  });
+
+  test('a command or an export a manifest declares is a surface too, a pattern subpath included', async () => {
+    const d = repo();
+    const added = [
+      { label: 'command', path: 'package.json', name: 'acme' },
+      { label: 'export', path: 'packages/a/package.json', name: './features/*' },
+      { label: 'export', path: 'packages/a/package.json', name: '.' },
+    ];
+    const r = await stop(d, sensed(compare(JSON.stringify({ deltas: [delta('software.surface.entry-points', added)] }))), '0/0');
+    const want = 'entry point acme in package.json, entry point ./features/* in packages/a/package.json, entry point . in packages/a/package.json';
+    assert.ok(r.stdout.includes(`NOT_VERIFIED: no probe on a new surface (${want})`), r.stdout);
+    assert.equal(events(d, 'false_ready').length, 1);
+  });
+
+  test('a star reads in a name and never in a place', async () => {
+    const d = repo();
+    const body = JSON.stringify({ deltas: [delta('software.surface.entry-points', [{ label: 'export', path: 'packages/*/package.json', name: '.' }])] });
+    const r = await stop(d, sensed(compare(body)), '0/0');
+    assert.doesNotMatch(r.stdout, /new surface/, r.stdout);
+    assert.equal(events(d, 'sensor_error').length, 1);
+    assert.equal(events(d, 'false_ready').length, 0);
   });
 
   test('with probes run, the same change ends as before', async () => {

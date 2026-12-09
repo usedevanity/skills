@@ -16,7 +16,11 @@ const rulesMod = require('./devanity-rules');
 
 // The facts that count as the high-risk class (decision C-6): a closed list, each item entering with
 // the replay that justifies it. The label is how a fact reads in a status line.
-const SURFACES = { 'software.surface.dependencies': 'dependency', 'software.surface.listeners': 'listener' };
+const SURFACES = {
+  'software.surface.dependencies': 'dependency',
+  'software.surface.listeners': 'listener',
+  'software.surface.entry-points': 'entry point',
+};
 const MAX_OUTPUT = 16 * 1024 * 1024;
 
 const str = (v) => (typeof v === 'string' && v ? v : null);
@@ -36,6 +40,8 @@ function locate(env) {
 // not read makes the whole answer unavailable: half an answer would hide the other half.
 // deferred: a path with a letter outside ASCII makes the sensor unavailable; revisit when one is met.
 const NAME = /^[A-Za-z0-9@._~+/-]{1,200}$/;
+// A name may also hold the star of a pattern an export is written with (`./features/*`); a place never.
+const WRITTEN = /^[A-Za-z0-9@._~+/*-]{1,200}$/;
 function place(p) {
   if (typeof p !== 'string' || !NAME.test(p) || p.startsWith('/') || p.includes('\\')) return null;
   return p.split('/').some((part) => part === '' || part === '.' || part === '..') ? null : p;
@@ -68,7 +74,7 @@ function read(at, root, base, env, timeoutMs) {
     if (!kind) continue;
     if (!Array.isArray(d.added)) return { sensor: 'unavailable', why: 'a counted indicator holds no list of what was added' };
     for (const item of d.added) {
-      const reads = item && typeof item.name === 'string' && NAME.test(item.name) && place(item.path);
+      const reads = item && typeof item.name === 'string' && WRITTEN.test(item.name) && place(item.path);
       const fact = reads ? { kind, name: item.name, path: item.path } : null;
       if (!fact) return { sensor: 'unavailable', why: 'a fact does not read as a name in a place of the repository' };
       added.push(fact);
