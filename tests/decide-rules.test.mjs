@@ -245,6 +245,29 @@ describe('the axis of a [DECIDE] is resolved against the map when it is rendered
     assert.deepEqual([ev.id, ev.named, ev.keys], ['G-001', 'catalog', ['packages/core/src/modules/catalog/**']]);
   });
 
+  // The third verification (2026-12-09).
+  test('a map of keys carrying many `**` never holds the stop: every refused block is named in time', async () => {
+    const paths = {}; for (let i = 0; i < 50; i++) paths[`**/a/**/a/**/a/**/${'a/'.repeat(20)}z${i}/z`] = { tier: 'normal' };
+    const d = repo({ version: 1, paths });
+    const msg = Array.from({ length: 20 }, (_, i) => decideBlock('blocking', `G-${String(i + 1).padStart(3, '0')}`, `Q ${i}?`, { axis: `z × s${i}`, rule: `rule ${i}` })).join('\n\n');
+    const t = Date.now();
+    const r = await run(ORACLE, { input: stopPayload(d, msg), cwd: d, timeoutMs: 15000 });
+    assert.equal(r.code, 0, `killed after ${Date.now() - t} ms`);
+    assert.ok(Date.now() - t < 5000, `${Date.now() - t} ms`);
+    const { reason } = JSON.parse(r.stdout);
+    for (const id of ['G-001', 'G-020']) assert.ok(reason.includes(id), id);
+  });
+
+  test('where the former reading of an axis is a key, it is the key, whatever the new reading finds', async () => {
+    for (const [paths, axis, area] of [[{ '`billing/**`': {}, 'billing/**': {} }, '`billing/**` × rounding', '`billing/**`'], [{ ma: {}, 'max/**': {} }, 'max/** × rounding', 'ma']]) {
+      const d = repo({ version: 1, paths });
+      const r = await run(ORACLE, { input: stopPayload(d, decideBlock('blocking', 'G-001', 'Round?', { axis })), cwd: d });
+      assert.equal(r.stdout, '', `${axis}: ${r.stdout}`);
+      const ans = await run(MODE, { input: prompt(d, '/devanity decide G-001 prorate'), cwd: d });
+      assert.ok(ans.stdout.includes(`under ${area}`), `${axis}: ${ans.stdout}`);
+    }
+  });
+
   test('the narrower key comes first whatever the file order, and a covering key before one that only carries the word', () => {
     const k = rulesMod.keysNamed;
     const seen = k(['a/b/*', '*/b/c.ts', 'a/**/*/**', '*/*/c.ts'], 'a/b/c.ts');
