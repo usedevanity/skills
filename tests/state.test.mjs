@@ -558,9 +558,14 @@ describe('C4, what the eleventh verifier round found', () => {
   });
 
   test('a message whose structure the reading does not follow closes nothing', () => {
-    for (const lines of [['-', '   ~~~', H], ['* * * x', '```', H], ['> ```', H], ['text', '- ', H], ['- x', '\t```', H]]) {
+    for (const lines of [['-', '   ~~~', H], ['* * * x', '```', H], ['> ```', H], ['text', '- ', H], ['- x', '\t```', H], ['- \ttext', '  ```', H, '```'], ['1. \ttext', '   ```', H]]) {
       assert.deepEqual(findFixed(lines.join('\n')), [], JSON.stringify(lines));
     }
+  });
+
+  test('a lone carriage return ends a line, as in CommonMark', () => {
+    assert.deepEqual(findFixed(`x\r\`\`\`\n${H}\n\`\`\``), []);
+    assert.deepEqual(findFixed(`\`\`\`\r\nx\r\n\`\`\`\r\n${H}`), [K], 'CRLF still reads as one ending');
   });
 
   test('the guard holds `builtin --` and `command --` before a `cd` into `.devanity`', async () => {
