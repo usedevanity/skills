@@ -124,7 +124,11 @@ const SHALLOW = 'not in this shallow clone';
 function commitOf(root, rel) {
   // A record HEAD does not hold is not committed, whatever commit once added that path.
   if (spawnSync('git', ['cat-file', '-e', `HEAD:${rel}`], { cwd: root, encoding: 'utf8', timeout: 3000 }).status !== 0) return null;
-  const r = spawnSync('git', ['log', '-1', '--format=%H %h', '--diff-filter=A', '--', rel], { cwd: root, encoding: 'utf8', timeout: 3000 });
+  // A record a merge brought is found on the first-parent line, where the merge itself added it.
+  const added = (more) => spawnSync('git', ['log', '-1', '--format=%H %h', '--diff-filter=A', ...more, '--', rel],
+    { cwd: root, encoding: 'utf8', timeout: 3000 });
+  let r = added([]);
+  if (r.status === 0 && !r.stdout.trim()) r = added(['-m', '--first-parent']);
   const [full, sha] = r.status === 0 ? r.stdout.trim().split(' ') : [];
   if (!/^[0-9a-f]{4,64}$/.test(sha || '')) return null;
   const file = spawnSync('git', ['rev-parse', '--git-path', 'shallow'], { cwd: root, encoding: 'utf8', timeout: 3000 }).stdout.trim();

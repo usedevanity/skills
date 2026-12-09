@@ -460,7 +460,8 @@ describe('C4, what the ninth verifier round found', () => {
   test('a fence opened in a list item hides what it quotes, and the heading after it closes', async () => {
     for (const marker of ['-', '1.']) {
       const d = repo();
-      const msg = [`${marker} \`\`\``, '  ### Finding fixed [G-9] (Key: src/q.js:fn:loop:quoted)', '  ```', '', `### Finding fixed [G-1] (Key: ${KEY})`, '', fixedReport('')].join('\n');
+      const pad = ' '.repeat(marker.length + 1);   // the item's text begins past its marker
+      const msg = [`${marker} \`\`\``, `${pad}### Finding fixed [G-9] (Key: src/q.js:fn:loop:quoted)`, `${pad}\`\`\``, '', `### Finding fixed [G-1] (Key: ${KEY})`, '', fixedReport('')].join('\n');
       assert.equal((await stop(d, msg)).stdout, '');
       assert.deepEqual(state.read(d, 'closed').map((r) => r.key), [KEY], marker);
     }
@@ -473,5 +474,62 @@ describe('C4, what the ninth verifier round found', () => {
     heads.splice(1, 0, heads.pop());
     assert.equal((await stop(d, `${heads.join('\n')}\n${fixedReport('')}`)).stdout, '');
     assert.equal(state.read(d, 'closed').length, 10);
+  });
+});
+
+describe('C4, what the tenth verifier round found', () => {
+  const { findFixed } = require(join(hooks, 'devanity-oracle.js'));
+
+  test('a fence is closed only by a line CommonMark closes it with: a tab or a no-break space is no margin', () => {
+    const head = '### Finding fixed [G-001] (Key: src/a.js:fn:loop:rule)';
+    for (const closer of ['\t```', '  \t```', ' ```', '\t~~~']) {
+      const fence = closer.includes('~') ? '~~~' : '```';
+      assert.deepEqual(findFixed(`${fence}\nx\n${closer}\n${head}\n${fence}`), [], JSON.stringify(closer));
+    }
+    assert.deepEqual(findFixed(`\`\`\`\nx\n   \`\`\`\n${head}`), ['src/a.js:fn:loop:rule'], 'three spaces still close');
+  });
+
+  test('a list item ends where a line less indented than its text begins: a fence it held ends with it', () => {
+    const head = '### Finding fixed [G-001] (Key: src/a.js:fn:loop:rule)';
+    assert.deepEqual(findFixed(`- \`\`\`\n  x\n\`\`\`\n${head}\n\`\`\``), [], 'the margin ``` opens a new fence');
+    assert.deepEqual(findFixed(`- \`\`\`\n  x\ntext\n${head}`), ['src/a.js:fn:loop:rule'], 'text at the margin ends the item and its fence');
+  });
+
+  test('a forged record committed this session is named even when the tree holds the hook\'s bytes again', async () => {
+    const d = repo();
+    const env = cleanEnv({ DEVANITY_GUARDS: 'enforce' });
+    await run(GUARD, d, { hook_event_name: 'PreToolUse', session_id: 's1', cwd: d, tool_name: 'Read', tool_input: { file_path: join(d, 'mod.js') } }, env);
+    await stop(d, fixedReport(`### Finding fixed [G-001] (Key: ${KEY})`), {}, env);
+    const rel = `.devanity/closed/${readdirSync(join(d, '.devanity', 'closed'))[0]}`;
+    const own = readFileSync(join(d, rel), 'utf8');
+    writeFileSync(join(d, rel), own.replace(/"closed": "[^"]*"/, '"closed": "2001-01-01T00:00:00.000Z"'));
+    commitAll(d, 'forged');
+    writeFileSync(join(d, rel), own);
+    const r = await run(ORACLE, d, { hook_event_name: 'Stop', session_id: 's1', cwd: d, transcript_path: join(d, 'nope.jsonl'), stop_hook_active: false, last_assistant_message: 'Nothing more.' }, env);
+    assert.ok(r.stdout.includes(rel), r.stdout);
+  });
+
+  test('a record a merge commit brought is named by that commit', async () => {
+    const d = repo();
+    await stop(d, fixedReport(`### Finding fixed [G-001] (Key: ${KEY})`));
+    assert.equal(state.read(d, 'closed').length, 1);
+    git(d, 'add', 'mod.js', 'mod.test.js'); git(d, '-c', 'user.email=a@b', '-c', 'user.name=a', 'commit', '-qm', 'fix');
+    const main = git(d, 'rev-parse', '--abbrev-ref', 'HEAD').stdout.trim();
+    git(d, 'checkout', '-qb', 'side'); write(d, 'side.txt', 'x\n'); git(d, 'add', 'side.txt'); git(d, '-c', 'user.email=a@b', '-c', 'user.name=a', 'commit', '-qm', 'side');
+    git(d, 'checkout', '-q', main);
+    git(d, '-c', 'user.email=a@b', '-c', 'user.name=a', 'merge', '-q', '--no-ff', '--no-commit', 'side');
+    git(d, 'add', '.devanity'); git(d, '-c', 'user.email=a@b', '-c', 'user.name=a', 'commit', '-qm', 'merge with record');
+    const sha = git(d, 'rev-parse', '--short', 'HEAD').stdout.trim();
+    const sit = await say(d, `/devanity fix ${KEY}`);
+    assert.ok(sit.stdout.includes(`- closed: ${KEY} (commit ${sha})`), sit.stdout);
+  });
+
+  test('the guard holds `builtin cd` into `.devanity` as it holds `cd`', async () => {
+    const d = repo();
+    const env = cleanEnv({ DEVANITY_GUARDS: 'enforce' });
+    for (const command of ['builtin cd .devanity && echo x > closed/a.json', 'builtin pushd .devanity && echo x > a.json']) {
+      const g = await run(GUARD, d, { hook_event_name: 'PreToolUse', session_id: 's1', cwd: d, tool_name: 'Bash', tool_input: { command } }, env);
+      assert.equal(g.code, 2, command);
+    }
   });
 });
