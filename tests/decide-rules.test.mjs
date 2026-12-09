@@ -133,21 +133,21 @@ describe('an answer is a rule: it is written into the map as a principle of its 
 // rule never stays out of the map because the area was named by a nickname.
 describe('the axis of a [DECIDE] is resolved against the map when it is rendered', () => {
   const rulesMod = require(join(hooksDir, 'devanity-rules.js'));
-  const WIDE = { version: 1, paths: { 'packages/core/src/modules/catalog/**': { tier: 'high-risk' }, 'src/index/**': { tier: 'normal' }, 'billing/**': { tier: 'high-risk' } } };
+  const WIDE = { version: 1, paths: { 'packages/core/src/modules/orders/**': { tier: 'high-risk' }, 'src/index/**': { tier: 'normal' }, 'billing/**': { tier: 'high-risk' } } };
 
   test('a nickname a key carries is refused once, with that key, and nothing is queued for a human', async () => {
     const d = repo(WIDE);
-    const r = await run(ORACLE, { input: stopPayload(d, decideBlock('blocking', 'G-001', 'Keep gone listings?', { axis: 'catalog × retention' })), cwd: d });
+    const r = await run(ORACLE, { input: stopPayload(d, decideBlock('blocking', 'G-001', 'Keep cancelled orders?', { axis: 'orders × retention' })), cwd: d });
     const out = JSON.parse(r.stdout);
     assert.equal(out.decision, 'block', r.stdout);
-    assert.ok(out.reason.includes('G-001') && out.reason.includes('`catalog`') && out.reason.includes('packages/core/src/modules/catalog/** × retention'), out.reason);
+    assert.ok(out.reason.includes('G-001') && out.reason.includes('`orders`') && out.reason.includes('packages/core/src/modules/orders/** × retention'), out.reason);
     assert.equal(ledger.decisions(d).length, 0, 'the refused block never reaches the pending list');
     assert.ok(ledger.read(d, 'events').some((e) => e.kind === 'decide_axis_refused' && e.id === 'G-001'));
     // written again with the key, it is queued and its answer reaches the map with no hand edit
-    const again = await run(ORACLE, { input: stopPayload(d, decideBlock('blocking', 'G-001', 'Keep gone listings?', { axis: 'packages/core/src/modules/catalog/** × retention' })), cwd: d });
+    const again = await run(ORACLE, { input: stopPayload(d, decideBlock('blocking', 'G-001', 'Keep cancelled orders?', { axis: 'packages/core/src/modules/orders/** × retention' })), cwd: d });
     assert.equal(again.stdout, '', again.stdout);
     const ans = await run(MODE, { input: prompt(d, '/devanity decide G-001 prorate'), cwd: d });
-    assert.ok(ans.stdout.includes('Written to the map as P-001 under packages/core/src/modules/catalog/**'), ans.stdout);
+    assert.ok(ans.stdout.includes('Written to the map as P-001 under packages/core/src/modules/orders/**'), ans.stdout);
   });
 
   test('a path or a narrower glob under a key is refused with the key that covers it', async () => {
@@ -161,7 +161,7 @@ describe('the axis of a [DECIDE] is resolved against the map when it is rendered
 
   test('a second pass that still names no key is queued as before, never held', async () => {
     const d = repo(WIDE);
-    const payload = JSON.parse(stopPayload(d, decideBlock('blocking', 'G-001', 'Keep gone listings?', { axis: 'catalog × retention' })));
+    const payload = JSON.parse(stopPayload(d, decideBlock('blocking', 'G-001', 'Keep cancelled orders?', { axis: 'orders × retention' })));
     const r = await run(ORACLE, { input: JSON.stringify({ ...payload, stop_hook_active: true }), cwd: d });
     assert.equal(r.stdout, '', r.stdout);
     assert.equal(ledger.decisions(d).length, 1);
@@ -171,13 +171,13 @@ describe('the axis of a [DECIDE] is resolved against the map when it is rendered
     const d = repo(WIDE);
     const cases = [
       decideBlock('blocking', 'G-001', 'Which currency?', { axis: 'payments × currency' }),
-      decideBlock('blocking', 'G-002', 'Accept the stale cache?', { axis: 'catalog × staleness' }).replace('[G-002][rule]', '[G-002][acceptance]'),
-      decideBlock('blocking', 'G-003', 'Which name?', { axis: 'catalog × naming', rule: null }),
+      decideBlock('blocking', 'G-002', 'Accept the stale cache?', { axis: 'orders × staleness' }).replace('[G-002][rule]', '[G-002][acceptance]'),
+      decideBlock('blocking', 'G-003', 'Which name?', { axis: 'orders × naming', rule: null }),
     ];
     for (const c of cases) assert.equal((await run(ORACLE, { input: stopPayload(d, c), cwd: d })).stdout, '', c);
     assert.equal(ledger.decisions(d).length, 3);
     const bare = repo(null);
-    assert.equal((await run(ORACLE, { input: stopPayload(bare, decideBlock('blocking', 'G-001', 'Keep?', { axis: 'catalog × retention' })), cwd: bare })).stdout, '');
+    assert.equal((await run(ORACLE, { input: stopPayload(bare, decideBlock('blocking', 'G-001', 'Keep?', { axis: 'orders × retention' })), cwd: bare })).stdout, '');
   });
 
   test('a key reads as itself: between backticks, and with an x in its name', async () => {
@@ -195,9 +195,9 @@ describe('the axis of a [DECIDE] is resolved against the map when it is rendered
     assert.equal(rulesMod.axisArea('`billing/**`×rounding'), 'billing/**');
     assert.equal(rulesMod.axisArea('mailbox'), 'mailbox');
     const keys = Object.keys(WIDE.paths);
-    assert.deepEqual(rulesMod.keysNamed(keys, 'Catalog'), ['packages/core/src/modules/catalog/**']);
-    assert.deepEqual(rulesMod.keysNamed(keys, 'cat'), [], 'a part of a word names nothing');
-    assert.deepEqual(rulesMod.keysNamed(keys, 'the catalog module'), [], 'a phrase names nothing');
+    assert.deepEqual(rulesMod.keysNamed(keys, 'Orders'), ['packages/core/src/modules/orders/**']);
+    assert.deepEqual(rulesMod.keysNamed(keys, 'order'), [], 'a part of a word names nothing');
+    assert.deepEqual(rulesMod.keysNamed(keys, 'the orders module'), [], 'a phrase names nothing');
     assert.deepEqual(rulesMod.keysNamed(keys, 'billing/**'), [], 'a key is no nickname');
     assert.deepEqual(rulesMod.keysNamed(['**', 'billing/**'], 'billing/x.py'), ['billing/**', '**'], 'the narrower key first');
   });
@@ -213,7 +213,7 @@ describe('the axis of a [DECIDE] is resolved against the map when it is rendered
 
   test('every refused block is named, and no more than twenty are refused in one message', async () => {
     const d = repo(WIDE);
-    const many = (k) => Array.from({ length: k }, (_, i) => decideBlock('blocking', `G-${String(i + 1).padStart(3, '0')}`, `Question ${i + 1}?`, { axis: 'catalog × retention', rule: `rule ${i + 1}` })).join('\n\n');
+    const many = (k) => Array.from({ length: k }, (_, i) => decideBlock('blocking', `G-${String(i + 1).padStart(3, '0')}`, `Question ${i + 1}?`, { axis: 'orders × retention', rule: `rule ${i + 1}` })).join('\n\n');
     const r = await run(ORACLE, { input: stopPayload(d, many(12)), cwd: d });
     const { reason } = JSON.parse(r.stdout);
     for (const id of ['G-001', 'G-010', 'G-011', 'G-012']) assert.ok(reason.includes(id), `${id}: ${reason}`);
@@ -237,12 +237,12 @@ describe('the axis of a [DECIDE] is resolved against the map when it is rendered
   test('the refusal rides with the form note in one reason, and its event says what was named and which keys', async () => {
     const d = repo(WIDE);
     const fenced = ['```', decideBlock('blocking', 'G-002', 'Which currency?', { axis: 'billing/** × currency' }), '```'].join('\n');
-    const r = await run(ORACLE, { input: stopPayload(d, `${decideBlock('provisional', 'G-001', 'Keep gone listings?', { axis: 'catalog × retention', acted: 'src/a.js, flip the flag' })}\n\n${fenced}`), cwd: d });
+    const r = await run(ORACLE, { input: stopPayload(d, `${decideBlock('provisional', 'G-001', 'Keep cancelled orders?', { axis: 'orders × retention', acted: 'src/a.js, flip the flag' })}\n\n${fenced}`), cwd: d });
     const { reason } = JSON.parse(r.stdout);
-    assert.ok(reason.includes('packages/core/src/modules/catalog/** × retention'), reason);
+    assert.ok(reason.includes('packages/core/src/modules/orders/** × retention'), reason);
     assert.ok(reason.includes('G-002 reads as a decision but was not queued'), reason);
     const ev = ledger.read(d, 'events').find((x) => x.kind === 'decide_axis_refused');
-    assert.deepEqual([ev.id, ev.named, ev.keys], ['G-001', 'catalog', ['packages/core/src/modules/catalog/**']]);
+    assert.deepEqual([ev.id, ev.named, ev.keys], ['G-001', 'orders', ['packages/core/src/modules/orders/**']]);
   });
 
   // The third verification (2026-12-09).
@@ -282,17 +282,17 @@ describe('the axis of a [DECIDE] is resolved against the map when it is rendered
   test('an id is named whole, and the blocks left alone are queued as they were before the reading', async () => {
     const d = repo(WIDE);
     const long = (k) => `AB-${'x'.repeat(38)}q${k}`;
-    const r = await run(ORACLE, { input: stopPayload(d, [1, 2].map((k) => decideBlock('blocking', long(k), `Q ${k}?`, { axis: 'catalog × retention', rule: `rule ${k}` })).join('\n\n')), cwd: d });
+    const r = await run(ORACLE, { input: stopPayload(d, [1, 2].map((k) => decideBlock('blocking', long(k), `Q ${k}?`, { axis: 'orders × retention', rule: `rule ${k}` })).join('\n\n')), cwd: d });
     for (const k of [1, 2]) assert.ok(JSON.parse(r.stdout).reason.includes(long(k)), long(k));
     const e = repo(WIDE);
     const blocks = [
-      ...Array.from({ length: 5 }, (_, i) => decideBlock('blocking', `G-${100 + i}`, `Nick ${i}?`, { axis: 'catalog × retention', rule: `nick ${i}` })),
+      ...Array.from({ length: 5 }, (_, i) => decideBlock('blocking', `G-${100 + i}`, `Nick ${i}?`, { axis: 'orders × retention', rule: `nick ${i}` })),
       ...Array.from({ length: 20 }, (_, i) => decideBlock('blocking', `G-${200 + i}`, `Key ${i}?`, { axis: 'billing/** × rounding', rule: `key ${i}` })),
     ];
     await run(ORACLE, { input: stopPayload(e, blocks.join('\n\n')), cwd: e });
     assert.deepEqual(ledger.decisions(e).map((x) => x.id), Array.from({ length: 15 }, (_, i) => `G-${200 + i}`));
     const f = repo(WIDE);
-    await run(ORACLE, { input: stopPayload(f, [decideBlock('blocking', 'G-001', 'Nick?', { axis: 'catalog × retention' }), decideBlock('blocking', 'G-001', 'Other?', { axis: 'payments × currency' })].join('\n\n')), cwd: f });
+    await run(ORACLE, { input: stopPayload(f, [decideBlock('blocking', 'G-001', 'Nick?', { axis: 'orders × retention' }), decideBlock('blocking', 'G-001', 'Other?', { axis: 'payments × currency' })].join('\n\n')), cwd: f });
     assert.deepEqual(ledger.decisions(f).map((x) => [x.id, x.asked_as]), [['G-001-2', 'G-001']]);
   });
 
@@ -309,7 +309,7 @@ describe('the axis of a [DECIDE] is resolved against the map when it is rendered
   test('a map past the size the reading takes is not read for it: the block is queued as before', async () => {
     const paths = { ...WIDE.paths }; for (let i = 0; i < 40000; i++) paths[`gen/area-${String(i).padStart(6, '0')}/**`] = {};
     const d = repo({ version: 1, paths });
-    const r = await run(ORACLE, { input: stopPayload(d, decideBlock('blocking', 'G-001', 'Keep gone listings?', { axis: 'catalog × retention' })), cwd: d });
+    const r = await run(ORACLE, { input: stopPayload(d, decideBlock('blocking', 'G-001', 'Keep cancelled orders?', { axis: 'orders × retention' })), cwd: d });
     assert.equal(r.stdout, '', r.stdout);
     assert.deepEqual(ledger.decisions(d).map((x) => x.id), ['G-001']);
   });
