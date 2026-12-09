@@ -213,6 +213,27 @@ function persistDecisions(root, blocks, sid) {
   }
 }
 
+// A decision whose answer becomes a rule of the map must name its area by a key of the map: the
+// answer is written under that key (`decide`), and a nickname would leave the rule in the ledger
+// only, said after a human had already answered. Read when the block is rendered, so the agent
+// writes it again before anybody sees it. Only where some key would resolve the name: an area the
+// map lacks, a risk acceptance (never written to the map) and a question already asked are left.
+function axisRefusals(root, blocks, knownIds) {
+  const loaded = rulesMod.loadRules(root);
+  const paths = loaded.present && !loaded.errors.length && loaded.raw && loaded.raw.paths;
+  if (!paths || typeof paths !== 'object') return [];
+  const keys = Object.keys(paths);
+  const out = [];
+  for (const b of blocks) {
+    if (!(b.status === 'blocking' || b.status === 'provisional') || b.kind === 'acceptance' || !b.rule || knownIds.has(b.id)) continue;
+    const { area, slug } = rulesMod.axisParts(b.axis);
+    if (!area || Object.prototype.hasOwnProperty.call(paths, area)) continue;
+    const named = rulesMod.keysNamed(keys, area);
+    if (named.length) out.push({ block: b, id: b.id, named: area, slug, keys: named.slice(0, 3) });
+  }
+  return out;
+}
+
 function persistContract(root, fields, sid, agentId) {
   const rec = { id: fields.id, phase: fields.phase };
   // `parent` (A4.1): a child change of a milestone names it; nothing else about composition is enforced here.
@@ -717,7 +738,8 @@ function decide(payload, env = process.env) {
   // judged only on a first stop: with stop_hook_active the host is already re-running the turn
   const unpermitted = payload.stop_hook_active !== true && rt.readState() !== 'off' && !nodeId(payload)
     ? unpermittedWrites(payload.cwd && String(payload.cwd).trim() ? String(payload.cwd) : process.cwd(), payload.session_id || null, env) : [];
-  return { ...d, ...(out.form && out.form.length ? { form: out.form } : {}), ...(unpermitted.length ? { unpermitted } : {}) };
+  const some = (k, v) => (v && v.length ? { [k]: v } : {});
+  return { ...d, ...some('form', out.form), ...some('axis', out.axis), ...some('unpermitted', unpermitted) };
 }
 
 // What a change is, as one name: every path it touches with what is there now, read from the disk
@@ -842,7 +864,14 @@ function judge(payload, env, out) {
   if (!found && !contract && !decides.length && !unparsed) return owed.length && payload.stop_hook_active !== true ? owe(cwd, owed, sid) : { action: 'exit' };
   const info = repoInfo(cwd);
   const root = info ? info.root : cwd;
-  if (decides.length) persistDecisions(root, decides, sid);
+  // Held for one pass only: a second stop queues the block as it is, as before.
+  const refused = payload.stop_hook_active !== true && decides.length ? axisRefusals(root, decides, knownIds) : [];
+  if (refused.length) {
+    out.axis = refused.map(({ id, named, slug, keys }) => ({ id, named, slug, keys }));
+    for (const r of out.axis) ledger.append(root, 'events', { kind: 'decide_axis_refused', id: r.id, named: rt.clip(r.named, 120), keys: r.keys }, sid);
+  }
+  const queued = refused.length ? decides.filter((b) => !refused.some((r) => r.block === b)) : decides;
+  if (queued.length) persistDecisions(root, queued, sid);
   // A decision the form did not carry is a question nobody will see: traced, so `stats` and `debt`
   // can say why answers went unscored, never silently dropped.
   if (unparsed) ledger.append(root, 'events', { kind: 'decide_unparsed', count: unparsed }, sid);
@@ -1002,6 +1031,15 @@ const formNote = (ids) => [
   '  - recommendation: <label>, p=<0..1>',
 ];
 
+const axisNote = (refused) => [
+  'devanity: a decision names its area by a name that is no key of the map, so its answer could not be written there as a rule. It was not queued.',
+  'Write the block again, whole, with the key of the map first in `axis:`:',
+  ...refused.slice(0, 10).flatMap((r) => [
+    `- ${rt.clip(r.id, 40)} names \`${rt.clip(r.named, 120)}\`:`,
+    ...r.keys.map((k) => `  - axis: ${rt.clip(k, 200)} × ${rt.clip(r.slug || '<slug>', 120)}`),
+  ]),
+];
+
 function main() {
   rt.readStdinJson((payload) => {
     let d;
@@ -1010,7 +1048,8 @@ function main() {
       d = { action: 'exit' };
     }
     const first = payload.stop_hook_active !== true;
-    const form = [...(first && d.form ? ['', ...formNote(d.form)] : []), ...(first && d.unpermitted ? ['', ...unpermittedNote(d.unpermitted)] : [])];
+    const noted = (v, note) => (first && v ? ['', ...note(v)] : []);
+    const form = [...noted(d.form, formNote), ...noted(d.axis, axisNote), ...noted(d.unpermitted, unpermittedNote)];
     if (d.action === 'owe' && first) {
       block([
         `devanity oracle: this session wrote to ${d.paths.slice(0, 10).join(', ')}${d.paths.length > 10 ? ', …' : ''} with no permission asked: the map at the session's start says its tests stand in for it (\`write: oracle\`).`,

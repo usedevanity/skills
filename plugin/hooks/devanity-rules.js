@@ -755,7 +755,35 @@ function commandAuthority(rules, command) {
   return need;
 }
 
+// An axis is `<map area> × <slug>`: the area as written or between backticks. A plain `x` separates
+// only between spaces, so `src/index/** × naming` is one area and no key is cut at a letter.
+function axisParts(axis) {
+  if (typeof axis !== 'string') return { area: '', slug: '' };
+  const m = /\s*×\s*|\s+x\s+/.exec(axis);
+  const area = (m ? axis.slice(0, m.index) : axis).trim().replace(/^`+|`+$/g, '').trim();
+  return { area, slug: m ? axis.slice(m.index + m[0].length).trim() : '' };
+}
+const axisArea = (axis) => axisParts(axis).area;
+// The keys of a map a name would resolve to when it is no key itself: a key that covers the name
+// read as a path, a directory or a narrower glob, or one that carries it as a whole word. The
+// narrower key first. A phrase names nothing: only one word or one path is read.
+function keysNamed(keys, name) {
+  const n = typeof name === 'string' ? name.trim() : '';
+  if (!n || n.length > 400 || /\s/.test(n) || keys.includes(n)) return [];
+  const word = /^[A-Za-z0-9_-]{2,}$/.test(n) ? n.toLowerCase() : null;
+  const covers = (k) => {
+    try {
+      if (/[*?[\]{}]/.test(n)) return globWithin(n, k);
+      return globToRegExp(k).test(n) || globWithin(`${n.replace(/\/+$/, '')}/**`, k);
+    } catch (e) { return false; }
+  };
+  const hits = keys.filter((k) => typeof k === 'string' && (covers(k) || (word && k.toLowerCase().split(/[^a-z0-9_-]+/).includes(word))));
+  const inside = (a, b) => { try { return globWithin(a, b); } catch (e) { return false; } };
+  return hits.sort((a, b) => (inside(a, b) && !inside(b, a) ? -1 : inside(b, a) && !inside(a, b) ? 1 : b.length - a.length));
+}
+
 module.exports = {
+  axisArea, axisParts, keysNamed,
   orderDrivers,
   mergeOrder,
   AUTHORITIES, AUTONOMY_AUTHORITIES, FILE, PROTECTED, TIERS, WRITES,

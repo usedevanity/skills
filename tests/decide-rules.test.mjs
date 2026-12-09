@@ -129,6 +129,80 @@ describe('an answer is a rule: it is written into the map as a principle of its 
   });
 });
 
+// FASE-C, C4 (T6): the axis is resolved against the keys of the map when the block is rendered, so a
+// rule never stays out of the map because the area was named by a nickname.
+describe('the axis of a [DECIDE] is resolved against the map when it is rendered', () => {
+  const rulesMod = require(join(hooksDir, 'devanity-rules.js'));
+  const WIDE = { version: 1, paths: { 'packages/core/src/modules/catalog/**': { tier: 'high-risk' }, 'src/index/**': { tier: 'normal' }, 'billing/**': { tier: 'high-risk' } } };
+
+  test('a nickname a key carries is refused once, with that key, and nothing is queued for a human', async () => {
+    const d = repo(WIDE);
+    const r = await run(ORACLE, { input: stopPayload(d, decideBlock('blocking', 'G-001', 'Keep gone listings?', { axis: 'catalog × retention' })), cwd: d });
+    const out = JSON.parse(r.stdout);
+    assert.equal(out.decision, 'block', r.stdout);
+    assert.ok(out.reason.includes('G-001') && out.reason.includes('`catalog`') && out.reason.includes('packages/core/src/modules/catalog/** × retention'), out.reason);
+    assert.equal(ledger.decisions(d).length, 0, 'the refused block never reaches the pending list');
+    assert.ok(ledger.read(d, 'events').some((e) => e.kind === 'decide_axis_refused' && e.id === 'G-001'));
+    // written again with the key, it is queued and its answer reaches the map with no hand edit
+    const again = await run(ORACLE, { input: stopPayload(d, decideBlock('blocking', 'G-001', 'Keep gone listings?', { axis: 'packages/core/src/modules/catalog/** × retention' })), cwd: d });
+    assert.equal(again.stdout, '', again.stdout);
+    const ans = await run(MODE, { input: prompt(d, '/devanity decide G-001 prorate'), cwd: d });
+    assert.ok(ans.stdout.includes('Written to the map as P-001 under packages/core/src/modules/catalog/**'), ans.stdout);
+  });
+
+  test('a path or a narrower glob under a key is refused with the key that covers it', async () => {
+    const d = repo(WIDE);
+    for (const [id, axis] of [['G-001', 'billing/invoices.py × rounding'], ['G-002', 'billing/invoices/** × rounding'], ['G-003', 'billing × rounding']]) {
+      const r = await run(ORACLE, { input: stopPayload(d, decideBlock('blocking', id, `Round half up (${id})?`, { axis })), cwd: d });
+      assert.ok(r.stdout.includes('"decision":"block"') && r.stdout.includes('billing/** × rounding'), `${axis}: ${r.stdout}`);
+    }
+    assert.equal(ledger.decisions(d).length, 0);
+  });
+
+  test('a second pass that still names no key is queued as before, never held', async () => {
+    const d = repo(WIDE);
+    const payload = JSON.parse(stopPayload(d, decideBlock('blocking', 'G-001', 'Keep gone listings?', { axis: 'catalog × retention' })));
+    const r = await run(ORACLE, { input: JSON.stringify({ ...payload, stop_hook_active: true }), cwd: d });
+    assert.equal(r.stdout, '', r.stdout);
+    assert.equal(ledger.decisions(d).length, 1);
+  });
+
+  test('what no key would resolve is left as it is: an area the map lacks, a risk acceptance, a block with no rule, no map', async () => {
+    const d = repo(WIDE);
+    const cases = [
+      decideBlock('blocking', 'G-001', 'Which currency?', { axis: 'payments × currency' }),
+      decideBlock('blocking', 'G-002', 'Accept the stale cache?', { axis: 'catalog × staleness' }).replace('[G-002][rule]', '[G-002][acceptance]'),
+      decideBlock('blocking', 'G-003', 'Which name?', { axis: 'catalog × naming', rule: null }),
+    ];
+    for (const c of cases) assert.equal((await run(ORACLE, { input: stopPayload(d, c), cwd: d })).stdout, '', c);
+    assert.equal(ledger.decisions(d).length, 3);
+    const bare = repo(null);
+    assert.equal((await run(ORACLE, { input: stopPayload(bare, decideBlock('blocking', 'G-001', 'Keep?', { axis: 'catalog × retention' })), cwd: bare })).stdout, '');
+  });
+
+  test('a key reads as itself: between backticks, and with an x in its name', async () => {
+    const d = repo(WIDE);
+    for (const [id, axis, area] of [['G-001', '`billing/**` × rounding', 'billing/**'], ['G-002', 'src/index/** × naming', 'src/index/**'], ['G-003', 'src/index/** x casing', 'src/index/**']]) {
+      const r = await run(ORACLE, { input: stopPayload(d, decideBlock('blocking', id, `Question ${id}?`, { axis, rule: `the rule of ${id}` })), cwd: d });
+      assert.equal(r.stdout, '', `${axis}: ${r.stdout}`);
+      const ans = await run(MODE, { input: prompt(d, `/devanity decide ${id} prorate`), cwd: d });
+      assert.ok(ans.stdout.includes(`under ${area}`), `${axis}: ${ans.stdout}`);
+    }
+  });
+
+  test('the area of an axis and the keys a name resolves to', () => {
+    assert.equal(rulesMod.axisArea('src/index/** × naming'), 'src/index/**');
+    assert.equal(rulesMod.axisArea('`billing/**`×rounding'), 'billing/**');
+    assert.equal(rulesMod.axisArea('mailbox'), 'mailbox');
+    const keys = Object.keys(WIDE.paths);
+    assert.deepEqual(rulesMod.keysNamed(keys, 'Catalog'), ['packages/core/src/modules/catalog/**']);
+    assert.deepEqual(rulesMod.keysNamed(keys, 'cat'), [], 'a part of a word names nothing');
+    assert.deepEqual(rulesMod.keysNamed(keys, 'the catalog module'), [], 'a phrase names nothing');
+    assert.deepEqual(rulesMod.keysNamed(keys, 'billing/**'), [], 'a key is no nickname');
+    assert.deepEqual(rulesMod.keysNamed(['**', 'billing/**'], 'billing/x.py'), ['billing/**', '**'], 'the narrower key first');
+  });
+});
+
 describe('/devanity accept answers the provisional batch', () => {
   test('every provisional is answered with the label its recommendation names, exceptions as given; blocking ones stay', async () => {
     const d = repo();

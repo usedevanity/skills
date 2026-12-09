@@ -379,7 +379,7 @@ function writePrinciple(cwd, known, id, chosen = '') {
   const root = rt.gitToplevel(cwd) || cwd;
   const loaded = rulesMod.loadRules(root);
   if (!loaded.present || loaded.errors.length || !loaded.raw) return ` The rule is recorded in the ledger only: no valid ${rulesMod.FILE} to write it into.`;
-  const axisArea = typeof known.axis === 'string' ? known.axis.split(/\s*[×x]\s*/)[0].trim() : '';
+  const axisArea = rulesMod.axisArea(known.axis);
   const area = axisArea && loaded.raw.paths && loaded.raw.paths[axisArea] ? axisArea : (typeof known.path === 'string' && known.path ? rulesMod.ruleFor(loaded.rules, known.path).glob : null);
   if (!area || !loaded.raw.paths || !loaded.raw.paths[area]) return ` The rule is recorded in the ledger only: the map has no entry for ${rt.clip(axisArea || 'its area', 80)}; add one to codify it.`;
   const entry = loaded.raw.paths[area];
