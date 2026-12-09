@@ -82,8 +82,17 @@ function matcher(toks) {
   let t = m; while (toks[t - 1].k === 'L') t--;
   const head = toks.slice(0, h).map((x) => x.c).join('');
   const tail = toks.slice(t).map((x) => x.c).join('');
-  const walk = m <= 30 ? bitWalk(toks) : wordWalk(toks);
-  return (v) => { const s = String(v); return s.length >= head.length + tail.length && s.startsWith(head) && s.endsWith(tail) && walk(s); };
+  // The literal ends are checked as strings; only the tokens between them are walked, over the
+  // text between them, and that walk is built at the first path that passes, never when the map loads.
+  // A path shorter than the glob's literals and `?`s cannot match: a wide key costs one comparison.
+  const least = toks.filter((x) => x.k === 'L' || x.k === 'Q').length;
+  let walk = null;
+  return (v) => {
+    const s = String(v);
+    if (!(s.length >= least && s.startsWith(head) && s.endsWith(tail))) return false;
+    if (!walk) { const mid = toks.slice(h, t); walk = mid.length <= 30 ? bitWalk(mid) : wordWalk(mid); }
+    return walk(s.slice(head.length, s.length - tail.length));
+  };
 }
 function bitWalk(toks) {
   const m = toks.length;
@@ -128,19 +137,30 @@ function wordWalk(toks) {
   const W = Math.floor(m / B) + 1;
   const mask = () => new Int32Array(W);
   const q = mask(); const star = mask(); const any = mask(); const dirs = mask(); const skip = mask();
-  const lit = new Map();
+  // A character's places are listed once; its mask is made when a path first holds it, so the
+  // memory is the characters the paths hold, never every character the glob does.
+  const at = new Map();
   toks.forEach((t, p) => {
     const w = Math.floor(p / B); const b = 1 << (p % B);
-    if (t.k === 'L') { if (!lit.has(t.c)) lit.set(t.c, mask()); lit.get(t.c)[w] |= b; }
+    if (t.k === 'L') { if (!at.has(t.c)) at.set(t.c, []); at.get(t.c).push(p); }
     else if (t.k === 'Q') q[w] |= b;
     else if (t.k === 'S') star[w] |= b;
     else if (t.k === 'A') any[w] |= b;
     else dirs[w] |= b;
     if (t.k === 'S' || t.k === 'A' || t.k === 'D') skip[w] |= b;
   });
-  const ascii = new Array(128).fill(null);
-  for (const [c, v] of lit) if (c.charCodeAt(0) < 128) ascii[c.charCodeAt(0)] = v;
   const none = mask();
+  const made = new Map();
+  const litOf = (c) => {
+    let v = made.get(c);
+    if (v) return v;
+    const ps = at.get(c);
+    if (!ps) return none;
+    v = mask();
+    for (const p of ps) v[Math.floor(p / B)] |= 1 << (p % B);
+    made.set(c, v);
+    return v;
+  };
   const endW = Math.floor(m / B); const endB = 1 << (m % B);
   let pl = mask(); let ins = mask(); let np = mask(); const t = mask();
   // One pass from the first word: a run of wildcards only ever reaches forward.
@@ -160,7 +180,7 @@ function wordWalk(toks) {
       const code = s.charCodeAt(i);
       const lineEnd = code === 10 || code === 13 || code === 0x2028 || code === 0x2029;
       const slash = code === 47;
-      const l = (code < 128 ? ascii[code] : lit.get(s[i])) || none;
+      const l = litOf(s[i]);
       let carry = 0; let live = 0;
       for (let w = 0; w < W; w++) {
         t[w] = (pl[w] & (l[w] | (slash ? 0 : q[w]))) | (slash ? ins[w] : 0);

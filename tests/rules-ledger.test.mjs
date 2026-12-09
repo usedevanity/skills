@@ -195,6 +195,18 @@ describe('rules: matching', () => {
     assert.ok(Date.now() - t < 500, `${Date.now() - t} ms`);
   });
 
+  test('a long glob of many different characters costs nothing until a path reaches its walk', () => {
+    let g = 'src/*';
+    for (let i = 0; i < 200000; i++) { let c = 0x800 + (i % 40000); if (c >= 0xd800) c += 0x800; g += String.fromCharCode(c); }
+    const t = Date.now();
+    const re = rules.globToRegExp(g);
+    assert.equal(re.test('src/a.js'), false);
+    assert.equal(re.test(`src/x${g.slice(5)}`), true);
+    const open = rules.globToRegExp(`*${g.slice(5)}*`);
+    for (let i = 0; i < 20000; i++) open.test(`src/lib/deep/path/${i}.js`);
+    assert.ok(Date.now() - t < 1500, `${Date.now() - t} ms`);
+  });
+
   test('a glob is matched about as fast as the expression it spells', () => {
     const t = Date.now();
     // A glob past thirty tokens walks several numbers per character: fewer rounds, the same budget.
