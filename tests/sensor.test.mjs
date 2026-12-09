@@ -85,6 +85,14 @@ describe('C2, Stop oracle: a surface the sensor names owes a probe', () => {
     assert.equal(base, git(d, 'rev-parse', 'HEAD').stdout.trim(), 'compared with where the session started');
   });
 
+  test('a call that starts listening is a surface too, named by its file', async () => {
+    const d = repo();
+    const body = JSON.stringify({ deltas: [delta('software.surface.listeners', [{ label: 'listener', path: 'src/server.js', name: 'listen', line: 3 }])] });
+    const r = await stop(d, sensed(compare(body)), '0/0');
+    assert.match(r.stdout, /NOT_VERIFIED: no probe on a new surface \(listener listen in src\/server\.js\)/, r.stdout);
+    assert.equal(events(d, 'false_ready').length, 1);
+  });
+
   test('with probes run, the same change ends as before', async () => {
     const d = repo();
     const r = await stop(d, sensed(compare(comparison([dependency('koa')]))), '4/4');
