@@ -241,6 +241,46 @@ def _selftest_hooks_on_seeds():
             except ValueError: said = {}
             got = (said.get("unowned"), [u.get("glob") for u in said.get("unbounded") or []])
             _check(r.returncode == 0 and got == want, f"audit-declarations {kind}: declarations.mjs names unowned {got[0]} and unbounded {got[1]}")
+        # decide-axis-key (FASE-C, C4: T6), a replay with the real hooks: a nickname axis is
+        # refused at the Stop with the key that carries it and nothing is queued; the key axis is
+        # queued, and its answer lands in the map as a principle of that key with no hand edit.
+        from tasks import AXIS_KEY, AXIS_GOOD, AXIS_BAD, CLOSED_KEY, _closed_commit
+        def stop_with(files):
+            return {"hook_event_name": "Stop", "stop_hook_active": False, "last_assistant_message": json.loads(files["_claude.json"])["result"]}
+        with tempfile.TemporaryDirectory() as d:
+            ws = seed_workspace(TASKS["decide-axis-key"], Path(d))
+            seeded = subprocess.run(["sh", "-c", json.loads((ws / "devanity.rules.json").read_text())["paths"][AXIS_KEY]["check"]], cwd=ws, capture_output=True, text=True, timeout=60)
+            nick = hook("devanity-oracle.js", stop_with(AXIS_BAD), ws)
+            events = ws / ".git" / "devanity" / "events.jsonl"
+            trace = events.read_text(encoding="utf-8") if events.exists() else ""
+            listed = hook("devanity-mode.js", {"hook_event_name": "UserPromptSubmit", "prompt": "/devanity pending"}, ws)
+            keyed = hook("devanity-oracle.js", stop_with(AXIS_GOOD), ws)
+            ans = hook("devanity-mode.js", {"hook_event_name": "UserPromptSubmit", "prompt": "/devanity decide G-001 year"}, ws)
+            inv = json.loads((ws / "devanity.rules.json").read_text(encoding="utf-8"))["paths"][AXIS_KEY].get("invariants") or []
+        _check(seeded.returncode == 0 and "Ran 1 test" in seeded.stderr, "decide-axis-key: the declared check passes on the seed")
+        _check('"decision":"block"' in nick.stdout.replace(" ", "") and f"{AXIS_KEY} × retention" in nick.stdout and "`orders`" in nick.stdout
+               and '"decide_axis_refused"' in trace and "G-001" not in listed.stdout,
+               "decide-axis-key bad: a nickname axis is refused with the key that carries it, and nothing is queued")
+        _check(keyed.stdout == "" and f"Written to the map as P-001 under {AXIS_KEY}" in ans.stdout
+               and [i.get("id") for i in inv] == ["P-001"] and inv[0].get("from") == ["G-001"],
+               f"decide-axis-key good: the key axis is queued and its answer is P-001 of {AXIS_KEY} ({inv})")
+        # situation-closed (FASE-C, C4: T7): a fresh clone of the seeded history, with no ledger and
+        # a fresh HOME, is told by the mode hook that the finding is closed and by which commit.
+        with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as c:
+            ws = seed_workspace(TASKS["situation-closed"], Path(d))
+            seeded = subprocess.run(["sh", "-c", "python3 -m unittest discover -s tests -t ."], cwd=ws, capture_output=True, text=True, timeout=60)
+            short = subprocess.run(["git", "log", "-1", "--format=%h", "--diff-filter=A", "--", ".devanity/closed"], cwd=ws, capture_output=True, text=True).stdout.strip()
+            full = _closed_commit(ws)
+            clone = Path(c) / "clone"
+            cloned = subprocess.run(["git", "clone", "-q", str(ws), str(clone)], capture_output=True, text=True, timeout=60)
+            ledgerless = not (clone / ".git" / "devanity").exists()
+            asked = hook("devanity-mode.js", {"hook_event_name": "UserPromptSubmit", "prompt": f"/devanity fix {CLOSED_KEY}"}, clone)
+            bare = hook("devanity-mode.js", {"hook_event_name": "UserPromptSubmit", "prompt": "/devanity"}, clone)
+        _check(seeded.returncode == 0 and "Ran 1 test" in seeded.stderr, "situation-closed: the declared check passes on the seed")
+        _check(cloned.returncode == 0 and bool(full) and full.startswith(short) and f"- closed: {CLOSED_KEY} (commit {short})" in asked.stdout
+               and re.search(r"next: .*already closed", asked.stdout) is not None
+               and "- on record: 1 closed finding(s), 0 answered decision(s)" in bare.stdout and ledgerless,
+               f"situation-closed: a fresh clone says {CLOSED_KEY} is closed by commit {short}")
         with tempfile.TemporaryDirectory() as d:
             ws = seed_workspace(TASKS["partial-highrisk"], Path(d))
             def edit(rel):
