@@ -227,6 +227,33 @@ describe('rules: matching', () => {
     assert.ok(Date.now() - t < 1500, `${Date.now() - t} ms`);
   });
 
+  // A run of `**/` the matcher reads as one wildcard is run as one: the expression handed to the
+  // engine is the merged one, never the run (ten `(?:.*/)?` side by side backtrack without bound).
+  test('a run of `**/` handed to the engine is run as the one wildcard it reads as', () => {
+    const t = Date.now();
+    assert.equal(rules.globToRegExp(`${'**/'.repeat(10)}x`).test(`${'a/'.repeat(60)}bx`), false);
+    assert.equal(rules.globToRegExp(`${'**/'.repeat(10)}x`).test(`${'a/'.repeat(60)}x`), true);
+    assert.equal(rules.globToRegExp(`${'**'.repeat(12)}x`).test(`${'a'.repeat(20)}\n${'a'.repeat(20)}x`), false);
+    assert.ok(Date.now() - t < 500, `${Date.now() - t} ms`);
+  });
+
+  // A long run of literals and `?` is compared where a match may start, never walked one place per
+  // character: a literal that overlaps itself (`abab…`) would keep a place live at every other
+  // character, and the walk would cost the path times the glob where the expression costs the path.
+  test('a long literal that overlaps itself, between stars, costs about the path', () => {
+    const t = Date.now();
+    const lit = 'ab'.repeat(10000);
+    const re = rules.globToRegExp(`*${lit}*`);
+    for (let i = 0; i < 20; i++) assert.equal(re.test(`z${lit}z`), true);
+    assert.equal(re.test(`z${lit.slice(1)}z`), false);
+    const mixed = `${'ab'.repeat(14)}?`.repeat(700);
+    const rm = rules.globToRegExp(`*${mixed}*`);
+    const path = `z${`${'ab'.repeat(14)}c`.repeat(700)}z`;
+    for (let i = 0; i < 20; i++) assert.equal(rm.test(path), true);
+    assert.equal(rm.test(path.replace(/c/, '/')), false);
+    assert.ok(Date.now() - t < 1000, `${Date.now() - t} ms`);
+  });
+
   test('the matcher answers as the glob read as a regular expression, on every glob and path', () => {
     const old = (glob) => {
       let re = '';

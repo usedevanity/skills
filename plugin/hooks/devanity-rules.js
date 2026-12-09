@@ -57,7 +57,6 @@ function authorityRank(a) { return AUTHORITIES.indexOf(a); }
 // `(?:.*/)?`, `?` is `[^/]`), but matched by walking every place in it at once: time linear in the
 // path times the glob, so no glob a map holds can hold a hook (a backtracking engine takes
 // exponential time on a run of stars). `.` stops at a line terminator, as in the expression.
-const LINE_END = /[\n\r\u2028\u2029]/;
 // Wildcards side by side that spell one are read as one: `.*.*`, `.*(?:.*/)?` and `(?:.*/)?.*` are
 // `.*`, `(?:.*/)?(?:.*/)?` is `(?:.*/)?`, `[^/]*[^/]*` is `[^/]*` (a `*` beside a `**` is not merged:
 // `[^/]` takes a line terminator, `.` does not). A run of stars then costs the walk one place.
@@ -79,20 +78,22 @@ function tokens(glob) {
   }
   return toks;
 }
+// The expression the tokens spell, wildcards merged: the one the engine runs is the one walked.
+const SPELL = { S: '[^/]*', A: '.*', D: '(?:.*/)?', Q: '[^/]' };
+const spell = (toks) => `^${toks.map((t) => SPELL[t.k] || ('.+^${}()|[]\\'.includes(t.c) ? `\\${t.c}` : t.c)).join('')}$`;
 function globToRegExp(glob) {
-  const source = `^${String(glob).replace(/\*\*\/|\*\*|\*|\?|[.+^${}()|[\]\\]/g, (t) => (
-    t === '**/' ? '(?:.*/)?' : t === '**' ? '.*' : t === '*' ? '[^/]*' : t === '?' ? '[^/]' : `\\${t}`))}$`;
-  return { source, test: matcher(String(glob), source) };
+  const g = String(glob);
+  return { get source() { return spell(tokens(g)); }, test: matcher(g) };
 }
 // The fastest walk that answers the same: a glob with no wildcard is the string itself; else a path
 // shorter than its literals and `?`s is refused and its literal head and tail are compared as
 // strings. Only what the glob string needs is kept: its tokens are read again when the walk between
 // the literal ends is first built, at the first path that reaches it, never when the map loads.
 // A glob the backtracking engine cannot blow up is handed to it, as the expression it spells (the
-// parent's own): at most two `**` (the tokens that cross a `/`), and each `*`, and a `**` not
-// followed by `/`, held apart from the next wildcard by a literal `/`. Such a glob costs the engine
-// at most about the square of the path times the glob, as it did at the parent; any other (`*a*b`,
-// three `**`, a run of stars), where the engine's cost has no such bound, is walked.
+// parent's own, its wildcard runs merged): at most two `**` (the tokens that cross a `/`), and each
+// `*`, and a `**` not followed by `/`, held apart from the next wildcard by a literal `/`. Such a
+// glob costs the engine at most about the square of the path times the glob, as it did at the
+// parent; any other (`*a*b`, three `**`), where the engine's cost has no such bound, is walked.
 function backtracksLittle(toks) {
   let crossing = 0; let open = false;
   for (const t of toks) {
@@ -102,7 +103,7 @@ function backtracksLittle(toks) {
   }
   return true;
 }
-function matcher(glob, source) {
+function matcher(glob) {
   let toks = tokens(glob);
   const m = toks.length;
   if (toks.every((t) => t.k === 'L')) return (s) => String(s) === glob;
@@ -114,37 +115,155 @@ function matcher(glob, source) {
   const tail = glob.slice(glob.length - (m - t));
   const least = toks.filter((x) => x.k === 'L' || x.k === 'Q').length;
   toks = null;
-  let walk = null; let runs = null;
+  let placed = null; let walk = null; let runs = null; let first = null;
   return (v) => {
     const s = String(v);
     if (!(s.length >= least && s.startsWith(head) && s.endsWith(tail))) return false;
     if (rx !== null) {
       // An expression too large for the engine is refused when it is first run: walked from then on.
-      try { if (rx === undefined) rx = new RegExp(source); return rx.test(s); } catch (e) { if (!(e instanceof SyntaxError)) throw e; rx = null; }
+      try { if (rx === undefined) rx = new RegExp(spell(tokens(glob))); return rx.test(s); } catch (e) { if (!(e instanceof SyntaxError)) throw e; rx = null; }
     }
-    if (!walk) {
+    if (!first) {
       const mid = tokens(glob).slice(h, t);
       // The literal runs between the wildcards, which a match holds in order: a path missing one is
       // refused by a scan before any walk.
-      runs = mid.map((x) => (x.k === 'L' ? x.c : '\0')).join('').split('\0').filter(Boolean);
-      walk = mid.length <= 30 ? bitWalk(mid) : wordWalk(mid);
+      let joined = ''; for (const x of mid) joined += x.k === 'L' ? x.c : '\0';
+      runs = joined.split('\0').filter(Boolean);
+      placed = pieces(mid);
+      first = firstTry(placed);
     }
     const body = s.slice(head.length, s.length - tail.length);
     for (let k = 0, at = 0; k < runs.length; k++) { const i = body.indexOf(runs[k], at); if (i < 0) return false; at = i + runs[k].length; }
+    const said = first(body, TRIES * (body.length + glob.length) + 1024);
+    if (said !== undefined) return said;
+    if (!walk) walk = placed.length <= 30 ? bitWalk(placed) : wordWalk(placed);
     return walk(body);
   };
 }
+// A run of literals and `?` of LONG or more is one place, a piece: where the place before it is
+// live, the piece is compared at that character as a whole, and the place after it is reached that
+// many characters later. Walked one place per character, a literal that overlaps itself (`abab…`)
+// would keep a place live at every other character, the path times the glob; compared, a literal
+// piece costs the path (its matches are found once per path, Knuth–Morris–Pratt), and a piece with
+// `?` is compared only where it fits before the glob's end, stopping at its first difference.
+const LONG = 30;
+function pieces(toks) {
+  const out = [];
+  for (let i = 0; i < toks.length;) {
+    let j = i; while (j < toks.length && (toks[j].k === 'L' || toks[j].k === 'Q')) j++;
+    if (j - i >= LONG) { out.push(piece(toks.slice(i, j))); i = j; } else if (j > i) { for (; i < j; i++) out.push(toks[i]); } else out.push(toks[i++]);
+  }
+  // What a match still holds past each piece, at the least: a piece that leaves no room for it is not compared.
+  let after = 0;
+  for (let k = out.length - 1; k >= 0; k--) {
+    const x = out[k];
+    if (x.k === 'J') { x.after = after; after += x.len; } else if (x.k === 'L' || x.k === 'Q') after++;
+  }
+  return out;
+}
+function piece(run) {
+  const len = run.length;
+  if (run.some((x) => x.k === 'Q')) {
+    const codes = new Int32Array(len);
+    for (let k = 0; k < len; k++) codes[k] = run[k].k === 'Q' ? -1 : run[k].c.charCodeAt(0);
+    const at = (s, i) => {
+      for (let k = 0; k < len; k++) { const c = s.charCodeAt(i + k); if (codes[k] < 0 ? c === 47 : c !== codes[k]) return false; }
+      return true;
+    };
+    return { k: 'J', len, after: 0, find: null, at };
+  }
+  let lit = ''; for (const x of run) lit += x.c;
+  const fail = new Int32Array(len);
+  for (let i = 1, k = 0; i < len; i++) { while (k && lit[i] !== lit[k]) k = fail[k - 1]; if (lit[i] === lit[k]) k++; fail[i] = k; }
+  // The places in the path where the literal starts, found in one pass.
+  const find = (s) => {
+    const occ = new Uint8Array(s.length + 1);
+    for (let i = 0, k = 0; i < s.length; i++) {
+      while (k && s[i] !== lit[k]) k = fail[k - 1];
+      if (s[i] === lit[k]) k++;
+      if (k === len) { occ[i - len + 1] = 1; k = fail[k - 1]; }
+    }
+    return occ;
+  };
+  return { k: 'J', len, after: 0, find, at: null };
+}
+// Per path: each piece's matches when first needed, and the characters at which the place after
+// it is reached, in the order they were found (a piece has one length, so that order is theirs).
+function pieceState(js) { return js.map(() => ({ occ: null, due: [], h: 0 })); }
+function fits(j, x, s, i) {
+  if (i + j.len + j.after > s.length) return false;
+  if (j.find) { if (!x.occ) x.occ = j.find(s); return x.occ[i] === 1; }
+  return j.at(s, i);
+}
+// The walk the engine takes, first: each wildcard reaches as far as it can, and goes back one
+// character (for `**/`, one directory) at a miss. Where the glob fits the path with few misses, as
+// most do, this answers in about the path's length, as the engine did at the parent; it stops after
+// TRIES steps per character of the path and the glob, and the walk of every place at once answers
+// then, so a glob of many stars costs at most both.
+const TRIES = 8;
+function firstTry(toks) {
+  const m = toks.length;
+  const js = toks.filter((t) => t.k === 'J');
+  // The least a match holds from each place on: a wildcard never reaches into that room.
+  const rest = new Int32Array(m + 1);
+  for (let p = m - 1; p >= 0; p--) { const t = toks[p]; rest[p] = rest[p + 1] + (t.k === 'J' ? t.len : t.k === 'L' || t.k === 'Q' ? 1 : 0); }
+  return (s, budget) => {
+    const n = s.length;
+    const st = js.length ? new Map(js.map((j) => [j, { occ: null }])) : null;
+    // Each wildcard that reached past its least: its place, where it started, where it stands now.
+    const back = [];
+    let p = 0; let i = 0; let steps = 0;
+    for (;;) {
+      let ok = false;
+      if (++steps > budget) return undefined;
+      if (p === m) ok = i === n;
+      else {
+        const t = toks[p];
+        if (t.k === 'L') { if (s[i] === t.c) { p++; i++; continue; } }
+        else if (t.k === 'Q') { if (i < n && s.charCodeAt(i) !== 47) { p++; i++; continue; } }
+        else if (t.k === 'J') {
+          if (i + t.len + t.after <= n) {
+            const x = st.get(t);
+            steps += t.find ? (x.occ ? 0 : n) : t.len;
+            if (fits(t, x, s, i)) { p++; i += t.len; continue; }
+          }
+        } else {
+          const room = n - rest[p + 1];
+          if (room >= i) {
+            let e = i;
+            if (t.k === 'S') while (e < room && s.charCodeAt(e) !== 47) e++;
+            else { while (e < room && !LINE_END.test(s[e])) e++; if (t.k === 'D') { while (e > i && s.charCodeAt(e - 1) !== 47) e--; } }
+            steps += e - i;
+            back.push(p, i, e); p++; i = e; continue;
+          }
+        }
+      }
+      if (ok) return true;
+      // Go back: the last wildcard that can reach less does.
+      for (;;) {
+        if (!back.length) return false;
+        const at = back.length - 3; const q = back[at]; const lo = back[at + 1]; let e = back[at + 2];
+        if (toks[q].k === 'D') { if (e === lo) { back.length = at; continue; } e--; while (e > lo && s.charCodeAt(e - 1) !== 47) { e--; steps++; } }
+        else { if (e === lo) { back.length = at; continue; } e--; }
+        back[at + 2] = e; p = q + 1; i = e; break;
+      }
+    }
+  };
+}
+const LINE_END = /[\n\r\u2028\u2029]/;
 function bitWalk(toks) {
   const m = toks.length;
   const lit = new Map();
   let q = 0; let star = 0; let any = 0; let dirs = 0;
+  const js = [];
   toks.forEach((t, p) => {
     const b = 1 << p;
     if (t.k === 'L') lit.set(t.c, (lit.get(t.c) || 0) | b);
     else if (t.k === 'Q') q |= b;
     else if (t.k === 'S') star |= b;
     else if (t.k === 'A') any |= b;
-    else dirs |= b;
+    else if (t.k === 'D') dirs |= b;
+    else js.push({ j: t, b, out: b << 1 });
   });
   const skip = star | any | dirs;
   const end = 1 << m;
@@ -155,7 +274,19 @@ function bitWalk(toks) {
   return (s) => {
     let pl = close(1);
     let ins = pl & dirs;
-    for (let i = 0; i < s.length; i++) {
+    const st = js.length ? pieceState(js) : null;
+    let due = -1;
+    for (let i = 0; ; i++) {
+      if (st) {
+        for (let k = 0; k < js.length; k++) {
+          const x = st[k];
+          if (x.h < x.due.length && x.due[x.h] === i) { x.h++; pl = close(pl | js[k].out); ins |= pl & dirs; }
+        }
+        for (let k = 0; k < js.length; k++) {
+          if ((pl & js[k].b) && fits(js[k].j, st[k], s, i)) { const at = i + js[k].j.len; st[k].due.push(at); if (at > due) due = at; }
+        }
+      }
+      if (i === s.length) break;
       const code = s.charCodeAt(i);
       const lineEnd = code === 10 || code === 13 || code === 0x2028 || code === 0x2029;
       let np = (pl & (code < 128 ? ascii[code] : (lit.get(s[i]) || 0))) << 1;
@@ -163,7 +294,7 @@ function bitWalk(toks) {
       if (!lineEnd) np |= pl & any;
       const kept = lineEnd ? 0 : ins;
       if (code === 47) np |= ins << 1;
-      if (!np && !kept) return false;
+      if (!np && !kept && due <= i) return false;
       pl = close(np);
       ins = kept | (pl & dirs);
     }
@@ -180,13 +311,15 @@ function wordWalk(toks) {
   // A character's places are listed once; its mask is made when a path first holds it, so the
   // memory is the characters the paths hold, never every character the glob does.
   const at = new Map();
+  const js = [];
   toks.forEach((t, p) => {
     const w = Math.floor(p / B); const b = 1 << (p % B);
     if (t.k === 'L') { if (!at.has(t.c)) at.set(t.c, []); at.get(t.c).push(p); }
     else if (t.k === 'Q') q[w] |= b;
     else if (t.k === 'S') star[w] |= b;
     else if (t.k === 'A') any[w] |= b;
-    else dirs[w] |= b;
+    else if (t.k === 'D') dirs[w] |= b;
+    else js.push({ j: t, w, b, ow: Math.floor((p + 1) / B), ob: 1 << ((p + 1) % B) });
     if (t.k === 'S' || t.k === 'A' || t.k === 'D') skip[w] |= b;
   });
   const none = mask();
@@ -222,13 +355,30 @@ function wordWalk(toks) {
     }
     return W - 1;
   };
+  // Words a closure from w reached that now hold a place are listed (the list is put in order after).
+  const enlist = (w, e) => { for (let x = w; x <= e; x++) { ins[x] |= pl[x] & dirs[x]; if ((pl[x] | ins[x]) && !seen[x]) { seen[x] = 1; act[nAct++] = x; } } };
   return (s) => {
     pl.fill(0); np.fill(0); ins.fill(0); seen.fill(0); nAct = 0;
     pl[0] = 1;
     const e0 = closeAt(pl, 0);
     for (let w = 0; w <= e0; w++) ins[w] = pl[w] & dirs[w];
     for (let w = 0; w <= e0; w++) if (pl[w] | ins[w]) { seen[w] = 1; act[nAct++] = w; }
-    for (let i = 0; i < s.length; i++) {
+    const st = js.length ? pieceState(js) : null;
+    let due = -1;
+    for (let i = 0; ; i++) {
+      if (st) {
+        let came = false;
+        for (let k = 0; k < js.length; k++) {
+          const x = st[k];
+          if (x.h < x.due.length && x.due[x.h] === i) { x.h++; const j = js[k]; pl[j.ow] |= j.ob; enlist(j.ow, closeAt(pl, j.ow)); came = true; }
+        }
+        if (came) act.subarray(0, nAct).sort();
+        for (let k = 0; k < js.length; k++) {
+          const j = js[k];
+          if ((pl[j.w] & j.b) && fits(j.j, st[k], s, i)) { const t = i + j.j.len; st[k].due.push(t); if (t > due) due = t; }
+        }
+      }
+      if (i === s.length) break;
       const code = s.charCodeAt(i);
       const lineEnd = code === 10 || code === 13 || code === 0x2028 || code === 0x2029;
       const slash = code === 47;
@@ -253,7 +403,7 @@ function wordWalk(toks) {
         live |= v | (lineEnd ? 0 : ins[w]);
         prev = w;
       }
-      if (!live) return false;
+      if (!live && due <= i) return false;
       // Close each run of walked words; a closure may carry past the last of them.
       let ends = -1;
       for (let k = 0; k < n; k++) { const w = nxt[k]; if (w > ends) ends = closeAt(np, w); }
