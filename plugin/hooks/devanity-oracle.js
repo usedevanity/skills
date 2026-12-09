@@ -218,6 +218,7 @@ function persistDecisions(root, blocks, sid) {
 // only, said after a human had already answered. Read when the block is rendered, so the agent
 // writes it again before anybody sees it. Only where some key would resolve the name: an area the
 // map lacks, a risk acceptance (never written to the map) and a question already asked are left.
+const AXIS_REFUSED_MAX = 20;   // as many as one message may queue
 function axisRefusals(root, blocks, knownIds) {
   const loaded = rulesMod.loadRules(root);
   const paths = loaded.present && !loaded.errors.length && loaded.raw && loaded.raw.paths;
@@ -226,10 +227,11 @@ function axisRefusals(root, blocks, knownIds) {
   const out = [];
   for (const b of blocks) {
     if (!(b.status === 'blocking' || b.status === 'provisional') || b.kind === 'acceptance' || !b.rule || knownIds.has(b.id)) continue;
-    const { area, slug } = rulesMod.axisParts(b.axis);
+    const { area, slug } = rulesMod.axisParts(b.axis, keys);
     if (!area || Object.prototype.hasOwnProperty.call(paths, area)) continue;
     const named = rulesMod.keysNamed(keys, area);
     if (named.length) out.push({ block: b, id: b.id, named: area, slug, keys: named.slice(0, 3) });
+    if (out.length >= AXIS_REFUSED_MAX) break;   // the rest is queued as it is: a bounded trace, and every refusal named
   }
   return out;
 }
@@ -1034,9 +1036,9 @@ const formNote = (ids) => [
 const axisNote = (refused) => [
   'devanity: a decision names its area by a name that is no key of the map, so its answer could not be written there as a rule. It was not queued.',
   'Write the block again, whole, with the key of the map first in `axis:`:',
-  ...refused.slice(0, 10).flatMap((r) => [
+  ...refused.flatMap((r) => [
     `- ${rt.clip(r.id, 40)} names \`${rt.clip(r.named, 120)}\`:`,
-    ...r.keys.map((k) => `  - axis: ${rt.clip(k, 200)} × ${rt.clip(r.slug || '<slug>', 120)}`),
+    ...r.keys.map((k) => `  - axis: ${k} × ${rt.clip(r.slug || '<slug>', 120)}`),
   ]),
 ];
 

@@ -201,6 +201,61 @@ describe('the axis of a [DECIDE] is resolved against the map when it is rendered
     assert.deepEqual(rulesMod.keysNamed(keys, 'billing/**'), [], 'a key is no nickname');
     assert.deepEqual(rulesMod.keysNamed(['**', 'billing/**'], 'billing/x.py'), ['billing/**', '**'], 'the narrower key first');
   });
+
+  test('a name the agent wrote never stalls the stop against a key with many wildcards', async () => {
+    const d = repo({ version: 1, paths: { '**/*-*-*-*-*.md': { tier: 'normal' }, 'billing/**': { tier: 'high-risk' } } });
+    const t0 = Date.now();
+    const r = await run(ORACLE, { input: stopPayload(d, decideBlock('blocking', 'G-001', 'Which?', { axis: `${'-'.repeat(380)} × s` })), cwd: d, timeoutMs: 8000 });
+    assert.equal(r.code, 0, `killed after ${Date.now() - t0} ms`);
+    assert.ok(Date.now() - t0 < 4000, `${Date.now() - t0} ms`);
+    assert.equal(ledger.decisions(d).length, 1, 'queued as it is');
+  });
+
+  test('every refused block is named, and no more than twenty are refused in one message', async () => {
+    const d = repo(WIDE);
+    const many = (k) => Array.from({ length: k }, (_, i) => decideBlock('blocking', `G-${String(i + 1).padStart(3, '0')}`, `Question ${i + 1}?`, { axis: 'catalog × retention', rule: `rule ${i + 1}` })).join('\n\n');
+    const r = await run(ORACLE, { input: stopPayload(d, many(12)), cwd: d });
+    const { reason } = JSON.parse(r.stdout);
+    for (const id of ['G-001', 'G-010', 'G-011', 'G-012']) assert.ok(reason.includes(id), `${id}: ${reason}`);
+    assert.equal(ledger.decisions(d).length, 0);
+    const e = repo(WIDE);
+    await run(ORACLE, { input: stopPayload(e, many(30)), cwd: e });
+    assert.equal(ledger.read(e, 'events').filter((x) => x.kind === 'decide_axis_refused').length, 20);
+  });
+
+  test('an axis that resolved before still resolves: an x glued to text, a key that carries backticks', async () => {
+    const d = repo({ version: 1, paths: { 'billing/**': { tier: 'high-risk' }, '`gen`/**': { tier: 'normal' } } });
+    const cases = [['G-001', 'billing/** xref', 'billing/**'], ['G-002', 'billing/**x proration', 'billing/**'], ['G-003', 'billing/**xproration', 'billing/**'], ['G-004', '`gen`/** × naming', '`gen`/**']];
+    for (const [id, axis, area] of cases) {
+      const r = await run(ORACLE, { input: stopPayload(d, decideBlock('blocking', id, `Question ${id}?`, { axis, rule: `the rule of ${id}` })), cwd: d });
+      assert.equal(r.stdout, '', `${axis}: ${r.stdout}`);
+      const ans = await run(MODE, { input: prompt(d, `/devanity decide ${id} prorate`), cwd: d });
+      assert.ok(ans.stdout.includes(`under ${area}`), `${axis}: ${ans.stdout}`);
+    }
+  });
+
+  test('the refusal rides with the form note in one reason, and its event says what was named and which keys', async () => {
+    const d = repo(WIDE);
+    const fenced = ['```', decideBlock('blocking', 'G-002', 'Which currency?', { axis: 'billing/** × currency' }), '```'].join('\n');
+    const r = await run(ORACLE, { input: stopPayload(d, `${decideBlock('provisional', 'G-001', 'Keep gone listings?', { axis: 'catalog × retention', acted: 'src/a.js, flip the flag' })}\n\n${fenced}`), cwd: d });
+    const { reason } = JSON.parse(r.stdout);
+    assert.ok(reason.includes('packages/core/src/modules/catalog/** × retention'), reason);
+    assert.ok(reason.includes('G-002 reads as a decision but was not queued'), reason);
+    const ev = ledger.read(d, 'events').find((x) => x.kind === 'decide_axis_refused');
+    assert.deepEqual([ev.id, ev.named, ev.keys], ['G-001', 'catalog', ['packages/core/src/modules/catalog/**']]);
+  });
+
+  test('the narrower key comes first whatever the file order, and a covering key before one that only carries the word', () => {
+    const k = rulesMod.keysNamed;
+    const seen = k(['a/b/*', '*/b/c.ts', 'a/**/*/**', '*/*/c.ts'], 'a/b/c.ts');
+    assert.ok(seen.indexOf('a/b/*') < seen.indexOf('a/**/*/**') && seen.indexOf('*/b/c.ts') < seen.indexOf('*/*/c.ts'), String(seen));
+    assert.ok(seen.slice(0, 3).includes('a/b/*'), 'a key no other key narrows survives the cut to three');
+    const order = k(['a/**', '*/b/c.ts', 'a/b/**', 'a/b/*'], 'a/b/c.ts');
+    assert.ok(order.indexOf('a/b/*') < order.indexOf('a/b/**') && order.indexOf('a/b/**') < order.indexOf('a/**'), String(order));
+    assert.equal(k(['apps/web/src/features/billing/components/**', 'services/billing/**', 'packages/billing/**', 'billing/**'], 'billing')[0], 'billing/**');
+    assert.deepEqual(k(['src/a/**'], 'a'), ['src/a/**'], 'a word of one letter is a word');
+    assert.deepEqual(k([`${'k'.repeat(201)}/billing/**`], 'billing'), [], 'a key too long to be told whole names nothing');
+  });
 });
 
 describe('/devanity accept answers the provisional batch', () => {

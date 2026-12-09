@@ -250,6 +250,19 @@ function scopeGlobs(scope) {
 const SCOPE_SEGMENTS_MAX = 32;
 const SCOPE_DEEP_MAX = 4;
 const wild = (s) => /[*?]/.test(s);
+// One segment against a segment pattern (`*` any run, `?` one character), in time linear in both: a
+// RegExp built from the pattern backtracks without bound on a run of the pattern's own literals.
+function segMatch(pat, seg) {
+  let p = 0; let s = 0; let star = -1; let mark = 0;
+  while (s < seg.length) {
+    if (p < pat.length && (pat[p] === '?' || (pat[p] !== '*' && pat[p] === seg[s]))) { p++; s++; }
+    else if (p < pat.length && pat[p] === '*') { star = p++; mark = s; }
+    else if (star >= 0) { p = star + 1; s = ++mark; }
+    else return false;
+  }
+  while (pat[p] === '*') p++;
+  return p === pat.length;
+}
 function segments(glob) {
   const segs = String(glob).split('/');
   const ok = segs.length <= SCOPE_SEGMENTS_MAX && segs.filter((s) => s === '**').length <= SCOPE_DEEP_MAX && !segs.some((s) => s !== '**' && s.includes('**'));
@@ -259,14 +272,14 @@ function within(a, b) {
   if (!b.length) return !a.length;
   if (b[0] === '**') return b.length === 1 ? a.length > 0 : within(a, b.slice(1)) || (a.length > 0 && within(a.slice(1), b));
   if (!a.length || a[0] === '**') return false;
-  const seg = b[0] === '*' || (wild(a[0]) ? a[0] === b[0] : globToRegExp(b[0]).test(a[0]));   // two patterns: the same text, or no
+  const seg = b[0] === '*' || (wild(a[0]) ? a[0] === b[0] : segMatch(b[0], a[0]));   // two patterns: the same text, or no
   return seg && within(a.slice(1), b.slice(1));
 }
 function meets(a, b) {
   if (!a.length || !b.length) return !a.length && !b.length;
   if (a[0] !== '**' && b[0] === '**') return meets(b, a);
   if (a[0] === '**') return a.length === 1 || meets(a.slice(1), b) || meets(a, b.slice(1));
-  const seg = wild(a[0]) ? (wild(b[0]) || globToRegExp(a[0]).test(b[0])) : globToRegExp(b[0]).test(a[0]);   // two patterns: maybe
+  const seg = wild(a[0]) ? (wild(b[0]) || segMatch(a[0], b[0])) : segMatch(b[0], a[0]);   // two patterns: maybe
   return seg && meets(a.slice(1), b.slice(1));
 }
 // Every path `inner` matches is matched by `outer`. Sound, not complete: false when it cannot tell.
@@ -757,29 +770,38 @@ function commandAuthority(rules, command) {
 
 // An axis is `<map area> × <slug>`: the area as written or between backticks. A plain `x` separates
 // only between spaces, so `src/index/** × naming` is one area and no key is cut at a letter.
-function axisParts(axis) {
+function axisParts(axis, keys) {
   if (typeof axis !== 'string') return { area: '', slug: '' };
-  const m = /\s*×\s*|\s+x\s+/.exec(axis);
-  const area = (m ? axis.slice(0, m.index) : axis).trim().replace(/^`+|`+$/g, '').trim();
-  return { area, slug: m ? axis.slice(m.index + m[0].length).trim() : '' };
+  const cut = (re) => { const m = re.exec(axis); return m ? [axis.slice(0, m.index).trim(), axis.slice(m.index + m[0].length).trim()] : [axis.trim(), '']; };
+  const [raw, slug] = cut(/\s*×\s*|\s+x\s+/);
+  const area = raw.replace(/^`+|`+$/g, '').trim();
+  // A key of the map is read as itself before any other reading: one written with its backticks,
+  // and one the former split (at any ×, or any letter x) used to reach.
+  if (Array.isArray(keys) && !keys.includes(area)) {
+    if (keys.includes(raw)) return { area: raw, slug };
+    const [was, rest] = cut(/\s*[×x]\s*/);
+    if (keys.includes(was)) return { area: was, slug: rest };
+  }
+  return { area, slug };
 }
-const axisArea = (axis) => axisParts(axis).area;
+const axisArea = (axis, keys) => axisParts(axis, keys).area;
 // The keys of a map a name would resolve to when it is no key itself: a key that covers the name
-// read as a path, a directory or a narrower glob, or one that carries it as a whole word. The
-// narrower key first. A phrase names nothing: only one word or one path is read.
+// read as a path, a directory or a narrower glob, then one that carries it as a whole word. The
+// narrower key first. A phrase names nothing: only one word or one path is read. A key the
+// segment reading cannot follow, or too long to be echoed whole, is never offered.
+const KEY_ECHO_MAX = 200;
 function keysNamed(keys, name) {
   const n = typeof name === 'string' ? name.trim() : '';
   if (!n || n.length > 400 || /\s/.test(n) || keys.includes(n)) return [];
-  const word = /^[A-Za-z0-9_-]{2,}$/.test(n) ? n.toLowerCase() : null;
-  const covers = (k) => {
-    try {
-      if (/[*?[\]{}]/.test(n)) return globWithin(n, k);
-      return globToRegExp(k).test(n) || globWithin(`${n.replace(/\/+$/, '')}/**`, k);
-    } catch (e) { return false; }
-  };
-  const hits = keys.filter((k) => typeof k === 'string' && (covers(k) || (word && k.toLowerCase().split(/[^a-z0-9_-]+/).includes(word))));
-  const inside = (a, b) => { try { return globWithin(a, b); } catch (e) { return false; } };
-  return hits.sort((a, b) => (inside(a, b) && !inside(b, a) ? -1 : inside(b, a) && !inside(a, b) ? 1 : b.length - a.length));
+  const word = /^[A-Za-z0-9_-]+$/.test(n) ? n.toLowerCase() : null;
+  const dir = wild(n) ? null : `${n.replace(/\/+$/, '')}/**`;
+  const covers = (k) => globWithin(n, k) || (dir !== null && globWithin(dir, k));
+  const carries = (k) => word !== null && k.toLowerCase().split(/[^a-z0-9_-]+/).includes(word);
+  const hits = keys.filter((k) => typeof k === 'string' && k.length <= KEY_ECHO_MAX)
+    .map((k, at) => ({ k, at, covers: covers(k) })).filter((h) => h.covers || carries(h.k));
+  // How many of the others hold it: a count is an order, where pairwise containment mixed with length was none.
+  for (const h of hits) h.depth = hits.filter((o) => o !== h && globWithin(h.k, o.k) && !globWithin(o.k, h.k)).length;
+  return hits.sort((a, b) => (b.covers - a.covers) || (b.depth - a.depth) || (b.k.length - a.k.length) || (a.at - b.at)).map((h) => h.k);
 }
 
 module.exports = {
