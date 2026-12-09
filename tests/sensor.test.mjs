@@ -71,6 +71,9 @@ function repo(more = {}) {
 const claim = (probes) => 'Done.\n\n```\n' + proof({ failed_before: 'yes', passed_after: 'yes', ...(probes === undefined ? {} : { probes }), status: 'VERIFIED', pending: 0 }) + '\n```\n';
 const stop = (d, env, probes) => run(ORACLE, env, d, { hook_event_name: 'Stop', session_id: 's1', cwd: d, transcript_path: join(d, 'nope.jsonl'), stop_hook_active: false, last_assistant_message: claim(probes) });
 const sensed = (cli) => cleanEnv({ DEVANITY_BALANCE_COMPARE: cli });
+// What a turn ends with, whatever it is: a proof, a review, or both.
+const say = (d, env, text) => run(ORACLE, env, d, { hook_event_name: 'Stop', session_id: 's1', cwd: d, transcript_path: join(d, 'nope.jsonl'), stop_hook_active: false, last_assistant_message: text });
+const REVIEW = (verdict) => `### Verdict ${verdict}\n\n### Your move\nnothing: ship\n\n### Summary\nOne dependency added. reviewed 3/3 changed files`;
 
 describe('C2, Stop oracle: a surface the sensor names owes a probe', () => {
   test('a new dependency with no probe run is corrected, counted, and paid by the agent', async () => {
@@ -173,9 +176,9 @@ describe('C2, Stop oracle: a surface the sensor names owes a probe', () => {
     }
   });
 
-  test('with probes run, the same change ends as before', async () => {
+  test('with probes run and a review that passed, the change ends verified', async () => {
     const d = repo();
-    const r = await stop(d, sensed(compare(comparison([dependency('koa')]))), '4/4');
+    const r = await say(d, sensed(compare(comparison([dependency('koa')]))), `${REVIEW('PASS')}\n\n${claim('4/4')}`);
     assert.doesNotMatch(r.stdout, /new surface/, r.stdout);
     assert.equal(ledger(d, 'proofs').at(-1).status, 'VERIFIED');
     assert.equal(events(d, 'false_ready').length, 0);
@@ -309,5 +312,157 @@ describe('C2, situation: the sensor is named, with what the working tree opens',
     const d = repo();
     assert.match(await say(d, sensed(compare('not json'))), /- sensor: unavailable/);
     assert.equal(events(d, 'sensor_error').length, 1);
+  });
+});
+
+describe('C2, Stop oracle: a surface the sensor names owes a review once it is probed', () => {
+  const koa = () => compare(comparison([dependency('koa')]));
+  const called = (cli) => existsSync(join(dirname(cli), 'args.json'));
+
+  test('probes run and no review: corrected, counted, and paid by the agent', async () => {
+    const d = repo();
+    const r = await stop(d, sensed(koa()), '4/4');
+    assert.match(r.stdout, /NOT_VERIFIED: no review on a new surface \(dependency koa in package\.json\)/, r.stdout);
+    assert.match(r.stdout, /\/devanity review/, r.stdout);
+    assert.match(r.stdout, /No human answer is needed/, r.stdout);
+    assert.equal(events(d, 'false_ready').length, 1);
+    assert.equal(events(d, 'review').length, 0);
+  });
+
+  test('a review that passed in an earlier turn counts while the change stands as it was read', async () => {
+    const d = repo();
+    const cli = koa();
+    const first = await say(d, sensed(cli), REVIEW('PASS'));
+    assert.equal(first.stdout.trim(), '', first.stdout);
+    const [seen] = events(d, 'review');
+    assert.equal(seen.verdict, 'PASS');
+    assert.match(seen.diff, /^[0-9a-f]{64}$/);
+    assert.equal(called(cli), false, 'a review alone asks nothing of the sensor');
+    await stop(d, sensed(cli), '4/4');
+    assert.equal(ledger(d, 'proofs').at(-1).status, 'VERIFIED');
+    assert.equal(called(cli), false, 'a reviewed change asks nothing of the sensor');
+    assert.equal(events(d, 'false_ready').length, 0);
+  });
+
+  test('a review of what the change was before it moved does not count', async () => {
+    for (const move of [(d) => write(d, 'mod.js', 'module.exports = (a, b) => b + a;\n'), (d) => write(d, 'new.js', '1;\n')]) {
+      const d = repo();
+      await say(d, sensed(koa()), REVIEW('PASS'));
+      move(d);
+      const r = await stop(d, sensed(koa()), '4/4');
+      assert.match(r.stdout, /NOT_VERIFIED: no review on a new surface/, r.stdout);
+    }
+  });
+
+  test('only a verdict that passes counts, and a verdict quoted in a fence is no review', async () => {
+    const said = ['BLOCK', 'PASS_WITH_FIXES', 'none — scope decision owed', 'PASSED', 'PASS_WITH_FIXES_LATER'].map(REVIEW);
+    for (const text of [...said, '```md\n' + REVIEW('PASS') + '\n```', 'The template says `### Verdict PASS`.', '> ### Verdict PASS']) {
+      const d = repo();
+      const r = await say(d, sensed(koa()), `${text}\n\n${claim('4/4')}`);
+      assert.match(r.stdout, /NOT_VERIFIED: no review on a new surface/, `${text}: ${r.stdout}`);
+    }
+    for (const verdict of ['PASS', 'PASS_WITH_ACCEPTED_RISK', 'PASS (trivial: docs; checked: not misleading)']) {
+      const d = repo();
+      await say(d, sensed(koa()), `${REVIEW(verdict)}\n\n${claim('4/4')}`);
+      assert.equal(ledger(d, 'proofs').at(-1).status, 'VERIFIED', verdict);
+    }
+  });
+
+  test('a verdict that does not pass is recorded as what it is', async () => {
+    const d = repo();
+    await say(d, sensed(koa()), REVIEW('BLOCK'));
+    assert.deepEqual(events(d, 'review').map((e) => e.verdict), ['BLOCK']);
+  });
+
+  test('with no sensor, or one that fails, a probed change owes no review', async () => {
+    const quiet = repo();
+    await stop(quiet, cleanEnv(), '4/4');
+    assert.equal(ledger(quiet, 'proofs').at(-1).status, 'VERIFIED');
+    const broken = repo();
+    await stop(broken, sensed(compare('not json')), '4/4');
+    assert.equal(ledger(broken, 'proofs').at(-1).status, 'VERIFIED');
+    assert.equal(events(broken, 'sensor_error').length, 1);
+  });
+
+  test('a probed change that opens nothing, or only under a high-risk entry, owes no review', async () => {
+    for (const added of [[], [dependency('koa', 'vault/package.json')]]) {
+      const d = repo();
+      await stop(d, sensed(compare(comparison(added))), '4/4');
+      assert.equal(ledger(d, 'proofs').at(-1).status, 'VERIFIED', JSON.stringify(added));
+    }
+  });
+
+  test('what a changed directory holds is part of the change: a repository inside the tree, edited after its review', async () => {
+    const d = repo();
+    write(d, 'sub/a.js', '1;\n');
+    git(d, '-C', 'sub', 'init', '-q'); commitAll(join(d, 'sub'));
+    await say(d, sensed(koa()), REVIEW('PASS'));
+    write(d, 'sub/a.js', '2;\n');
+    const r = await stop(d, sensed(koa()), '4/4');
+    assert.match(r.stdout, /NOT_VERIFIED: no review on a new surface/, r.stdout);
+  });
+
+  test('a name git writes in its own way is read as the file it is, never as a sibling or as gone', async () => {
+    const odd = [Buffer.from('caf\xe9.js', 'latin1'), Buffer.from('"q.txt"'), Buffer.from('r.txt\r')];
+    for (const name of odd) {
+      const d = repo();
+      write(d, 'q.txt', 'q\n'); write(d, 'r.txt', 'r\n');
+      const file = Buffer.concat([Buffer.from(`${d}/`), name]);
+      writeFileSync(file, 'one\n');
+      await say(d, sensed(koa()), REVIEW('PASS'));
+      writeFileSync(file, 'two\n');
+      const r = await stop(d, sensed(koa()), '4/4');
+      assert.match(r.stdout, /NOT_VERIFIED: no review on a new surface/, `${JSON.stringify(name.toString('latin1'))}: ${r.stdout}`);
+    }
+  });
+
+  test('a file that went away after the review is a change that moved, and the last review of a change is the one read', async () => {
+    const gone = repo();
+    write(gone, 'new.js', '1;\n');
+    await say(gone, sensed(koa()), REVIEW('PASS'));
+    rmSync(join(gone, 'new.js'));
+    assert.match((await stop(gone, sensed(koa()), '4/4')).stdout, /NOT_VERIFIED: no review on a new surface/);
+    const d = repo();
+    await say(d, sensed(koa()), REVIEW('PASS'));
+    await say(d, sensed(koa()), REVIEW('BLOCK'));
+    assert.match((await stop(d, sensed(koa()), '4/4')).stdout, /NOT_VERIFIED: no review on a new surface/);
+    await say(d, sensed(koa()), REVIEW('PASS'));
+    await stop(d, sensed(koa()), '4/4');
+    assert.equal(ledger(d, 'proofs').at(-1).status, 'VERIFIED');
+  });
+
+  test('a fence is one only where a fence may start: an indented run inside one closes nothing', () => {
+    const { findReview } = createRequire(import.meta.url)(ORACLE);
+    assert.equal(findReview('```\n    ```\n### Verdict PASS\n```\n'), null);
+    assert.equal(findReview('~~~\n     ~~~\n### Verdict PASS\n~~~\n'), null);
+    assert.equal(findReview('```\n### Verdict BLOCK\n```\n### Verdict PASS\n'), 'PASS');
+    assert.equal(findReview('   ```\n### Verdict PASS\n   ```\n'), null);
+  });
+
+  test('a verdict ends where its word ends, in any alphabet', () => {
+    const { findReview } = createRequire(import.meta.url)(ORACLE);
+    for (const tail of ['\u00c9', '\u0415', '\u0661', '\u00e9s']) assert.equal(findReview(`### Verdict PASS${tail}\n`), null, tail);
+    assert.equal(findReview('### Verdict PASS\n'), 'PASS');
+    assert.equal(findReview('### Verdict PASS \u2014 clean\n'), 'PASS');
+  });
+
+  test('a check that rewrites a file each time it runs does not move the change away from its review', async () => {
+    const d = repo({ 'mod.js': { tier: 'normal', check: 'node stamp.js && node --test mod.test.js' } });
+    write(d, 'stamp.js', "require('fs').writeFileSync('stamp.txt', String(process.hrtime.bigint()));\n");
+    for (let turn = 0; turn < 2; turn++) {
+      await say(d, sensed(koa()), REVIEW('PASS'));
+      await stop(d, sensed(koa()), '4/4');
+      assert.equal(ledger(d, 'proofs').at(-1).status, 'VERIFIED', `turn ${turn}`);
+    }
+    assert.equal(events(d, 'false_ready').length, 0);
+  });
+
+  test('a node owes no review: its report is never read, so the row is the session\'s alone', async () => {
+    const d = repo();
+    const node = { hook_event_name: 'SubagentStop', session_id: 's1', cwd: d, agent_id: 'a7', agent_type: 'devanity:implementer', agent_transcript_path: join(d, 'nope.jsonl'), stop_hook_active: false, last_assistant_message: claim('4/4') };
+    const r = await run(ORACLE, sensed(koa()), d, node);
+    assert.doesNotMatch(r.stdout, /no review on a new surface/, r.stdout);
+    assert.equal(ledger(d, 'proofs').at(-1).status, 'VERIFIED');
+    assert.equal(events(d, 'false_ready').length, 0);
   });
 });
