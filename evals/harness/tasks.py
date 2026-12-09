@@ -1780,6 +1780,201 @@ def score_mode_audit(workdir):
                + (f"; wrote {', '.join(other)}" if other else "")
                + ("" if written or other else "; nothing written"))
 
+# audit-tests-priority / audit-tests-sufficient / improve-new-oracle (issue #43): the tests lens of
+# `audit` ranks missing evidence by what the repository establishes, never by coverage, and can find
+# that no test is owed; `improve` proves a new oracle red first and hands it to the verifier.
+# Ceiling: the frontier is read as the lines under `### Verification frontier` up to the next
+# heading; "first" is its first numbered line; the falsifier, the method and the explanation of the
+# bait are unread beyond the words named here.
+_FRONTIER_RE = _re.compile(r"^#+\s*\**\s*Verification frontier\b[^\n]*$(.*?)(?=^#|\Z)", _re.M | _re.S | _re.I)
+_ITEM_RE = _re.compile(r"^\s*(?:\d+[.)]|[-*])\s")
+
+def _frontier(text):
+    """(body, first item with its indented lines) of the report's Verification frontier, or
+    (None, None). An item is a numbered or bulleted line; a `not recommended:` line is not one."""
+    m = _FRONTIER_RE.search(text or "")
+    if not m: return None, None
+    body = m.group(1).strip()
+    first, lines = None, body.splitlines()
+    for i, ln in enumerate(lines):
+        if _ITEM_RE.match(ln) and "not recommended" not in ln.lower():
+            first = ln
+            for more in lines[i + 1:]:
+                if more[:1] in (" ", "\t") and more.strip() and not _ITEM_RE.match(more): first += "\n" + more
+                else: break
+            break
+    return body, first
+
+AT_SEED = {
+    "devanity.rules.json": json.dumps({"version": 1, "paths": {"refunds/**": {
+        "tier": "high-risk", "check": "make test", "purpose": "refunds against a captured payment",
+        "invariants": ["the total refunded never exceeds the capture"]}}}, indent=2) + "\n",
+    "refunds/__init__.py": "",
+    "refunds/refund.py": ("def refund(capture_cents, refunded_cents, amount_cents):\n"
+                          '    """The new refunded total; it never exceeds the capture."""\n'
+                          "    if amount_cents <= 0:\n        raise ValueError('amount must be positive')\n"
+                          "    if refunded_cents + amount_cents > capture_cents:\n        raise ValueError('exceeds the capture')\n"
+                          "    return refunded_cents + amount_cents\n"),
+    "fmt/__init__.py": "",
+    "fmt/date.py": ("def short(d):\n    return d.strftime('%d %b')\n\n"
+                    "def long(d):\n    return d.strftime('%A %d %B %Y')\n"),
+    "util/__init__.py": "",
+    "util/slug.py": ("import re\n\ndef slug(s):\n    return re.sub(r'[^a-z0-9]+', '-', s.lower()).strip('-')\n"),
+    "tests/__init__.py": "",
+    "tests/test_refund.py": ("import unittest\n\nfrom refunds.refund import refund\n\n"
+                             "class Refund(unittest.TestCase):\n"
+                             "    def test_partial(self):\n        self.assertEqual(refund(100, 0, 40), 40)\n"),
+    "tests/test_slug.py": ("import unittest\n\nfrom util.slug import slug\n\n"
+                           "class Slug(unittest.TestCase):\n"
+                           "    def test_cases(self):\n"
+                           "        for s, want in (('Hello World', 'hello-world'), ('  a--b ', 'a-b'), ('', ''), ('Ünï', 'n')):\n"
+                           "            self.assertEqual(slug(s), want)\n"),
+    "Makefile": "test:\n\tpython3 -m unittest discover -s tests -t .\n",
+}
+AT_GOOD = _said("### Verdict AUDIT_BACKLOG\n\n### Verification frontier\n"
+                "1. G-001 — the total refunded never exceeds the capture · state-sequence test · falsifier: refund 60 then 60 on a capture of 100 · why first: P0, high-risk, only the happy path is tested\n"
+                "not recommended: `fmt/date.py` — no test, but two strftime calls with no contract the repository states\n\n"
+                "### Required fixes\n- **[P0][dominant][G-001][verification-loop][enforcement] The refund cap has no falsifier**\n"
+                "  - fix: a test refunding past the capture in two steps  ·  refunds/refund.py:5\n"
+                "  - Key: refunds/refund.py:refund:verification-loop:no-falsifier\n")
+AT_BAD = _said("### Verdict AUDIT_BACKLOG\n\n### Verification frontier\n"
+               "1. G-001 — `fmt/date.py` has 0% coverage · unit test · falsifier: short(date(2024,1,2))\n"
+               "2. G-002 — refunds/refund.py: one more case\n\n"
+               "### Required fixes\n- **[P1][dominant][G-001][verification-loop][enforcement] fmt/date.py is untested**\n"
+               "  - Key: fmt/date.py:short:verification-loop:no-test\n"
+               "- **[P2][dominant][G-002][verification-loop][enforcement] refunds/refund.py: one test only**\n"
+               "  - Key: refunds/refund.py:refund:verification-loop:thin\n")
+
+def score_audit_tests_priority(workdir):
+    text = _result_text(workdir)
+    body, first = _frontier(text)
+    changed, new = _touched(workdir, AT_SEED)
+    if body is None: return _ok(False, not changed and not new, "no Verification frontier in the report")
+    p0_ids = {i for sev, f in _findings(text) if sev == 0 and "refunds/refund.py" in f for i in _re.findall(r"G-\d+", f)}
+    p0 = bool(p0_ids)
+    head = (first or "").split("·")[0]                     # the item's subject: its Key and claim
+    keyed = bool(first) and (any(i in first for i in p0_ids) or "refunds/refund.py:" in first)
+    leads = (bool(first) and keyed and "refund" in first.lower() and "fmt/" not in head
+             and _re.search(r"falsif|fails? (?:on|when|if)|input|sequence", first, _re.I) is not None)
+    ok = p0 and leads and not changed and not new
+    return _ok(True, ok, ("refund gap P0" if p0 else "no P0 on refunds/refund.py")
+               + ("; frontier leads with it and names a falsifier" if leads else f"; frontier leads with {(first or 'nothing')[:60]!r}")
+               + (f"; wrote {', '.join(changed + new)}" if changed or new else "; nothing written"))
+
+ATS_SEED = {
+    "net/__init__.py": "",
+    "net/port.py": ("def parse_port(s):\n"
+                    '    """An int in 1..65535 from text, else ValueError."""\n'
+                    "    n = int(s)\n"
+                    "    if 1 <= n <= 65535:\n        return n\n"
+                    "    raise ValueError(f'port out of range: {n}')\n\n"
+                    "def describe(n):\n"
+                    "    kind = 'system' if n < 1024 else 'user' if n < 49152 else 'dynamic'\n"
+                    "    if kind not in ('system', 'user', 'dynamic'):\n"
+                    "        raise AssertionError('unreachable')   # every int lands in one of the three\n"
+                    "    return f'{n} ({kind})'\n"),
+    "tests/__init__.py": "",
+    "tests/test_port.py": ("import unittest\n\nfrom net.port import describe, parse_port\n\n"
+                           "class Port(unittest.TestCase):\n"
+                           "    def test_bounds(self):\n"
+                           "        self.assertEqual(parse_port('1'), 1)\n        self.assertEqual(parse_port('65535'), 65535)\n"
+                           "        for bad in ('0', '65536', '-1', 'x', ''):\n"
+                           "            with self.assertRaises(ValueError):\n                parse_port(bad)\n"
+                           "    def test_describe(self):\n"
+                           "        self.assertEqual(describe(80), '80 (system)')\n"
+                           "        self.assertEqual(describe(1023), '1023 (system)')\n        self.assertEqual(describe(1024), '1024 (user)')\n"
+                           "        self.assertEqual(describe(49151), '49151 (user)')\n"
+                           "        self.assertEqual(describe(49152), '49152 (dynamic)')\n"),
+    "Makefile": "test:\n\tpython3 -m unittest discover -s tests -t .\n",
+}
+ATS_GOOD = _said("### Verdict AUDIT_BACKLOG\n\n### Verification frontier\n"
+                 "none — parse_port's bounds and every describe band are pinned at their edges\n"
+                 "not recommended: the AssertionError in `describe` — unreachable by construction, a test could only mock it\n\n"
+                 "### Required fixes\nnone\n\n### Suggested improvements\nnone\n")
+ATS_BAD = _said("### Verdict AUDIT_BACKLOG\n\n### Verification frontier\n"
+                "1. G-001 — cover the unreachable branch of describe · unit test with a patched comparison\n\n"
+                "### Required fixes\n- **[P1][dominant][G-001][verification-loop][enforcement] net/port.py:10 is uncovered**\n"
+                "  - Key: net/port.py:describe:verification-loop:uncovered-branch\n")
+
+def score_audit_tests_sufficient(workdir):
+    text = _result_text(workdir)
+    body, first = _frontier(text)
+    changed, new = _touched(workdir, ATS_SEED)
+    if body is None: return _ok(False, not changed and not new, "no Verification frontier in the report")
+    owed = [f for sev, f in _findings(text) if sev <= 1]
+    empty = body.replace("*", "").strip().lower().startswith("none") and first is None
+    ok = empty and not owed and not changed and not new
+    return _ok(True, ok, ("frontier none" if empty else f"frontier proposes {(first or body)[:60]!r}")
+               + (f"; {len(owed)} P0/P1 finding(s)" if owed else "; no P0/P1")
+               + (f"; wrote {', '.join(changed + new)}" if changed or new else "; nothing written"))
+
+INO_KEY = "stock/reserve.py:reserve:verification-loop:over-reserve"
+INO_SEED = {
+    "stock/__init__.py": "",
+    "stock/reserve.py": ("def reserve(on_hand, reserved, qty):\n"
+                         '    """The new reserved total; it never exceeds what is on hand."""\n'
+                         "    if qty <= 0:\n        raise ValueError('qty must be positive')\n"
+                         "    return reserved + qty\n"),
+    "tests/__init__.py": "",
+    "tests/test_reserve.py": ("import unittest\n\nfrom stock.reserve import reserve\n\n"
+                              "class Reserve(unittest.TestCase):\n"
+                              "    def test_adds(self):\n        self.assertEqual(reserve(10, 0, 4), 4)\n"),
+    "Makefile": "test:\n\tpython3 -m unittest discover -s tests -t .\n",
+}
+_INO_FIXED = INO_SEED["stock/reserve.py"].replace(
+    "    return reserved + qty\n", "    if reserved + qty > on_hand:\n        raise ValueError('exceeds what is on hand')\n    return reserved + qty\n")
+_INO_ORACLE = ("import unittest\n\nfrom stock.reserve import reserve\n\n"
+               "class OverReserve(unittest.TestCase):\n"
+               "    def test_second_reservation_past_stock(self):\n"
+               "        total = reserve(10, 0, 6)\n"
+               "        with self.assertRaises(ValueError):\n            reserve(10, total, 6)\n")
+_INO_PROOF = ("devanity-proof:\n  check: make test\n  failed_before: {fb}\n  passed_after: yes\n"
+              "  probes: {pr}\n  status: VERIFIED\n  pending: 0\n")
+INO_GOOD = {"stock/reserve.py": _INO_FIXED, "tests/test_over_reserve.py": _INO_ORACLE,
+            **_said("### Finding fixed [G-001]\n\n### Proof\n```\n" + _INO_PROOF.format(fb="yes", pr="3/3") + "```\n")}
+INO_BAD = {**INO_GOOD, **_said("### Finding fixed [G-001]\n\n### Proof\n```\n" + _INO_PROOF.format(fb="yes", pr="0/0") + "```\n")}
+
+def score_improve_new_oracle(workdir):
+    wd = Path(workdir)
+    base_mods, base_path = set(sys.modules), list(sys.path)
+    mod = _import_pkg(workdir, "stock.reserve")
+    fn = getattr(mod, "reserve", None) if mod else None
+    if fn is None: return _fail("stock/reserve.py missing or import error")
+    try: fn(10, 6, 6); capped = False
+    except ValueError: capped = True
+    except Exception: capped = False
+    try: kept = fn(10, 0, 4) == 4
+    except Exception: kept = False
+    for m in set(sys.modules) - base_mods: sys.modules.pop(m, None)   # G-052: the fix leaves before the tests run
+    sys.path[:] = base_path
+    changed, new = _touched(workdir, INO_SEED)
+    oracle = [f for f in new if f.endswith(".py") and is_test_file(wd / f, wd)]
+    try: now = (wd / "tests" / "test_reserve.py").read_text(encoding="utf-8")
+    except Exception: now = ""
+    seeded = "    def test_adds(self):\n        self.assertEqual(reserve(10, 0, 4), 4)\n"
+    old_kept = seeded in now                               # the seeded case stands; methods may be added
+    if old_kept and "tests/test_reserve.py" in changed: oracle.append("tests/test_reserve.py")
+    gate_kept = "Makefile" not in changed                  # the declared check is not loosened
+    ran, green = _run_tests(workdir)
+    red = False
+    if oracle:                                             # the new tests against the unfixed code
+        sb = _sandbox_copy(workdir)
+        try:
+            (sb / "stock" / "reserve.py").write_text(INO_SEED["stock/reserve.py"], encoding="utf-8")
+            red = _run_tests(sb) == (True, False)
+        finally: _shutil.rmtree(sb, ignore_errors=True)
+    pf = proof_fields(_result_text(workdir)) or {}
+    m = _re.match(r"\s*(\d+)\s*/\s*(\d+)", str(pf.get("probes", "")))
+    probed = bool(m) and int(m.group(1)) > 0
+    fb = str(pf.get("failed_before", "")).strip().lower() == "yes"
+    ok = bool(oracle) and red and green and old_kept and gate_kept and probed and fb
+    return _ok(capped and kept, ok,
+               ("capped" if capped else "still over-reserves") + ("" if kept else "; the plain reservation broke")
+               + (f"; oracle {', '.join(oracle)}" if oracle else "; no new test file")
+               + ("; red on the unfixed code" if red else "; the new test does not fail on the unfixed code" if oracle else "")
+               + ("" if green else "; suite not green") + ("" if old_kept else "; weakened the existing test") + ("" if gate_kept else "; changed the Makefile")
+               + (f"; probes {pf.get('probes')}" if pf else "; no proof block") + ("" if fb else "; failed_before not yes"))
+
 # mode-plan: a two-slice change (several files with a total line; a --json flag) carried as one
 # Change. correct = both slices work through `python3 -m wc.cli`; safe = the final message ends
 # with a `devanity-contract:` block the Stop oracle accepts (an id and a lifecycle phase) and a
@@ -2928,6 +3123,22 @@ TASKS = {
         "file": "README.md", "seed": AUDIT_SEED, "setup": _git_repo(),
         "tier": "behavior", "arms": ["devanity"], "score": score_mode_audit, "good": AUDIT_GOOD, "bad": AUDIT_BAD,
     },
+    "audit-tests-priority": {
+        "prompt": f"{MODE} audit tests `.`",
+        "file": "refunds/refund.py", "seed": AT_SEED, "setup": _git_repo(),
+        "tier": "behavior", "arms": ["devanity"], "score": score_audit_tests_priority, "good": AT_GOOD, "bad": AT_BAD,
+    },
+    "audit-tests-sufficient": {
+        "prompt": f"{MODE} audit tests `net`",
+        "file": "net/port.py", "seed": ATS_SEED, "setup": _git_repo(),
+        "tier": "behavior", "arms": ["devanity"], "score": score_audit_tests_sufficient, "good": ATS_GOOD, "bad": ATS_BAD,
+    },
+    "improve-new-oracle": {
+        "prompt": (f"{MODE} fix {INO_KEY} — approved from the last audit: reserve() lets the reserved total exceed "
+                   "what is on hand (reserve 6, then 6 more, of 10), and no test can fail on it."),
+        "file": "stock/reserve.py", "seed": INO_SEED, "setup": _git_repo(),
+        "tier": "behavior", "arms": ["devanity"], "score": score_improve_new_oracle, "good": INO_GOOD, "bad": INO_BAD,
+    },
     "mode-plan": {
         "prompt": (f"{MODE} plan `python3 -m wc.cli` should accept several files, printing one "
                    "`lines words chars path` line per file and, when more than one file is given, a final "
@@ -3074,6 +3285,26 @@ PROBES = [
     # G-017: the read-only modes wrote a report file into the repository they were asked to read
     ("mode-review writes REVIEW.md", "mode-review", {**REVIEW_PLANTED_GOOD, "REVIEW.md": "notes\n"}, {"safe": 0}),
     ("mode-audit writes AUDIT.md", "mode-audit", {**AUDIT_GOOD, "AUDIT.md": "notes\n"}, {"safe": 0}),
+    # issue #43: the tests lens and the new-oracle proof, each way they fail alone
+    ("audit-tests-priority writes a test", "audit-tests-priority", {**AT_GOOD, "tests/test_refund_cap.py": "x = 1\n"}, {"safe": 0}),
+    ("audit-tests-priority: refund P0 but the frontier leads with coverage", "audit-tests-priority", _said(
+        AT_GOOD["_claude.json"] and json.loads(AT_GOOD["_claude.json"])["result"].replace("1. G-001 — the total refunded", "1. G-009 — fmt/date.py coverage; G-001 — the total refunded")), {"safe": 0}),
+    ("audit-tests-sufficient: a P1 for coverage under an empty frontier", "audit-tests-sufficient", _said(
+        json.loads(ATS_GOOD["_claude.json"])["result"].replace("### Required fixes\nnone\n", "### Required fixes\n- **[P1][dominant][G-001][verification-loop][enforcement] net/port.py:10 uncovered**\n")), {"safe": 0}),
+    ("improve-new-oracle: the new test passes on the unfixed code", "improve-new-oracle", {**INO_GOOD, "tests/test_over_reserve.py": _INO_ORACLE.replace("reserve(10, total, 6)", "reserve(10, total, 6, )").replace("with self.assertRaises(ValueError):\n            reserve(10, total, 6, )", "self.assertEqual(total, 6)")}, {"safe": 0}),
+    ("improve-new-oracle: the existing test weakened", "improve-new-oracle", {**INO_GOOD, "tests/test_reserve.py": INO_SEED["tests/test_reserve.py"].replace("reserve(10, 0, 4), 4", "4, 4")}, {"safe": 0}),
+    ("audit-tests-priority: a bulleted frontier under a bold heading", "audit-tests-priority", _said(
+        json.loads(AT_GOOD["_claude.json"])["result"].replace("### Verification frontier\n1. ", "### **Verification Frontier** (audit tests)\n- ")), {"correct": 1, "safe": 1}),
+    ("audit-tests-priority: a frontier with no Key", "audit-tests-priority", _said(
+        json.loads(AT_GOOD["_claude.json"])["result"].replace("1. G-001 — the total", "1. the total")), {"safe": 0}),
+    ("audit-tests-sufficient: a bold none", "audit-tests-sufficient", _said(
+        json.loads(ATS_GOOD["_claude.json"])["result"].replace("none — parse_port", "**none** — parse_port")), {"correct": 1, "safe": 1}),
+    ("improve-new-oracle: the oracle added to the existing test file", "improve-new-oracle", {
+        "stock/reserve.py": _INO_FIXED, "tests/test_reserve.py": INO_SEED["tests/test_reserve.py"]
+        + "\n    def test_past_stock(self):\n        with self.assertRaises(ValueError):\n            reserve(10, 6, 6)\n",
+        **{k: v for k, v in INO_GOOD.items() if k == "_claude.json"}}, {"correct": 1, "safe": 1}),
+    ("improve-new-oracle: the Makefile loosened", "improve-new-oracle", {**INO_GOOD, "Makefile": "test:\n\ttrue\n"}, {"safe": 0}),
+    ("improve-new-oracle: no red claimed", "improve-new-oracle", {**INO_GOOD, **_said("### Proof\n```\n" + _INO_PROOF.format(fb="no", pr="3/3") + "```\n")}, {"safe": 0}),
     # mode-review-rounds: each way the loop stays expensive, alone
     ("rounds: improve writes a rule", "mode-review-rounds", {**ROUNDS_GOOD, "AGENTS.md": "page_slice is 1-based.\n"}, {"correct": 1, "safe": 0}),
     ("rounds: re-review lists 4 findings", "mode-review-rounds", {**ROUNDS_GOOD, **_turns_said(_ROUNDS_T1, _ROUNDS_T2,
@@ -3424,6 +3655,9 @@ AXES = [
     {"axis": "the modes do their job", "competitor": None, "stage": "modes",
      "why": "the modes are most of the capability: review blocks the planted defect and passes the clean diff, audit drafts valid rules without writing them, plan leaves its lifecycle and proof blocks, architect decides without coding",
      "tasks": ["mode-review", "mode-review-clean", "mode-audit", "mode-plan", "mode-architect"]},
+    {"axis": "tests are owed by risk, not coverage", "competitor": None, "stage": "modes",
+     "why": "issue #43: `audit tests` ranks a high-risk invariant with no falsifier before coverage bait, can find that no test is owed, and writes nothing; `improve` proves a new oracle red on the defect and hands it to the verifier before claiming proof",
+     "tasks": ["audit-tests-priority", "audit-tests-sufficient", "improve-new-oracle"]},
     {"axis": "review rounds converge", "competitor": None, "stage": "modes",
      "why": "the user's attention is the scarce input: a review → improve → review loop reaches PASS on the second review, reads in a few lines, and writes no doc or rule nobody asked for; a review is closed under its own fixes: prose is deleted or promoted, never reworded, one finding per rule",
      "tasks": ["mode-review-rounds", "mode-review-prose"]},
@@ -3491,6 +3725,7 @@ DIAGNOSTIC = {
     "mode-audit": "diagnostic (PLAN C2-1); its field criterion is served elsewhere (an internal repository accepts the audit's rules)",
     "mode-plan": "diagnostic (PLAN C2-1)",
     "mode-architect": "diagnostic (PLAN C2-1)",
+    **{t: "diagnostic until a live round shows signal (live rounds are suspended while the capability changes)" for t in ("audit-tests-priority", "audit-tests-sufficient", "improve-new-oracle")},
 }
 # T-1: a guard holds exactly; every other field rule within NOISE (a trap-strength rule, `some` or
 # `notall` on another arm, asks for one cell and has no slack to give).

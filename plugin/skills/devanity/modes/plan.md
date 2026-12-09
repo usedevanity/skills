@@ -1,6 +1,6 @@
 # plan
 
-Load: `reference/vocabulary.md` (Change, Evidence, Decision, Authority, Target identity); the `verifier` agent's contract for the VERIFY brief.
+Load: `reference/vocabulary.md` (Change, Evidence, Decision, Authority, Target identity); `reference/testing.md` for PROVE; the `verifier` agent's contract for the VERIFY brief.
 
 Carry one Change from a goal to a verified candidate. The goal is the words after `plan`; with none, ask for it and stop.
 
@@ -26,17 +26,7 @@ State the problem, the desired outcome, scope, non-goals, acceptance claims, con
 
 For each material claim, write the chain: claim → plausible failure → observable effect → oracle → method → evidence. `oracle:` names the existing check you rely on, or `none found` when you write one.
 
-Use the cheapest method that can fail:
-
-1. types, schemas, static rules;
-2. a focused unit, contract or integration test;
-3. property-based tests, only for an authoritative invariant over a broad domain;
-4. state-machine or metamorphic tests;
-5. selective mutation testing, to show that an important test catches a plausible fault;
-6. a live run, when no local substitute can fail;
-7. manual observation, last.
-
-A test that restates the implementation, or passes while the claim is false, is not an oracle. Watch a new oracle fail before the fix (kernel rung 3). If no failure is reachable, say so.
+The method is the cheapest that can fail for the right reason (`reference/testing.md`, Method ladder).
 
 **Preflight.** The current slice is `READY` only when all of these hold:
 
