@@ -70,7 +70,7 @@ One entry: `/devanity` alone, or `/devanity <goal>`, reads the situation and sto
 | Run a change end to end: contract, preflight, bounded slices, independent verification, assurance | `/devanity plan <goal>` |
 | Make or revise a material architecture decision | `/devanity architect <drivers>` |
 | Review the current diff before it lands | `/devanity review [path]` |
-| Audit a scope, or the instruction surfaces; propose map entries and ratchets ranked by hotspots (the files that change most) | `/devanity audit <scope>` · `/devanity audit instructions [path]` |
+| Audit a scope, or the instruction surfaces; propose map entries and ratchets ranked by hotspots (the files that change most) | `/devanity audit <scope>` · `/devanity audit instructions [path]` · `/devanity audit tests <scope>` (the missing tests worth adding first, by risk, never coverage) |
 | Apply approved findings, or fix one instruction surface | ask for it: `/devanity fix G-001 and G-003` |
 | Turn deferred shortcuts, pending decisions and the ledger's signals into proposed promotions | `/devanity debt` |
 | Make a repository operable: map draft, pinned CI job, first ratchets | `/devanity init` |

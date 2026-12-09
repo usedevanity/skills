@@ -30,6 +30,8 @@ A unit that adds or alters an oracle (a test, type, schema, validator, lint rule
 - **Green where red was expected** → the oracle does not test the thing. Stop: the oracle is now the unit.
 - **No red state reachable** (a new rule over code that is already clean) → introduce a deliberate violation inside the unit, revert it before completion, and let the final capture confirm the revert. Otherwise record `NOT_FALSIFIED: <reason>`, which makes the class trade.
 
+- **A new or materially changed oracle, or one whose fidelity is uncertain** → after green, brief the fresh-context `verifier` (target identity, the finding and its claim, the oracle, the red and green evidence, the commands it may run) before the unit claims final proof. Its probes are its own, never restated here; a claim it falsifies reopens the unit.
+
 **Order of stops.** Classify before any write. A provisional trade stops before the oracle exists. A provisional dominant writes and runs the oracle; `NOT_FALSIFIED` then turns it into a trade, which stops before the fix. The high-risk, new-dependency and hook or CI stops come before every write, the oracle included.
 
 ## Boundary
@@ -50,7 +52,7 @@ Before verifying, name the expected files in order: oracle first, then implement
 ### Proof                          the devanity-proof block
 ```
 
-Every applied unit ends with the kernel's `devanity-proof` block, which also opens the PR description (the reference CI job refuses a rung-3+ PR without one): `check` is the map's declared check for the path when there is one, else the focused check; `failed_before`/`passed_after` are the red and green runs (`n/a` with no oracle); `probes: 0/0` unless a verifier ran. A unit that stopped before any write emits none. Several units: one report section per unit, then one block whose `check` covers them all, `failed_before: yes` only when every unit's oracle was red.
+Every applied unit ends with the kernel's `devanity-proof` block, which also opens the PR description (the reference CI job refuses a rung-3+ PR without one): `check` is the map's declared check for the path when there is one, else the focused check; `failed_before`/`passed_after` are the red and green runs (`n/a` with no oracle); `probes` are the verifier's, `0/0` only when no oracle was added or changed. A unit that stopped before any write emits none. Several units: one report section per unit, then one block whose `check` covers them all, `failed_before: yes` only when every unit's oracle was red.
 
 ## Example
 
@@ -78,7 +80,7 @@ The prose rule "money integers" is now a test: a float sum fails a check instead
 dominant (checked: the oracle failed on the defect before the fix existed; no API or dependency change; one test file in a suite that already runs; de minimis, named)
 
 ### Verification command / result
-`pnpm test --filter payments`, twice. Red, oracle only: 1 failed, `sumLineItems([10.10, 20.20, 30.30])` returned `60.599999999999994`. Green, after the fix: 6 passed. Captures around both runs: the delta matched the expected set (`totals.test.ts`, then `totals.ts`), and the diff hash changed only across the edits: no verification side effect.
+`pnpm test --filter payments`, twice. Red, oracle only: 1 failed, `sumLineItems([10.10, 20.20, 30.30])` returned `60.599999999999994`. Green, after the fix: 6 passed. The new test went to the `verifier`: 3 probes (a defective sum that rounds at the end, a negative line item, an empty order), all caught. Captures around both runs: the delta matched the expected set (`totals.test.ts`, then `totals.ts`), and the diff hash changed only across the edits: no verification side effect.
 
 ### Residual risk
 Other modules may still do float money math; raised as a follow-up finding, not fixed here.
@@ -92,7 +94,7 @@ devanity-proof:
   check: pnpm test --filter payments
   failed_before: yes
   passed_after: yes
-  probes: 0/0
+  probes: 3/3
   status: VERIFIED
   pending: 0
 ```

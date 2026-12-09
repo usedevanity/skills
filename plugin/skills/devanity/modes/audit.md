@@ -1,8 +1,8 @@
 # audit
 
-Load: `reference/vocabulary.md`, `reference/quality.md`, `reference/baseline.md`, `reference/claude-code.md`; `reference/adjudication.md` for the fresh-context pass; `reference/rules.schema.json` for the map proposal.
+Load: `reference/vocabulary.md`, `reference/quality.md`, `reference/baseline.md`, `reference/claude-code.md`; `reference/adjudication.md` for the fresh-context pass; `reference/rules.schema.json` for the map proposal; `reference/testing.md` for `audit tests`, or once a verification-loop gap needs an oracle designed.
 
-A bounded health review of the working tree in scope: tracked and untracked files, gitignored ones excluded. Read-only: nothing outlives the reply unless the user asks for a record. The words after `audit` are the scope (paths, a package, a domain); with none, ask. `audit instructions [path]` scopes it to the instruction surfaces (`reference/baseline.md`, Deep) beneath the path, or to every one.
+A bounded health review of the working tree in scope: tracked and untracked files, gitignored ones excluded. Read-only: nothing outlives the reply unless the user asks for a record. The words after `audit` are the scope (paths, a package, a domain); with none, ask. `audit instructions [path]` scopes it to the instruction surfaces (`reference/baseline.md`, Deep) beneath the path, or to every one. `audit tests <scope>` is the same audit seen through Testability (Tests lens, below).
 
 ## Size first
 
@@ -28,6 +28,15 @@ A surface is one file; for JSDoc/TSDoc, one file's doc blocks, whose claims tag 
 - Run `node "${CLAUDE_PLUGIN_ROOT}/scripts/surfaces.mjs"` and cite it, never a hand count. It lists each surface with when it is paid (always, scoped, on demand) and each path or package script it names that resolves nowhere: a claim-diff finding, unless its line names it as one to look for or another repository's. CI fails one that held, broken on an unchanged always-on or scoped line, unless the PR says `reference-change:`.
 - `### Surfaces found / reviewed` lists every surface the Deep baseline discovers as `reviewed` (enforced or prose-only, with the load class and bytes `surfaces.mjs` measured) or `absent`. One missing from the list is a defect of the run; the verdict is owed only when every one is dispositioned.
 - A fix inside one surface runs as `/devanity fix <path>`, and so does one that writes a missing home: its `fix:` names the new file's path, which its Key carries. One that edits a second file runs as `/devanity fix <Key>`.
+
+## Tests lens
+
+`audit tests <scope>` is this audit, read-only and batched the same way, ranking the missing executable evidence worth adding first, never coverage or test count:
+
+- **Evidence.** The map entry (tier, invariants, `core`, `check`, `tests`), the contracts binding the scope, the test and CI configuration that runs, the existing tests, recorded regressions, the hotspot table; coverage or mutation results only from a tool the repository already runs.
+- **Obligations.** Derived on the three axes (`reference/testing.md`), merged per contract, kept only as a `verification-loop` or `executable-spec` finding: a plausible defect the existing evidence lets pass (high-risk behavior with no falsifier, a `core` invariant whose check cannot fail, a regression with no test, a boundary seen only through mocks, a status asserted where the contract is the payload).
+- **Order.** Severity, then a `core` or binding invariant, an observed failure, a fidelity gap at a real boundary, hotspot rank, the cheaper oracle; importance the repository does not establish stays unknown.
+- **Frontier.** The top 1–3 Keys, each with its claim, method and the input that would fail it; coverage bait named and turned down; `none` when nothing earns a test. A view of the findings, never a second list: each is applied with `/devanity fix <Key>`.
 
 ## Steps
 
@@ -83,6 +92,7 @@ A ratchet freezes the legacy in a baseline and fails only what gets worse. Propo
 ### Baseline                 every item enforced / prose-only / absent, and where it runs
 ### Dimension status         a table: Dimension | Status | Evidence, one row per dimension
 ### Foundations              one line each: rolled-up status · evidence
+### Verification frontier    `audit tests` only: up to 3 Keys with their falsifiers, the coverage bait turned down, or `none — <why the material obligations already have evidence>`
 ### Hotspots                 the top files: commits × complexity, or `UNKNOWN — <reason>`
 ### Required fixes
 ### Suggested improvements

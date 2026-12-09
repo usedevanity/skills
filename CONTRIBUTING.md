@@ -73,7 +73,7 @@ One concern, one owner.
 | Change lifecycle, preflight, slicing, completion | `plan` | product intent, material architecture trade-offs, risk acceptance |
 | Architecture decisions when drivers conflict or an existing boundary is crossed | `architect` (otherwise the kernel's ≤10-line shape) | product priority, organizational ownership |
 | Judging a diff, including conformance to accepted architecture decisions | `review` | acceptance of its own findings |
-| Diagnosing a scope or the instruction surfaces; proposing map entries and ratchets | `audit` | product intent, architecture redesign by preference |
+| Diagnosing a scope, the instruction surfaces or its testability (`audit tests`); proposing map entries and ratchets | `audit` | product intent, architecture redesign by preference |
 | Applying one approved unit, with its proof | `improve` | anything beyond that unit |
 | Turning the ledger, the `deferred:` markers and hotspots into proposed structure | `debt` | loosening any verifier |
 | Making a repository operable: map, CI job, first ratchets | `init` | a write without a yes |

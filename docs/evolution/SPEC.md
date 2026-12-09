@@ -60,9 +60,9 @@ Sem modo novo. Os modos passam de 8 para 7: `docs` se funde em `audit` (diagnós
 | modo | papel no loop externo |
 |---|---|
 | `init` | torna o repositório operável: rascunha o mapa, instala o job de CI, propõe as catracas iniciais |
-| `audit` | diagnostica pelas seis Foundations (Executable Intent, Testability, Understandability, Observability, Reversibility, Deterministic Guardrails). Saídas: entradas do mapa e **catracas com as ferramentas do stack do repositório** (ESLint, ruff, jscpd, knip, dependency-cruiser, import-linter, Stryker, betterer, bulk suppressions do ESLint), com limites calibrados pela distribuição do próprio repositório e prioridade por **hotspots** (frequência de alteração × complexidade, só com `git log`) |
+| `audit` | diagnostica pelas seis Foundations (Executable Intent, Testability, Understandability, Observability, Reversibility, Deterministic Guardrails). Saídas: entradas do mapa e **catracas com as ferramentas do stack do repositório** (ESLint, ruff, jscpd, knip, dependency-cruiser, import-linter, Stryker, betterer, bulk suppressions do ESLint), com limites calibrados pela distribuição do próprio repositório e prioridade por **hotspots** (frequência de alteração × complexidade, só com `git log`). A lente `audit tests <escopo>` (#43) é o mesmo audit pela Testability: a fronteira de verificação, até 3 findings cuja falta de evidência executável pesa mais, ordenados por severidade, invariante `core`, falha observada e hotspot, nunca por cobertura |
 | `debt` | o motor recorrente: lê o ledger, os `deferred:` e os hotspots e propõe promoções em três faixas: **encaminha ao `improve`** o fix dominant e reversível fora do high-risk (o `debt` só lê; o `improve` aplica uma unidade); **propõe e para** para apertar um guardrail (é um trade: cria bloqueios); **nunca** afrouxa um verificador |
-| `improve` | aplica uma unidade e emite `devanity-proof` (hoje não emite, e o PR que produz falha no CI) |
+| `improve` | aplica uma unidade e emite `devanity-proof` (hoje não emite, e o PR que produz falha no CI); um oráculo novo ou alterado passa pelo verifier de contexto limpo antes da prova final (#43) |
 
 **Catraca** é o mecanismo central: o legado fica congelado num baseline, e nada pode piorar, só melhorar. As catracas são dependências do repositório, propostas por PR; o devanity não carrega nenhuma.
 
@@ -178,6 +178,7 @@ plugin/                         a unidade instalável: o marketplace instala só
       baseline.md                 o que é a mudança, check focado, fingerprint, Light/Deep, reconciliação
       claude-code.md              superfícies e hooks do host, menus, passe de contexto limpo
       adjudication.md             contrato do adjudicador de contexto limpo, passado verbatim
+      testing.md                  obrigação de teste, as três fontes, a escada de métodos (plan PROVE, audit tests)
       change.schema.json  rules.schema.json
   agents/
     worker.md  verifier.md        coleta de evidência; prova independente com orçamento de sondas
@@ -286,7 +287,7 @@ Sete modos, um arquivo por verbo (§0.6: `docs` fundido em `audit` e `improve`).
 | `plan` | `modes/plan.md` | objetivo | degraus 3+ com mais de um slice, ou pedido explícito | a mudança deixa o bloco `devanity-proof` e as promoções que viu recorrer |
 | `architect` | `modes/architect.md` | drivers | degrau 5 com drivers em conflito ou fronteira existente cruzada; fora disso o esboço de ≤10 linhas do kernel basta | o registro de decisão (ADR) que o `review` passa a conferir |
 | `review` | `modes/review.md` | diff | fim de mudança em degrau 3+; PR | confere o diff contra os ADRs e os `invariants` do mapa |
-| `audit` | `modes/audit.md` | escopo, ou `instructions [caminho]` | pedido explícito | diagnostica pelas seis Foundations sobre as dimensões de `reference/quality.md`; propõe entradas do mapa e catracas do stack do repositório, calibradas pela distribuição dele e priorizadas por hotspots de `git log` |
+| `audit` | `modes/audit.md` | escopo, `instructions [caminho]` ou `tests <escopo>` | pedido explícito | diagnostica pelas seis Foundations sobre as dimensões de `reference/quality.md`; propõe entradas do mapa e catracas do stack do repositório, calibradas pela distribuição dele e priorizadas por hotspots de `git log` |
 | `improve` | `modes/improve.md` | finding ou superfície | pedido explícito, ou roteado por `audit`/`debt` | aplica uma unidade e emite `devanity-proof`; invocar é aprovar só quando o humano invocou |
 | `debt` | `modes/debt.md` | — | pedido explícito | o motor recorrente: ledger, `deferred:`, hotspots → promoções em três faixas (encaminha ao `improve` o dominant reversível fora do high-risk; propõe e para ao apertar um guardrail; nunca afrouxa um verificador) |
 
