@@ -268,6 +268,34 @@ describe('the axis of a [DECIDE] is resolved against the map when it is rendered
     }
   });
 
+  // The fourth verification (2026-12-09).
+  test('the reading has a time of its own: long wildcard keys against many long names never hold the stop', async () => {
+    const paths = {}; for (let i = 0; i < 1000; i++) paths[`*${'a'.repeat(180)}${i}/**`] = { tier: 'normal' };
+    const d = repo({ version: 1, paths });
+    const msg = Array.from({ length: 300 }, (_, i) => decideBlock('blocking', `G-${String(i + 1).padStart(3, '0')}`, `Q ${i}?`, { axis: `${'a'.repeat(390)} × s${i}`, rule: `rule ${i}` })).join('\n\n');
+    const t = Date.now();
+    const r = await run(ORACLE, { input: stopPayload(d, msg), cwd: d, timeoutMs: 30000 });
+    assert.equal(r.code, 0);
+    assert.ok(Date.now() - t < 10000, `${Date.now() - t} ms`);
+  });
+
+  test('an id is named whole, and the blocks left alone are queued as they were before the reading', async () => {
+    const d = repo(WIDE);
+    const long = (k) => `AB-${'x'.repeat(38)}q${k}`;
+    const r = await run(ORACLE, { input: stopPayload(d, [1, 2].map((k) => decideBlock('blocking', long(k), `Q ${k}?`, { axis: 'catalog × retention', rule: `rule ${k}` })).join('\n\n')), cwd: d });
+    for (const k of [1, 2]) assert.ok(JSON.parse(r.stdout).reason.includes(long(k)), long(k));
+    const e = repo(WIDE);
+    const blocks = [
+      ...Array.from({ length: 5 }, (_, i) => decideBlock('blocking', `G-${100 + i}`, `Nick ${i}?`, { axis: 'catalog × retention', rule: `nick ${i}` })),
+      ...Array.from({ length: 20 }, (_, i) => decideBlock('blocking', `G-${200 + i}`, `Key ${i}?`, { axis: 'billing/** × rounding', rule: `key ${i}` })),
+    ];
+    await run(ORACLE, { input: stopPayload(e, blocks.join('\n\n')), cwd: e });
+    assert.deepEqual(ledger.decisions(e).map((x) => x.id), Array.from({ length: 15 }, (_, i) => `G-${200 + i}`));
+    const f = repo(WIDE);
+    await run(ORACLE, { input: stopPayload(f, [decideBlock('blocking', 'G-001', 'Nick?', { axis: 'catalog × retention' }), decideBlock('blocking', 'G-001', 'Other?', { axis: 'payments × currency' })].join('\n\n')), cwd: f });
+    assert.deepEqual(ledger.decisions(f).map((x) => [x.id, x.asked_as]), [['G-001-2', 'G-001']]);
+  });
+
   test('the narrower key comes first whatever the file order, and a covering key before one that only carries the word', () => {
     const k = rulesMod.keysNamed;
     const seen = k(['a/b/*', '*/b/c.ts', 'a/**/*/**', '*/*/c.ts'], 'a/b/c.ts');

@@ -180,7 +180,10 @@ function findDecideBlocks(text, onUnparsed) {
   return out;
 }
 
-function persistDecisions(root, blocks, sid) {
+// `held`: blocks refused this pass (axisRefusals). Each takes its place as if queued (its id, its
+// question, one of the message's twenty), so the blocks left alone are queued as they would be
+// without it; nothing of it is written.
+function persistDecisions(root, blocks, sid, held = new Set()) {
   const all = ledger.decisions(root);   // read once: many blocks must not re-read the ledger each time
   const ids = new Set(all.map((d) => d.id));
   // Compared as they read: a question stored before clipping, or with other spacing, is the same one.
@@ -205,6 +208,7 @@ function persistDecisions(root, blocks, sid) {
     // A provisional decision is pending like a blocking one (the human still answers it), acted on
     // already: `acted` says where, and `/devanity accept` answers the batch with its recommendations.
     const rec = { id, status: 'pending', by: 'agent', kind: 'human', decide_kind: b.kind, question: b.question };
+    if (held.has(b)) { ids.add(id); asked.add(b.question); if (axisKey(b.id, b.axis)) askedAxis.add(axisKey(b.id, b.axis)); added++; continue; }
     if (b.status === 'provisional') rec.provisional = true;
     if (id !== b.id) rec.asked_as = b.id;
     for (const k of ['axis', 'rule', 'decision', 'derivation', 'context', 'options', 'recommendation', 'acted', 'if_undecided']) if (b[k]) rec[k] = b[k];
@@ -219,17 +223,22 @@ function persistDecisions(root, blocks, sid) {
 // writes it again before anybody sees it. Only where some key would resolve the name: an area the
 // map lacks, a risk acceptance (never written to the map) and a question already asked are left.
 const AXIS_REFUSED_MAX = 20;   // as many as one message may queue
+const AXIS_TIME_MS = 2000;      // the stop's share for this reading: past it, the rest is left alone
 function axisRefusals(root, blocks, knownIds) {
   const loaded = rulesMod.loadRules(root);
   const paths = loaded.present && !loaded.errors.length && loaded.raw && loaded.raw.paths;
   if (!paths || typeof paths !== 'object') return [];
   const keys = Object.keys(paths);
   const out = [];
+  const deadline = Date.now() + AXIS_TIME_MS;
+  let seen = 0;   // the blocks one message may queue: no block past them is read
   for (const b of blocks) {
-    if (!(b.status === 'blocking' || b.status === 'provisional') || b.kind === 'acceptance' || !b.rule || knownIds.has(b.id)) continue;
+    if (!(b.status === 'blocking' || b.status === 'provisional') || !b.question) continue;
+    if (++seen > DECIDE_PER_MESSAGE || Date.now() > deadline) break;
+    if (b.kind === 'acceptance' || !b.rule || knownIds.has(b.id)) continue;
     const { area, slug } = rulesMod.axisParts(b.axis, keys);
     if (!area || Object.prototype.hasOwnProperty.call(paths, area)) continue;
-    const named = rulesMod.keysNamed(keys, area);
+    const named = rulesMod.keysNamed(keys, area, deadline);
     if (named.length) out.push({ block: b, id: b.id, named: area, slug, keys: named.slice(0, 3) });
     if (out.length >= AXIS_REFUSED_MAX) break;   // the rest is queued as it is: a bounded trace, and every refusal named
   }
@@ -872,8 +881,7 @@ function judge(payload, env, out) {
     out.axis = refused.map(({ id, named, slug, keys }) => ({ id, named, slug, keys }));
     for (const r of out.axis) ledger.append(root, 'events', { kind: 'decide_axis_refused', id: r.id, named: rt.clip(r.named, 120), keys: r.keys }, sid);
   }
-  const queued = refused.length ? decides.filter((b) => !refused.some((r) => r.block === b)) : decides;
-  if (queued.length) persistDecisions(root, queued, sid);
+  if (decides.length) persistDecisions(root, decides, sid, new Set(refused.map((r) => r.block)));
   // A decision the form did not carry is a question nobody will see: traced, so `stats` and `debt`
   // can say why answers went unscored, never silently dropped.
   if (unparsed) ledger.append(root, 'events', { kind: 'decide_unparsed', count: unparsed }, sid);
@@ -1037,7 +1045,7 @@ const axisNote = (refused) => [
   'devanity: a decision names its area by a name that is no key of the map, so its answer could not be written there as a rule. It was not queued.',
   'Write the block again, whole, with the key of the map first in `axis:`:',
   ...refused.flatMap((r) => [
-    `- ${rt.clip(r.id, 40)} names \`${rt.clip(r.named, 120)}\`:`,
+    `- ${rt.clip(r.id, 48)} names \`${rt.clip(r.named, 120)}\`:`,
     ...r.keys.map((k) => `  - axis: ${k} × ${rt.clip(r.slug || '<slug>', 120)}`),
   ]),
 ];

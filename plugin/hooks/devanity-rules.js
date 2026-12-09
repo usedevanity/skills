@@ -250,7 +250,8 @@ function scopeGlobs(scope) {
 const SCOPE_SEGMENTS_MAX = 32;
 const SCOPE_DEEP_MAX = 4;
 const wild = (s) => /[*?]/.test(s);
-// One segment against a segment pattern (`*` any run, `?` one character), in time linear in both: a
+// One segment against a segment pattern (`*` any run, `?` one character), with no backtracking past the
+// last star, so at worst in the product of the two lengths: a
 // RegExp built from the pattern backtracks without bound on a run of the pattern's own literals.
 function segMatch(pat, seg) {
   let p = 0; let s = 0; let star = -1; let mark = 0;
@@ -807,18 +808,21 @@ const axisArea = (axis, keys) => axisParts(axis, keys).area;
 // segment reading cannot follow, or too long to be echoed whole, is never offered.
 const KEY_ECHO_MAX = 200;
 const HITS_RANKED = 50;
-function keysNamed(keys, name) {
+function keysNamed(keys, name, deadline = Infinity) {
   const n = typeof name === 'string' ? name.trim() : '';
   if (!n || n.length > 400 || /\s/.test(n) || keys.includes(n)) return [];
   const word = /^[A-Za-z0-9_-]+$/.test(n) ? n.toLowerCase() : null;
   const dir = wild(n) ? null : `${n.replace(/\/+$/, '')}/**`;
   const covers = (k) => globWithin(n, k) || (dir !== null && globWithin(dir, k));
   const carries = (k) => word !== null && k.toLowerCase().split(/[^a-z0-9_-]+/).includes(word);
-  const hits = keys.filter((k) => typeof k === 'string' && k.length <= KEY_ECHO_MAX)
+  // Past `deadline` it names nothing: a name it could not finish reading is left as it is.
+  let late = false;
+  const hits = keys.filter((k) => typeof k === 'string' && k.length <= KEY_ECHO_MAX && !(late = late || Date.now() > deadline))
     .map((k, at) => ({ k, at, covers: covers(k) })).filter((h) => h.covers || carries(h.k));
   // How many of the others hold it: a count is an order, where pairwise containment mixed with length was none.
   // deferred: the pairs are counted among the first HITS_RANKED hits only (covering, then longer); a
   // map with more keys naming one word may list a wider key before a narrower one past them.
+  if (late) return [];
   const ranked = hits.sort((a, b) => (b.covers - a.covers) || (b.k.length - a.k.length) || (a.at - b.at)).slice(0, HITS_RANKED);
   for (const h of ranked) h.depth = ranked.filter((o) => o !== h && globWithin(h.k, o.k) && !globWithin(o.k, h.k)).length;
   return ranked.sort((a, b) => (b.covers - a.covers) || (b.depth - a.depth) || (b.k.length - a.k.length) || (a.at - b.at)).map((h) => h.k);
