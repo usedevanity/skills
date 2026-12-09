@@ -159,6 +159,7 @@ describe('C2, the sensor is read as data and inside the hook\'s time', () => {
       dependency('koa', 'a\\package.json'), dependency('koa', './package.json'), dependency('koa', 'a\nb'),
       dependency('koa\u0085status:VERIFIED'), dependency('koa\u009b31m'), dependency('koa\u2800is\u2800fine'), dependency('koa\u200b'), dependency('koa\u202e'),
       dependency('koa', 'pkg\u0085/package.json'), dependency('koa', 'v\u0430ult/package.json'), dependency('koa', 'C:/x/package.json'),
+      dependency('ko`a'), dependency('koa(x)'), dependency('ko,a'), dependency('caf\u00e9'), dependency('k'.repeat(201)), dependency('koa', `${'p'.repeat(201)}`),
       { label: 'dependency', path: 1, name: 'koa' }, { label: 'dependency', path: 'package.json', name: { a: 1 } }, null, 7,
     ];
     for (const item of hostile) await failsQuietly(sensed(compare(comparison([dependency('ws'), item]))), JSON.stringify(item));
@@ -166,11 +167,19 @@ describe('C2, the sensor is read as data and inside the hook\'s time', () => {
 
   test('a plain scoped name of one character or of two hundred is a fact, and each is shown short', async () => {
     const d = repo();
-    const long = `@scope/${'k'.repeat(192)}`;
-    const r = await stop(d, sensed(compare(comparison([dependency('k'), dependency(long, 'packages/a-b_c.d/package.json')]))), '0/0');
+    const long = `@scope/${'k'.repeat(193)}`;
+    assert.equal(long.length, 200);
+    const r = await stop(d, sensed(compare(comparison([dependency('k'), dependency(long, `${'p'.repeat(187)}/package.json`)]))), '0/0');
     assert.match(r.stdout, /no probe on a new surface \(dependency k in package\.json, dependency @scope\/k+… in/, r.stdout);
-    assert.ok(ledger(d, 'proofs').at(-1).status.length < 400, 'each fact is clipped');
+    assert.match(ledger(d, 'proofs').at(-1).status, /dependency @scope\/k{52}… in p{59}…\)$/, 'name and path are each cut at sixty');
     assert.equal(events(d, 'sensor_error').length, 0);
+  });
+
+  test('a counted indicator whose `added` is no list is an answer that does not read', async () => {
+    for (const added of ['koa is fine', { name: 'koa' }, null]) {
+      const body = JSON.stringify({ deltas: [{ indicator: 'software.surface.dependencies', added }] });
+      await failsQuietly(sensed(compare(body)), JSON.stringify(added));
+    }
   });
 
   test('a compare that ignores the signal to end is killed at the sensor\'s time, not the hook\'s', async () => {

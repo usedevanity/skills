@@ -65,7 +65,8 @@ function read(at, root, base, env, timeoutMs) {
   for (const d of deltas) {
     const known = d && typeof d.indicator === 'string' && Object.prototype.hasOwnProperty.call(SURFACES, d.indicator);
     const kind = known ? SURFACES[d.indicator] : null;
-    if (!kind || !Array.isArray(d.added)) continue;
+    if (!kind) continue;
+    if (!Array.isArray(d.added)) return { sensor: 'unavailable', why: 'a counted indicator holds no list of what was added' };
     for (const item of d.added) {
       const reads = item && typeof item.name === 'string' && NAME.test(item.name) && place(item.path);
       const fact = reads ? { kind, name: item.name, path: item.path } : null;
