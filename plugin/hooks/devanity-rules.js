@@ -58,39 +58,60 @@ function authorityRank(a) { return AUTHORITIES.indexOf(a); }
 // path times the glob, so no glob a map holds can hold a hook (a backtracking engine takes
 // exponential time on a run of stars). `.` stops at a line terminator, as in the expression.
 const LINE_END = /[\n\r\u2028\u2029]/;
-function globToRegExp(glob) {
+function tokens(glob) {
   const toks = [];
-  let re = '';
   for (let i = 0; i < glob.length; i++) {
     const c = glob[i];
     if (c === '*') {
-      if (glob[i + 1] === '*') {
-        i++;
-        if (glob[i + 1] === '/') { i++; re += '(?:.*/)?'; toks.push({ k: 'D' }); } else { re += '.*'; toks.push({ k: 'A' }); }
-      } else { re += '[^/]*'; toks.push({ k: 'S' }); }
-    } else if (c === '?') { re += '[^/]'; toks.push({ k: 'Q' }); }
-    else { re += '.+^${}()|[]\\'.includes(c) ? '\\' + c : c; toks.push({ k: 'L', c }); }
+      if (glob[i + 1] === '*') { i++; if (glob[i + 1] === '/') { i++; toks.push({ k: 'D' }); } else toks.push({ k: 'A' }); } else toks.push({ k: 'S' });
+    } else if (c === '?') toks.push({ k: 'Q' });
+    else toks.push({ k: 'L', c });
   }
-  return { source: `^${re}$`, test: matcher(toks) };
+  return toks;
 }
-// The fastest walk that answers the same: a glob with no wildcard is the string itself; else its
-// literal head and tail are checked first, and up to 30 places are walked as bits of one number.
-function matcher(toks) {
+function globToRegExp(glob) {
+  const source = `^${String(glob).replace(/\*\*\/|\*\*|\*|\?|[.+^${}()|[\]\\]/g, (t) => (
+    t === '**/' ? '(?:.*/)?' : t === '**' ? '.*' : t === '*' ? '[^/]*' : t === '?' ? '[^/]' : `\\${t}`))}$`;
+  return { source, test: matcher(String(glob), source) };
+}
+// The fastest walk that answers the same: a glob with no wildcard is the string itself; else a path
+// shorter than its literals and `?`s is refused and its literal head and tail are compared as
+// strings. Only what the glob string needs is kept: its tokens are read again when the walk between
+// the literal ends is first built, at the first path that reaches it, never when the map loads.
+// A glob the backtracking engine cannot blow up is handed to it, as the expression it spells: at
+// most one `**` (the only token that crosses a `/`), and each `*`, and a `**` not followed by `/`,
+// held apart from the next wildcard by a literal `/`. Such a glob costs the engine about the path
+// times the glob; any other (`*a*b`, two `**`, a run of stars) is walked.
+function backtracksLittle(toks) {
+  let crossing = 0; let open = false;
+  for (const t of toks) {
+    if (t.k === 'A' || t.k === 'D') { if (++crossing > 1 || open) return false; open = t.k === 'A'; }
+    else if (t.k === 'S') { if (open) return false; open = true; }
+    else if (t.k === 'L' && t.c === '/') open = false;
+  }
+  return true;
+}
+function matcher(glob, source) {
+  let toks = tokens(glob);
   const m = toks.length;
-  if (toks.every((t) => t.k === 'L')) { const lit = toks.map((t) => t.c).join(''); return (s) => String(s) === lit; }
+  if (toks.every((t) => t.k === 'L')) return (s) => String(s) === glob;
+  // undefined: the expression is still to be built; null: this glob is walked.
+  let rx = backtracksLittle(toks) ? undefined : null;
   let h = 0; while (toks[h].k === 'L') h++;
   let t = m; while (toks[t - 1].k === 'L') t--;
-  const head = toks.slice(0, h).map((x) => x.c).join('');
-  const tail = toks.slice(t).map((x) => x.c).join('');
-  // The literal ends are checked as strings; only the tokens between them are walked, over the
-  // text between them, and that walk is built at the first path that passes, never when the map loads.
-  // A path shorter than the glob's literals and `?`s cannot match: a wide key costs one comparison.
+  const head = glob.slice(0, h);
+  const tail = glob.slice(glob.length - (m - t));
   const least = toks.filter((x) => x.k === 'L' || x.k === 'Q').length;
+  toks = null;
   let walk = null;
   return (v) => {
     const s = String(v);
     if (!(s.length >= least && s.startsWith(head) && s.endsWith(tail))) return false;
-    if (!walk) { const mid = toks.slice(h, t); walk = mid.length <= 30 ? bitWalk(mid) : wordWalk(mid); }
+    if (rx !== null) {
+      // An expression too large for the engine is refused when it is first run: walked from then on.
+      try { if (rx === undefined) rx = new RegExp(source); return rx.test(s); } catch (e) { if (!(e instanceof SyntaxError)) throw e; rx = null; }
+    }
+    if (!walk) { const mid = tokens(glob).slice(h, t); walk = mid.length <= 30 ? bitWalk(mid) : wordWalk(mid); }
     return walk(s.slice(head.length, s.length - tail.length));
   };
 }
@@ -151,38 +172,48 @@ function wordWalk(toks) {
   });
   const none = mask();
   const made = new Map();
-  const litOf = (c) => {
+  const ascii = new Array(128).fill(null);
+  const litOf = (code, c) => {
     let v = made.get(c);
     if (v) return v;
     const ps = at.get(c);
-    if (!ps) return none;
+    if (!ps) { if (code < 128) ascii[code] = none; return none; }
     v = mask();
     for (const p of ps) v[Math.floor(p / B)] |= 1 << (p % B);
     made.set(c, v);
+    if (code < 128) ascii[code] = v;
     return v;
   };
   const endW = Math.floor(m / B); const endB = 1 << (m % B);
   let pl = mask(); let ins = mask(); let np = mask(); const t = mask();
-  // One pass from the first word: a run of wildcards only ever reaches forward.
-  const close = (x) => {
-    let carry = 0;
-    for (let w = 0; w < W; w++) {
+  // One pass from word a: a run of wildcards only ever reaches forward. Returns the last word it
+  // wrote; every word past it is zero.
+  const close = (x, a, b) => {
+    let carry = 0; let w = a;
+    for (; w < W && (w <= b || carry); w++) {
       let v = x[w] | carry;
       for (;;) { const add = ((v & skip[w]) << 1) & FULL; if (!(add & ~v)) break; v |= add; }
       x[w] = v;
       carry = ((v & skip[w]) >>> (B - 1)) & 1;
     }
+    return w - 1;
   };
+  // Only the words between the first and the last live place are walked: a glob whose places stay
+  // few (most globs, segment by segment) costs a few numbers per character however long it is.
   return (s) => {
-    pl.fill(0); pl[0] = 1; close(pl);
-    for (let w = 0; w < W; w++) ins[w] = pl[w] & dirs[w];
+    pl.fill(0); np.fill(0); ins.fill(0);
+    pl[0] = 1;
+    let hi = close(pl, 0, 0); let lo = 0;
+    let ilo = W; let ihi = -1;
+    for (let w = 0; w <= hi; w++) { ins[w] = pl[w] & dirs[w]; if (ins[w]) { if (w < ilo) ilo = w; ihi = w; } }
     for (let i = 0; i < s.length; i++) {
       const code = s.charCodeAt(i);
       const lineEnd = code === 10 || code === 13 || code === 0x2028 || code === 0x2029;
       const slash = code === 47;
-      const l = litOf(s[i]);
+      const l = (code < 128 && ascii[code]) || litOf(code, s[i]);
+      const a = Math.min(lo, ilo); const b = Math.min(W - 1, Math.max(hi, ihi) + 1);
       let carry = 0; let live = 0;
-      for (let w = 0; w < W; w++) {
+      for (let w = a; w <= b; w++) {
         t[w] = (pl[w] & (l[w] | (slash ? 0 : q[w]))) | (slash ? ins[w] : 0);
         let v = ((t[w] << 1) & FULL) | carry;
         carry = (t[w] >>> (B - 1)) & 1;
@@ -192,8 +223,15 @@ function wordWalk(toks) {
         live |= v | (lineEnd ? 0 : ins[w]);
       }
       if (!live) return false;
-      close(np);
-      for (let w = 0; w < W; w++) ins[w] = (lineEnd ? 0 : ins[w]) | (np[w] & dirs[w]);
+      const e = Math.max(b, close(np, a, b));
+      lo = W; hi = -1; ilo = W; ihi = -1;
+      for (let w = a; w <= e; w++) {
+        ins[w] = (lineEnd ? 0 : ins[w]) | (np[w] & dirs[w]);
+        if (np[w]) { if (w < lo) lo = w; hi = w; }
+        if (ins[w]) { if (w < ilo) ilo = w; ihi = w; }
+      }
+      if (hi < 0) { lo = ilo < W ? ilo : 0; hi = lo; }
+      for (let w = a; w <= b; w++) pl[w] = 0;
       const swap = pl; pl = np; np = swap;
     }
     return (pl[endW] & endB) !== 0;

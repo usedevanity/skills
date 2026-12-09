@@ -210,7 +210,7 @@ describe('rules: matching', () => {
   test('a glob is matched about as fast as the expression it spells', () => {
     const t = Date.now();
     // A glob past thirty tokens walks several numbers per character: fewer rounds, the same budget.
-    for (const [g, s, n = 100000] of [[`**/${'?'.repeat(36)}7**`, `${'a/'.repeat(100)}${'b'.repeat(28)}`, 20000], [`**/${'*/'.repeat(30)}7**`, `${'a/'.repeat(60)}x`, 20000], ['**/src/**/*.test.js', 'packages/foo/src/lib/deep/dir/thing.test.js'], [`**/a*/b?/**/c*d*e*f*/**/*.js${'x'.repeat(20)}`, `${'a1/b2/'.repeat(5)}cdef/z.jsx`], ['billing/**', 'src/a/b/c.js']]) {
+    for (const [g, s, n = 100000] of [[`**/${'?'.repeat(36)}7**`, `${'a/'.repeat(100)}${'b'.repeat(28)}`, 20000], [`**/${'*/'.repeat(30)}7**`, `${'a/'.repeat(60)}x`, 20000], [`${'*/'.repeat(500)}0*`, `${'a/'.repeat(600)}f.js`, 5000], ['**/src/**/*.test.js', 'packages/foo/src/lib/deep/dir/thing.test.js'], [`**/a*/b?/**/c*d*e*f*/**/*.js${'x'.repeat(20)}`, `${'a1/b2/'.repeat(5)}cdef/z.jsx`], ['billing/**', 'src/a/b/c.js']]) {
       const re = rules.globToRegExp(g);
       for (let i = 0; i < n; i++) re.test(s);
     }
