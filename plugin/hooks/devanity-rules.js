@@ -808,6 +808,16 @@ const axisArea = (axis, keys) => axisParts(axis, keys).area;
 // segment reading cannot follow, or too long to be echoed whole, is never offered.
 const KEY_ECHO_MAX = 200;
 const HITS_RANKED = 50;
+// Whether one key lies inside another, kept for the process: every name a message carries ranks
+// the same keys against each other, so a pair is walked once.
+const PAIRS_MAX = 20000;
+const pairs = new Map();
+function inside(a, b) {
+  const id = `${a}\0${b}`;
+  let v = pairs.get(id);
+  if (v === undefined) { v = globWithin(a, b); if (pairs.size < PAIRS_MAX) pairs.set(id, v); }
+  return v;
+}
 function keysNamed(keys, name, deadline = Infinity) {
   const n = typeof name === 'string' ? name.trim() : '';
   if (!n || n.length > 400 || /\s/.test(n) || keys.includes(n)) return [];
@@ -824,7 +834,10 @@ function keysNamed(keys, name, deadline = Infinity) {
   // map with more keys naming one word may list a wider key before a narrower one past them.
   if (late) return [];
   const ranked = hits.sort((a, b) => (b.covers - a.covers) || (b.k.length - a.k.length) || (a.at - b.at)).slice(0, HITS_RANKED);
-  for (const h of ranked) h.depth = ranked.filter((o) => o !== h && globWithin(h.k, o.k) && !globWithin(o.k, h.k)).length;
+  for (const h of ranked) {
+    if (Date.now() > deadline) return [];
+    h.depth = ranked.filter((o) => o !== h && inside(h.k, o.k) && !inside(o.k, h.k)).length;
+  }
   return ranked.sort((a, b) => (b.covers - a.covers) || (b.depth - a.depth) || (b.k.length - a.k.length) || (a.at - b.at)).map((h) => h.k);
 }
 

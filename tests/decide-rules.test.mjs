@@ -314,6 +314,14 @@ describe('the axis of a [DECIDE] is resolved against the map when it is rendered
     assert.deepEqual(ledger.decisions(d).map((x) => x.id), ['G-001']);
   });
 
+  // The sixth verification (2026-12-09): the ranking walked every pair again for every name.
+  test('twenty names against fifty wildcard keys are ranked well within the reading\'s time', () => {
+    const keys = Array.from({ length: 50 }, (_, i) => `**/a/**/a/**/a/**/${'a/'.repeat(20)}z${i}/z`);
+    const t = Date.now();
+    for (let i = 0; i < 20; i++) rulesMod.keysNamed(keys, 'z');
+    assert.ok(Date.now() - t < 600, `${Date.now() - t} ms`);
+  });
+
   test('the narrower key comes first whatever the file order, and a covering key before one that only carries the word', () => {
     const k = rulesMod.keysNamed;
     const seen = k(['a/b/*', '*/b/c.ts', 'a/**/*/**', '*/*/c.ts'], 'a/b/c.ts');
