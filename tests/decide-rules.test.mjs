@@ -352,6 +352,16 @@ describe('the axis of a [DECIDE] is resolved against the map when it is rendered
     assert.ok(Date.now() - t < 4000, `${Date.now() - t} ms`);
   });
 
+  test('the reading runs no glob of the map against a path: a trivial key of many stars never holds the stop', async () => {
+    const d = repo({ version: 1, paths: { 'billing/**': { tier: 'normal' }, [`${'**'.repeat(13)}Z`]: { tier: 'trivial' } } });
+    const t = Date.now();
+    const r = await run(ORACLE, { input: stopPayload(d, decideBlock('blocking', 'G-001', 'Keep invoices?', { axis: 'billing/** × retention' })), cwd: d, timeoutMs: 8000 });
+    assert.equal(r.code, 0, r.stderr);
+    assert.equal(r.stdout, '');
+    assert.deepEqual(ledger.decisions(d).map((x) => x.id), ['G-001']);
+    assert.ok(Date.now() - t < 4000, `${Date.now() - t} ms`);
+  });
+
   test('a name read against many keys stops at the reading\'s time, between two keys', () => {
     const P = `*${'a'.repeat(32)}b`;
     const keys = Array.from({ length: 6000 }, (_, i) => `**/${P}/**/${P}/**/${P}/**/x${i}`);

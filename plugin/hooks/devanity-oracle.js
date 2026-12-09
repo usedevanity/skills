@@ -232,11 +232,14 @@ function axisRefusals(root, blocks, knownIds) {
   // The map is read only for a message that asks a rule question, and only within its size.
   const queued = blocks.filter(asked).slice(0, DECIDE_PER_MESSAGE);
   if (!queued.some((b) => asksRule(b, knownIds))) return [];
+  let text;
   try {
     const st = fs.statSync(path.join(root, rulesMod.FILE));
     if (!st.isFile() || st.size > AXIS_MAP_MAX) return [];
+    text = fs.readFileSync(path.join(root, rulesMod.FILE), 'utf8');
   } catch { return []; }
-  const loaded = rulesMod.loadRules(root);
+  // Only the keys are read: no glob of the map is run against a path here.
+  const loaded = rulesMod.parseRules(text, { samples: false });
   const paths = loaded.present && !loaded.errors.length && loaded.raw && loaded.raw.paths;
   if (!paths || typeof paths !== 'object') return [];
   const keys = Object.keys(paths);

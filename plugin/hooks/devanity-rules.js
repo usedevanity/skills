@@ -76,7 +76,9 @@ const PROTECTED = [FILE, '.git/devanity/**'].map((glob) => ({ glob, re: globToRe
 // Specificity: literal characters win over wildcards; ties go to the later declaration.
 function specificity(glob) { return glob.replace(/\*+|\?/g, '').length; }
 
-function validate(raw) {
+// `samples: false` leaves out the one test that runs a glob of the map against a path (a trivial
+// tier covering an instruction file): a reader that needs only the map's keys runs no glob.
+function validate(raw, opts = {}) {
   const errors = [];
   const bad = (m) => errors.push(m);
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return ['rules must be a JSON object'];
@@ -109,7 +111,7 @@ function validate(raw) {
       // An oracle is a check: without one there is nothing to stand in for the permission.
       else if (rule.write === 'oracle' && !(typeof rule.check === 'string' && rule.check.trim())) bad(`paths["${glob}"]: write oracle needs a check on the same entry`);
       checkTier(rule.tier, `paths["${glob}"]`);
-      if (rule.tier === 'trivial') {
+      if (rule.tier === 'trivial' && opts.samples !== false) {
         const re = globToRegExp(glob);
         const hit = INSTRUCTION_SAMPLES.find((f) => re.test(f));
         if (hit) bad(`paths["${glob}"]: tier trivial covers instruction files (${hit}); an instruction file is never trivial`);
@@ -205,11 +207,11 @@ function loadRules(root) {
 }
 
 // The same result from the file's text (the Stop oracle reads the rules committed at HEAD).
-function parseRules(text) {
+function parseRules(text, opts = {}) {
   let raw;
   try { raw = JSON.parse(stripBom(text)); }
   catch (e) { return { present: true, errors: [`${FILE} is not valid JSON: ${e.message}`], rules: normalize({ version: 1 }) }; }
-  const errors = validate(raw);
+  const errors = validate(raw, opts);
   return { present: true, errors, rules: normalize(errors.length ? { version: 1 } : raw), raw: errors.length ? null : raw };
 }
 
