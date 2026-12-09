@@ -466,6 +466,15 @@ function changedPaths(root, head) {
     // The state in the tree is judged whether or not the repository ignores it (C4).
     const s = git(root, ['ls-files', '--others', '-z', '--', state.DIR]);
     if (s.status === 0) for (const p of s.stdout.split('\0')) if (p) set.add(p);
+    // An index flag (assume-unchanged, skip-worktree) hides an edit from the diff: a flagged record is
+    // compared by its content with the start.
+    const v = git(root, ['ls-files', '-v', '-z', '--', state.DIR]);
+    const flagged = v.status === 0 ? v.stdout.split('\0').filter((e) => /^([a-z]|S) /.test(e)).map((e) => e.slice(2)) : [];
+    for (const p of flagged.slice(0, 4000)) {
+      const now = git(root, ['hash-object', '--', p]);
+      const then = git(root, ['rev-parse', '-q', '--verify', `${head}:${p}`]);
+      if (now.status !== 0 || then.status !== 0 || now.stdout.trim() !== then.stdout.trim()) set.add(p);
+    }
     return [...set];
   }
   // No start commit: every file is the change, committed by the session or not.
