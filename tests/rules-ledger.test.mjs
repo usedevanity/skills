@@ -185,6 +185,77 @@ describe('rules: matching', () => {
     assert.ok(rules.globToRegExp('src/**/*.py').test('src/a.py'), '**/ matches zero directories too');
   });
 
+  // A glob is matched in time linear in the
+  // path and the glob, whatever its stars; a map of a few bytes never holds a hook.
+  test('a glob of many stars, or of stars and ? mixed, is matched at once', () => {
+    const t = Date.now();
+    for (const g of ['*'.repeat(40) + 'Z', '*?'.repeat(20) + 'Z', '**/'.repeat(15) + 'Z', '*a'.repeat(20) + 'Z']) {
+      for (const s of ['a'.repeat(40), 'CLAUDE.md', `${'a/'.repeat(20)}b`]) rules.globToRegExp(g).test(s);
+    }
+    assert.ok(Date.now() - t < 500, `${Date.now() - t} ms`);
+  });
+
+  test('a long glob of many different characters costs nothing until a path reaches its walk', () => {
+    let g = 'src/*';
+    for (let i = 0; i < 200000; i++) { let c = 0x800 + (i % 40000); if (c >= 0xd800) c += 0x800; g += String.fromCharCode(c); }
+    const t = Date.now();
+    const re = rules.globToRegExp(g);
+    assert.equal(re.test('src/a.js'), false);
+    assert.equal(re.test(`src/x${g.slice(5)}`), true);
+    const open = rules.globToRegExp(`*${g.slice(5)}*`);
+    for (let i = 0; i < 20000; i++) open.test(`src/lib/deep/path/${i}.js`);
+    assert.ok(Date.now() - t < 1500, `${Date.now() - t} ms`);
+  });
+
+  test('a run of `**` broken by one `?` is one wildcard on each side, matched at once', () => {
+    const g = `${'**'.repeat(3)}?${'**/'.repeat(5)}${'**'.repeat(19999)}`;
+    const t = Date.now();
+    const re = rules.globToRegExp(g);
+    assert.equal(re.test('a'.repeat(60000)), true);
+    assert.equal(re.test(`\n${'a'.repeat(60000)}\n`), false);
+    assert.equal(rules.globToRegExp(`**${'?'.repeat(3)}**`).test('a/bcd'), true);
+    assert.ok(Date.now() - t < 500, `${Date.now() - t} ms`);
+  });
+
+  test('a glob is matched about as fast as the expression it spells', () => {
+    const t = Date.now();
+    // A glob past thirty tokens walks several numbers per character: fewer rounds, the same budget.
+    for (const [g, s, n = 100000] of [[`**/${'?'.repeat(36)}7**`, `${'a/'.repeat(100)}${'b'.repeat(28)}`, 20000], [`**/${'*/'.repeat(30)}7**`, `${'a/'.repeat(60)}x`, 20000], [`${'*/'.repeat(500)}0*`, `${'a/'.repeat(600)}f.js`, 5000], [`**/q/${'a/'.repeat(600)}7**`, `q/${'a/'.repeat(600)}f.js`, 5000], [`**${'?'.repeat(20000)}1x*/y`, `${'a'.repeat(60000)}/y`, 3], ['**/src/**/*.test.js', 'packages/foo/src/lib/deep/dir/thing.test.js'], [`**/a*/b?/**/c*d*e*f*/**/*.js${'x'.repeat(20)}`, `${'a1/b2/'.repeat(5)}cdef/z.jsx`], ['billing/**', 'src/a/b/c.js']]) {
+      const re = rules.globToRegExp(g);
+      for (let i = 0; i < n; i++) re.test(s);
+    }
+    assert.ok(Date.now() - t < 1500, `${Date.now() - t} ms`);
+  });
+
+  test('the matcher answers as the glob read as a regular expression, on every glob and path', () => {
+    const old = (glob) => {
+      let re = '';
+      for (let i = 0; i < glob.length; i++) {
+        const c = glob[i];
+        if (c === '*') {
+          if (glob[i + 1] === '*') { i++; if (glob[i + 1] === '/') { i++; re += '(?:.*/)?'; } else re += '.*'; } else re += '[^/]*';
+        } else if (c === '?') re += '[^/]';
+        else if ('.+^${}()|[]\\'.includes(c)) re += '\\' + c;
+        else re += c;
+      }
+      return new RegExp('^' + re + '$');
+    };
+    let seed = 7; const rnd = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
+    const G = ['*', '**', '**/', '?', 'a', 'b', '/', '.', '(', '[', '$', '\\', '\n'];
+    const S = ['a', 'b', '/', '.', '(', '[', '$', '\\', '\n', '\r', 'é'];
+    for (let n = 0; n < 20000; n++) {
+      const g = Array.from({ length: 1 + rnd(6) }, () => G[rnd(G.length)]).join('');
+      const s = Array.from({ length: rnd(7) }, () => S[rnd(S.length)]).join('');
+      assert.equal(rules.globToRegExp(g).test(s), old(g).test(s), JSON.stringify([g, s]));
+    }
+    // past thirty places the walk is the general one
+    for (let n = 0; n < 3000; n++) {
+      const g = Array.from({ length: 28 + rnd(14) }, () => ['a', '/', '?', '*', 'b'][rnd(5)]).join('').replace(/\*{3,}/g, '**');
+      const s = Array.from({ length: 20 + rnd(20) }, () => S[rnd(4)]).join('');
+      assert.equal(rules.globToRegExp(g).test(s), old(g).test(s), JSON.stringify([g, s]));
+    }
+  });
+
   test('relPath normalizes and rejects escapes', () => {
     const d = fresh();
     assert.equal(rules.relPath(d, join(d, 'a', 'b.py')), 'a/b.py');
