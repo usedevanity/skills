@@ -35,7 +35,7 @@ A surface is one file; for JSDoc/TSDoc, one file's doc blocks, whose claims tag 
 
 - **Evidence.** The map entry (tier, invariants, `core`, `check`, `tests`), the contracts binding the scope, the test and CI configuration that runs, the existing tests, recorded regressions, the hotspot table; coverage or mutation results only from a tool the repository already runs.
 - **Obligations.** Derived on the three axes (`reference/testing.md`), merged per contract, kept only as a `verification-loop` or `executable-spec` finding: a plausible defect the existing evidence lets pass (high-risk behavior with no falsifier, a `core` invariant whose check cannot fail, a regression with no test, a boundary seen only through mocks, a status asserted where the contract is the payload).
-- **Order.** Severity, then a `core` or binding invariant, an observed failure, a fidelity gap at a real boundary, hotspot rank, the cheaper oracle; importance the repository does not establish stays unknown.
+- **Order.** Severity, then a `core` or binding invariant, an observed failure, a fidelity gap at a real boundary, hotspot rank, then the cheaper oracle and the dominant fix; importance the repository does not establish stays unknown.
 - **Frontier.** The top 1–3 Keys, each with its claim, method and the input that would fail it; coverage bait named and turned down; `none` when nothing earns a test. A view of the findings, never a second list: each is applied with `/devanity fix <Key>`.
 
 ## Steps
