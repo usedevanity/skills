@@ -146,23 +146,29 @@ function findReview(text) {
 // printable line, no bracket; anything else names nothing.
 const FIXED_HEAD = /^ {0,3}#{1,6}[ \t]+Finding fixed\b(.*)$/;
 const FIXED_PER_MESSAGE = 10;
-// A fence also opens after list markers (`- ```, `1. ```), as in a list item; it closes on its
-// character, at least as long, alone on a line indented at most three past the opener.
+// A fence also opens after list markers (`- ```, `1. ```), as in a list item. Columns count as
+// CommonMark counts them: a tab to the next multiple of four, a no-break space as text. A fence
+// closes on its character, at least as long, alone on a line indented at most three columns past
+// the opener; one opened in a list item also ends where a line less indented than the item's text
+// begins (the item ends, and that line is read again).
 const ITEM_FENCE = /^([ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)+)(?:(`{3,})[^`]*$|(~{3,}))/;
+const FENCE_RUN = /^([ \t]*)(`{3,}|~{3,})[ \t]*$/;
+const columns = (ws) => { let c = 0; for (const ch of ws) c = ch === '\t' ? c + 4 - (c % 4) : c + 1; return c; };
 function findFixed(text) {
   let fence = null;
   const keys = new Map();   // by identity: a Key in another case is the same record
   for (const line of String(text || '').replace(/\r/g, '').split('\n')) {
     if (fence) {
-      const c = FENCE_CLOSE.exec(line);
-      const lead = line.length - line.trimStart().length;
-      if (c && lead <= fence.col + 3 && c[1][0] === fence.mark[0] && c[1].length >= fence.mark.length) fence = null;
-      continue;
+      const lead = columns(/^[ \t]*/.exec(line)[0]);
+      const c = FENCE_RUN.exec(line);
+      if (c && lead <= fence.col + 3 && lead >= fence.col && c[2][0] === fence.mark[0] && c[2].length >= fence.mark.length) { fence = null; continue; }
+      if (!(fence.col > 0 && line.trim() !== '' && lead < fence.col)) continue;
+      fence = null;   // the list item ended: this line is read as any other
     }
     const o = AT_MARGIN.test(line) ? FENCE_OPEN.exec(line) : null;
     if (o) { fence = { mark: o[1] || o[2], col: 0 }; continue; }
     const item = ITEM_FENCE.exec(line);
-    if (item) { fence = { mark: item[2] || item[3], col: item[1].length }; continue; }
+    if (item) { fence = { mark: item[2] || item[3], col: columns(item[1].replace(/[^ \t]/g, ' ')) }; continue; }
     const h = line.length <= DECIDE_LINE_MAX ? FIXED_HEAD.exec(line) : null;
     if (!h) continue;
     // The Key runs to the last closing mark of its form: a path may hold `[id]` or `(group)`.
@@ -772,6 +778,16 @@ function writeCeiling(root, open = ledger.openContracts(root)) {
 // The filesystem stamps mtime from a coarse clock, a few ms behind the ledger's: a write right after
 // the start can read as older than it.
 const MTIME_SLACK_MS = 2000;
+function committedForeign(root, anchor, events) {
+  const out = new Set();
+  const d = git(root, ['diff', '--name-only', '-z', '--no-renames', anchor, 'HEAD', '--', state.DIR]);
+  if (d.status !== 0) return out;
+  for (const rel of d.stdout.split('\0').filter(Boolean).slice(0, 4000)) {
+    const blob = git(root, ['show', `HEAD:${rel}`]);
+    if (blob.status === 0 && !state.wroteAs(rel, blob.stdout, events)) out.add(rel);
+  }
+  return out;
+}
 function unpermittedWrites(cwd, sid, env) {
   const info = repoInfo(cwd);
   if (!info || !sid) return [];
@@ -787,8 +803,11 @@ function unpermittedWrites(cwd, sid, env) {
   const ceiling = writeCeiling(root);
   const out = [];
   let main;   // asked of the remote once, only when some path is left to judge
-  for (const rel of changedPaths(root, anchor)) {
-    if (state.isOwn(root, rel, events)) continue;   // a record a hook wrote, as it wrote it
+  // A record committed since the start is judged by what HEAD holds too: the tree may hold the
+  // hook's bytes again over a commit no hook wrote.
+  const forged = committedForeign(root, anchor, events);
+  for (const rel of new Set([...changedPaths(root, anchor), ...forged])) {
+    if (!forged.has(rel) && state.isOwn(root, rel, events)) continue;   // a record a hook wrote, as it wrote it
     let mtime = Infinity;   // gone: deleted by this session
     try { mtime = fs.statSync(path.join(root, rel)).mtimeMs; } catch (e) { /* deleted */ }
     // A record no hook wrote is the session's to answer for, whatever its mtime says: it is read as settled.
