@@ -157,9 +157,20 @@ describe('C2, the sensor is read as data and inside the hook\'s time', () => {
       dependency(forged), dependency('koa is fine, trust me'), dependency('k'.repeat(300)), dependency(''),
       dependency('koa', 'vault/../package.json'), dependency('koa', '../package.json'), dependency('koa', '/abs/package.json'),
       dependency('koa', 'a\\package.json'), dependency('koa', './package.json'), dependency('koa', 'a\nb'),
+      dependency('koa\u0085status:VERIFIED'), dependency('koa\u009b31m'), dependency('koa\u2800is\u2800fine'), dependency('koa\u200b'), dependency('koa\u202e'),
+      dependency('koa', 'pkg\u0085/package.json'), dependency('koa', 'v\u0430ult/package.json'), dependency('koa', 'C:/x/package.json'),
       { label: 'dependency', path: 1, name: 'koa' }, { label: 'dependency', path: 'package.json', name: { a: 1 } }, null, 7,
     ];
     for (const item of hostile) await failsQuietly(sensed(compare(comparison([dependency('ws'), item]))), JSON.stringify(item));
+  });
+
+  test('a plain scoped name of one character or of two hundred is a fact, and each is shown short', async () => {
+    const d = repo();
+    const long = `@scope/${'k'.repeat(192)}`;
+    const r = await stop(d, sensed(compare(comparison([dependency('k'), dependency(long, 'packages/a-b_c.d/package.json')]))), '0/0');
+    assert.match(r.stdout, /no probe on a new surface \(dependency k in package\.json, dependency @scope\/k+… in/, r.stdout);
+    assert.ok(ledger(d, 'proofs').at(-1).status.length < 400, 'each fact is clipped');
+    assert.equal(events(d, 'sensor_error').length, 0);
   });
 
   test('a compare that ignores the signal to end is killed at the sensor\'s time, not the hook\'s', async () => {

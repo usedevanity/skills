@@ -30,10 +30,12 @@ function locate(env) {
 }
 
 // What the compare writes is data from another program: a fact is taken only when it reads as a
-// name and as a place inside the repository, short and with no space or control character, so
-// nothing it says can read as a sentence of the hook's or step out of the tree. One fact that
-// does not read makes the whole answer unavailable: half an answer would hide the other half.
-const NAME = /^[^\s\u0000-\u001f\u007f`]{1,200}$/;
+// name and as a place inside the repository, in the plain characters a package name and a path are
+// written in. An allowed list, never a forbidden one: a control character, a blank that is not a
+// space or a letter that only looks like another cannot be listed one by one. One fact that does
+// not read makes the whole answer unavailable: half an answer would hide the other half.
+// deferred: a path with a letter outside ASCII makes the sensor unavailable; revisit when one is met.
+const NAME = /^[A-Za-z0-9@._~+/-]{1,200}$/;
 function place(p) {
   if (typeof p !== 'string' || !NAME.test(p) || p.startsWith('/') || p.includes('\\')) return null;
   return p.split('/').some((part) => part === '' || part === '.' || part === '..') ? null : p;
@@ -77,6 +79,7 @@ function read(at, root, base, env, timeoutMs) {
 // The facts no high-risk entry of the map already covers: those are the map's, and owe what it says.
 const outsideHighRisk = (rules, facts) => facts.filter((f) => rulesMod.ruleFor(rules, f.path).tier !== 'high-risk');
 
-const describe = (fact) => `${fact.kind} ${fact.name} in ${fact.path}`;
+// Each fact short, so that five of them stay a line.
+const describe = (fact) => `${fact.kind} ${rt.clip(fact.name, 60)} in ${rt.clip(fact.path, 60)}`;
 
 module.exports = { locate, surface, describe, outsideHighRisk, SURFACES };
