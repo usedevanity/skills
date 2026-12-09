@@ -3,7 +3,7 @@
 // only estimate from Bash: it sees the whole diff of a pull request.
 //
 //   node plugin/scripts/devanity-rules-ci.mjs [--base <ref>] [--pr-body-file <path>] [--no-proof-required]
-//                                     [--root <dir>] [--plugin-dir <dir>] [--self-check]
+//                                     [--root <dir>] [--plugin-dir <dir>] [--balance-compare <path>] [--self-check]
 //
 // 1. validates <root>/devanity.rules.json with the plugin's own loader (hooks/devanity-rules.js,
 //    found next to this script inside the plugin, or under --plugin-dir / DEVANITY_PLUGIN_DIR);
@@ -23,7 +23,10 @@
 //    in the PR body, it is reported); a reference the diff adds that does not resolve is reported. A proof that
 //    says `failed_before: yes` on a diff with no test and no declared check is reported, never failed;
 //    a proof that says `status: VERIFIED` with no probe run fails when the diff touches a high-risk path
-//    that is not `write: oracle` (FASE-C, C1: an author does not certify such a change alone);
+//    that is not `write: oracle` (FASE-C, C1: an author does not certify such a change alone), or when
+//    Balance's compare (--balance-compare, or DEVANITY_BALANCE_COMPARE) names a surface the change
+//    opens outside the map's high-risk entries (FASE-C, C2); with no compare, or one that fails,
+//    that is reported and fails nothing;
 // 7. --self-check: the dogfood mode for the plugin repository itself: validates its rules and runs
 //    steps 2–6 on HEAD~1..HEAD (the checks execute) without requiring a PR body (a shallow clone
 //    with no parent validates the rules and reports an empty change set).
@@ -157,6 +160,29 @@ function hasProofBlock(text) {
 
 // Whether a PR body declares `<name>: <why>`: the reason on the same line, never the next one's.
 const declares = (body, name) => body !== null && new RegExp(`^[ \\t]*${name}[ \\t]*:[ \\t]*\\S`, 'm').test(body);
+
+// What the change opens, read from Balance's compare when the workflow names it: the rule the Stop
+// hook applies in a session, on the whole diff of the pull request. The compare is another
+// program's: absent or failing, it is reported and fails nothing.
+const SENSOR_TIMEOUT_MS = 120000;
+function surfaceRule(rules, from) {
+  const file = join(dirname(loaderFile), 'devanity-sensor.js');
+  if (!existsSync(file)) { note('sensor: none (this plugin holds no sensor)'); return; }
+  const sensor = createRequire(import.meta.url)(file);
+  // The job reads what its caller names and nothing else: the announcement a developer's Balance
+  // leaves in the config directory is for the session on that machine, never for this verdict.
+  const named = opt('--balance-compare', null);
+  const env = named ? { ...process.env, DEVANITY_BALANCE_COMPARE: resolve(named) } : process.env;
+  const read = env.DEVANITY_BALANCE_COMPARE ? sensor.surface(root, from, env, SENSOR_TIMEOUT_MS) : { sensor: 'none' };
+  if (read.sensor === 'none') { note('sensor: none (no compare named: --balance-compare <path>)'); return; }
+  if (read.sensor === 'unavailable') { note(`sensor: unavailable (${String(read.why).slice(0, 200)}); nothing is held for it`); return; }
+  const opened = sensor.outsideHighRisk(rules, read.added);
+  if (!opened.length) { note('sensor: balance; no new surface'); return; }
+  const facts = `${opened.slice(0, 5).map(sensor.describe).join(', ')}${opened.length > 5 ? `, … ${opened.length - 5} more` : ''}`;
+  fail(`the proof says \`status: VERIFIED\` with no probe run, on a change that opens a new surface (${facts}): `
+    + 'such a change is in the high-risk class, and an author does not certify it alone. '
+    + 'Run the verifier and write its `probes: <run>/<survived>`, or say `NOT_VERIFIED`');
+}
 
 function runCheck(command) {
   const [bin, a] = process.platform === 'win32' ? ['cmd', ['/d', '/s', '/c', command]] : ['sh', ['-c', command]];
@@ -339,6 +365,8 @@ if (base && rulesMod && !loaded.errors.length) {
         // Who certifies (FASE-C, C1): the author's own `VERIFIED` on a high-risk path needs a probe run.
         const unprobed = rulesMod.unprobedPaths(rules, files.flatMap((f) => (f.from ? [f.path, f.from] : [f.path])));
         if (/^VERIFIED\b/i.test(p.status) && unprobed.length && !rulesMod.probesRun(p.probes)) fail(`the proof says \`status: VERIFIED\` with no probe run, on a high-risk change (${unprobed.slice(0, 5).join(', ')}): an author does not certify such a change alone. Run the verifier and write its \`probes: <run>/<survived>\`, or say \`status: NOT_VERIFIED: <reason>\``);
+        // The sensor picks the rung (FASE-C, C2): asked only where its answer can change the outcome.
+        else if (/^VERIFIED\b/i.test(p.status) && !rulesMod.probesRun(p.probes)) surfaceRule(rules, fromRev(base));
         // A claim that a check failed first needs an oracle the diff carries or the map declares.
         // Observed only: an existing test can legitimately be the one that failed.
         const oracle = touched.some((t) => rulesMod.isTestPath(rules, t.path) || (t.rule.check && t.rule.check === p.check));

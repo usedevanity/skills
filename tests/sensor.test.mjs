@@ -15,6 +15,7 @@ const require = createRequire(import.meta.url);
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const ORACLE = join(root, 'plugin', 'hooks', 'devanity-oracle.js');
+const CI = join(root, 'plugin', 'scripts', 'devanity-rules-ci.mjs');
 const MODE = join(root, 'plugin', 'hooks', 'devanity-mode.js');
 
 let temp;
@@ -464,5 +465,87 @@ describe('C2, Stop oracle: a surface the sensor names owes a review once it is p
     assert.doesNotMatch(r.stdout, /no review on a new surface/, r.stdout);
     assert.equal(ledger(d, 'proofs').at(-1).status, 'VERIFIED');
     assert.equal(events(d, 'false_ready').length, 0);
+  });
+});
+
+describe('C2, CI job: an unprobed VERIFIED on a change that opens a new surface fails', () => {
+  // main holds the map and two files; `feature` changes one on a normal path.
+  function ciRepo() {
+    const d = fresh();
+    git(d, 'init', '-q', '-b', 'main');
+    write(d, 'devanity.rules.json', JSON.stringify({ version: 1, paths: { 'lib/**': { tier: 'normal' }, 'vault/**': { tier: 'high-risk', check: 'node -e 0' } } }));
+    write(d, 'lib/util.js', 'module.exports = 1;\n');
+    write(d, 'vault/key.js', 'module.exports = 1;\n');
+    commitAll(d);
+    git(d, 'checkout', '-qb', 'feature');
+    write(d, 'lib/util.js', 'module.exports = 2;\n');
+    commitAll(d);
+    return d;
+  }
+  const fields = (probes) => ({ check: 'node -e 0', failed_before: 'n/a', passed_after: 'yes', probes, status: 'VERIFIED', pending: 0 });
+  function ci(d, probes, more = [], env = cleanEnv()) {
+    const body = join(d, '..', `body${++n}.md`);
+    writeFileSync(body, `What changed.\n\n${proof(fields(probes))}\n`);
+    const r = spawnSync(process.execPath, [CI, '--root', d, '--base', 'main', '--pr-body-file', body, ...more], { cwd: d, encoding: 'utf8', env });
+    return { code: r.status, out: r.stdout + r.stderr };
+  }
+  const koa = () => compare(comparison([dependency('koa')]));
+
+  test('named by --balance-compare, a new dependency with no probe run fails, and says what to do', () => {
+    const d = ciRepo();
+    const cli = koa();
+    const r = ci(d, '0/0', ['--balance-compare', cli]);
+    assert.equal(r.code, 1, r.out);
+    assert.match(r.out, /no probe run, on a change that opens a new surface \(dependency koa in package\.json\)/, r.out);
+    assert.match(r.out, /Run the verifier/, r.out);
+    const [dir, base] = JSON.parse(readFileSync(join(dirname(cli), 'args.json'), 'utf8'));
+    assert.equal(dir, d);
+    assert.equal(base, git(d, 'rev-parse', 'main').stdout.trim(), 'compared with where the change starts');
+  });
+
+  test('the environment names it too, and the option wins', () => {
+    const d = ciRepo();
+    assert.equal(ci(d, '0/0', [], sensed(koa())).code, 1);
+    const quiet = compare(comparison([]));
+    const r = ci(d, '0/0', ['--balance-compare', quiet], sensed(koa()));
+    assert.equal(r.code, 0, r.out);
+    assert.match(r.out, /sensor: balance; no new surface/, r.out);
+  });
+
+  test('with probes run it passes, and the sensor is not asked', () => {
+    const d = ciRepo();
+    const cli = koa();
+    const r = ci(d, '3/3', ['--balance-compare', cli]);
+    assert.equal(r.code, 0, r.out);
+    assert.equal(existsSync(join(dirname(cli), 'args.json')), false);
+  });
+
+  test('a surface under a high-risk entry is the map\'s, and nothing else the sensor reads counts', () => {
+    for (const added of [[], [dependency('koa', 'vault/package.json')]]) {
+      const r = ci(ciRepo(), '0/0', ['--balance-compare', compare(comparison(added))]);
+      assert.equal(r.code, 0, `${JSON.stringify(added)}: ${r.out}`);
+    }
+  });
+
+  test('an announcement in the config directory names nothing here: the job reads the option and the environment only', () => {
+    const env = cleanEnv();
+    const cli = koa();
+    write(env.CLAUDE_CONFIG_DIR, 'balance/compare.json', JSON.stringify({ compare: cli, node: process.execPath }));
+    const r = ci(ciRepo(), '0/0', [], env);
+    assert.equal(r.code, 0, r.out);
+    assert.match(r.out, /sensor: none/, r.out);
+    assert.equal(existsSync(join(dirname(cli), 'args.json')), false);
+  });
+
+  test('with no sensor it says so and passes; one that fails is reported and fails nothing', () => {
+    const none = ci(ciRepo(), '0/0');
+    assert.equal(none.code, 0, none.out);
+    assert.match(none.out, /sensor: none/, none.out);
+    for (const cli of [compare('not json'), compare(comparison([dependency('koa')]), 3), join(temp, 'absent.mjs'), compare(comparison([dependency('k o a')]))]) {
+      const r = ci(ciRepo(), '0/0', ['--balance-compare', cli]);
+      assert.equal(r.code, 0, `${cli}: ${r.out}`);
+      assert.match(r.out, /sensor: unavailable \(/, r.out);
+      assert.doesNotMatch(r.out, /k o a/, r.out);
+    }
   });
 });

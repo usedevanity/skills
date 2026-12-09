@@ -270,7 +270,7 @@ This is the **repository map** (SPEC §0.4): one line per path that declares a `
 The ceiling of what the `PreToolUse` guard can only estimate from a Bash command: in CI the whole diff is known.
 
 ```
-node plugin/scripts/devanity-rules-ci.mjs [--base <ref>] [--pr-body-file <path>] [--no-proof-required] [--root <dir>] [--plugin-dir <dir>] [--self-check]
+node plugin/scripts/devanity-rules-ci.mjs [--base <ref>] [--pr-body-file <path>] [--no-proof-required] [--root <dir>] [--plugin-dir <dir>] [--balance-compare <path>] [--self-check]
 ```
 
 1. Validates `<root>/devanity.rules.json` with the plugin's loader (`hooks/devanity-rules.js` of the plugin the script ships in, or `--plugin-dir` / `DEVANITY_PLUGIN_DIR`).
@@ -283,6 +283,18 @@ node plugin/scripts/devanity-rules-ci.mjs [--base <ref>] [--pr-body-file <path>]
 8. Exit 1 with the list of failures, 0 otherwise.
 
 `--self-check` is the dogfood mode: this repository's own `devanity.rules.json` is validated and steps 2–7 run on `HEAD~1..HEAD` (the checks execute) without a PR body (`.github/workflows/validate.yml` runs it; a shallow clone with no parent validates the rules and reports an empty change set).
+
+**The sensor in CI (FASE-C, C2).** When the proof says `status: VERIFIED` with no probe run and no high-risk path already fails it, the job asks Balance's compare, named by `--balance-compare <path>` (or `DEVANITY_BALANCE_COMPARE`), for what the change opens from the merge base: a surface of the closed list outside the map's high-risk entries fails the job, with the same way out as in a session (run the verifier, write its count). The announcement Balance leaves in a config directory is a session's and is not read here. With no compare named the job says `sensor: none`; one that fails is reported as `sensor: unavailable (<why>)` and fails nothing. The review the Stop hook also asks for is not judged here: a runner holds no ledger. Balance's action gives the path as its `compare` output:
+
+```yaml
+      - uses: usedevanity/balance@<commit>
+        id: balance
+      - name: devanity rules
+        if: always()   # the rules are judged whatever Balance's own verdict
+        run: node "$RUNNER_TEMP/devanity/plugin/scripts/devanity-rules-ci.mjs" --base "origin/${{ github.base_ref }}" --balance-compare "${{ steps.balance.outputs.compare }}"
+```
+
+Balance's step leaves the Node it needs on the job's path, so it goes before this one.
 
 ### Wiring it in a consumer repository
 
