@@ -89,7 +89,7 @@ function validate(raw) {
   const checkTier = (t, where) => { if (t !== undefined && !TIERS.includes(t)) bad(`${where}: tier must be one of ${TIERS.join('|')}`); };
   const checkAuth = (a, where, allowed = AUTHORITIES) => { if (a !== undefined && !allowed.includes(a)) bad(`${where}: authority must be one of ${allowed.join('|')}`); };
   if (raw.defaults !== undefined) {
-    if (typeof raw.defaults !== 'object') bad('defaults must be an object');
+    if (!raw.defaults || typeof raw.defaults !== 'object') bad('defaults must be an object');
     else {
       known(raw.defaults, ['tier', 'authority'], 'defaults');
       checkTier(raw.defaults.tier, 'defaults'); checkAuth(raw.defaults.authority, 'defaults');
@@ -98,7 +98,7 @@ function validate(raw) {
   }
   const principleIds = new Map();
   if (raw.paths !== undefined) {
-    if (typeof raw.paths !== 'object' || Array.isArray(raw.paths)) bad('paths must be an object of glob → rule');
+    if (!raw.paths || typeof raw.paths !== 'object' || Array.isArray(raw.paths)) bad('paths must be an object of glob → rule');
     else for (const [glob, rule] of Object.entries(raw.paths)) {
       if (!rule || typeof rule !== 'object') { bad(`paths["${glob}"] must be an object`); continue; }
       // No hook ever applied a per-path authority; name where command authority is set instead.
@@ -157,14 +157,14 @@ function validate(raw) {
   }
   if (raw.tests !== undefined && !(Array.isArray(raw.tests) && raw.tests.every((t) => typeof t === 'string' && t.trim()))) bad('tests must be an array of non-empty globs');
   if (raw.commands !== undefined) {
-    if (typeof raw.commands !== 'object' || Array.isArray(raw.commands)) bad('commands must be an object of regex → authority');
+    if (!raw.commands || typeof raw.commands !== 'object' || Array.isArray(raw.commands)) bad('commands must be an object of regex → authority');
     else for (const [re, a] of Object.entries(raw.commands)) {
       try { new RegExp(re); } catch (e) { bad(`commands["${re}"] is not a valid regular expression`); }
       checkAuth(a, `commands["${re}"]`);
     }
   }
   if (raw.autonomy !== undefined) {
-    if (typeof raw.autonomy !== 'object') bad('autonomy must be an object');
+    if (!raw.autonomy || typeof raw.autonomy !== 'object') bad('autonomy must be an object');
     else {
       checkAuth(raw.autonomy.authority, 'autonomy', AUTONOMY_AUTHORITIES);
       known(raw.autonomy, ['authority', 'high-risk', 'irreversible'], 'autonomy');
@@ -193,7 +193,15 @@ function normalize(raw) {
 function loadRules(root) {
   const file = path.join(root || process.cwd(), FILE);
   if (!fs.existsSync(file)) return { present: false, errors: [], rules: normalize({ version: 1 }), file };
-  return { ...parseRules(fs.readFileSync(file, 'utf8')), file };
+  // Read only as a file: a directory or a pipe is a map that does not read, said as an error like
+  // any other, never thrown and never waited on. No size is refused here: a map that loaded keeps
+  // loading, since a map that does not load is one the guard cannot hold anything to.
+  let text;
+  try {
+    if (!fs.statSync(file).isFile()) throw new Error('not a file');
+    text = fs.readFileSync(file, 'utf8');
+  } catch (e) { return { present: true, errors: [`${FILE} could not be read: ${e.message}`], rules: normalize({ version: 1 }), file }; }
+  return { ...parseRules(text), file };
 }
 
 // The same result from the file's text (the Stop oracle reads the rules committed at HEAD).
@@ -262,6 +270,8 @@ function meets(a, b) {
   return seg && meets(a.slice(1), b.slice(1));
 }
 // Every path `inner` matches is matched by `outer`. Sound, not complete: false when it cannot tell.
+// Whether this reading follows a glob at all; one it does not is compared some other way by the caller.
+const globFollowed = (glob) => Boolean(segments(glob));
 function globWithin(inner, outer) {
   const a = segments(inner); const b = segments(outer);
   return Boolean(a && b) && within(a, b);
@@ -749,5 +759,5 @@ module.exports = {
   orderDrivers,
   mergeOrder,
   AUTHORITIES, AUTONOMY_AUTHORITIES, FILE, PROTECTED, TIERS, WRITES,
-  authorityRank, commandAuthority, copyTargets, footprint, globCovers, globToRegExp, globWithin, globsMeet, invariantText, isTestPath, loadRules, parseRules, probesRun, relPath, ruleFor, scopeGlobs, shellCommands, unprobedPaths, validate,
+  authorityRank, commandAuthority, copyTargets, footprint, globCovers, globFollowed, globToRegExp, globWithin, globsMeet, invariantText, isTestPath, loadRules, parseRules, probesRun, relPath, ruleFor, scopeGlobs, shellCommands, unprobedPaths, validate,
 };
