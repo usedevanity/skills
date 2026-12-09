@@ -296,6 +296,24 @@ describe('the axis of a [DECIDE] is resolved against the map when it is rendered
     assert.deepEqual(ledger.decisions(f).map((x) => [x.id, x.asked_as]), [['G-001-2', 'G-001']]);
   });
 
+  // The fifth verification (2026-12-09).
+  test('an answer that named its path keeps the key the path reads to, where the former reading of the axis is no key', async () => {
+    const d = repo({ version: 1, paths: { 'src/index/**': { tier: 'normal' }, 'src/index/a.js': { tier: 'normal' } } });
+    await run(ORACLE, { input: stopPayload(d, decideBlock('blocking', 'G-001', 'Name exports?', { axis: 'src/index/** × naming', rule: 'exports are named' })), cwd: d });
+    await run(MODE, { input: prompt(d, '/devanity decide G-001 prorate --path src/index/a.js'), cwd: d });
+    await run(MODE, { input: prompt(d, '/devanity decide G-001 flat'), cwd: d });
+    assert.deepEqual(readMap(d).paths['src/index/a.js'].invariants.map((v) => v.rule), ['exports are named']);
+    assert.ok(!(readMap(d).paths['src/index/**'].invariants || []).length, JSON.stringify(readMap(d).paths['src/index/**']));
+  });
+
+  test('a map past the size the reading takes is not read for it: the block is queued as before', async () => {
+    const paths = { ...WIDE.paths }; for (let i = 0; i < 40000; i++) paths[`gen/area-${String(i).padStart(6, '0')}/**`] = {};
+    const d = repo({ version: 1, paths });
+    const r = await run(ORACLE, { input: stopPayload(d, decideBlock('blocking', 'G-001', 'Keep gone listings?', { axis: 'catalog × retention' })), cwd: d });
+    assert.equal(r.stdout, '', r.stdout);
+    assert.deepEqual(ledger.decisions(d).map((x) => x.id), ['G-001']);
+  });
+
   test('the narrower key comes first whatever the file order, and a covering key before one that only carries the word', () => {
     const k = rulesMod.keysNamed;
     const seen = k(['a/b/*', '*/b/c.ts', 'a/**/*/**', '*/*/c.ts'], 'a/b/c.ts');

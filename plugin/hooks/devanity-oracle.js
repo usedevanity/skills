@@ -224,13 +224,23 @@ function persistDecisions(root, blocks, sid, held = new Set()) {
 // map lacks, a risk acceptance (never written to the map) and a question already asked are left.
 const AXIS_REFUSED_MAX = 20;   // as many as one message may queue
 const AXIS_TIME_MS = 2000;      // the stop's share for this reading: past it, the rest is left alone
+const AXIS_MAP_MAX = 1 << 20;   // a map larger is not read for it: its parse alone would outrun the share
+const asked = (b) => (b.status === 'blocking' || b.status === 'provisional') && b.question;
+const asksRule = (b, knownIds) => asked(b) && b.kind !== 'acceptance' && b.rule && !knownIds.has(b.id);
 function axisRefusals(root, blocks, knownIds) {
+  const deadline = Date.now() + AXIS_TIME_MS;
+  // The map is read only for a message that asks a rule question, and only within its size.
+  const queued = blocks.filter(asked).slice(0, DECIDE_PER_MESSAGE);
+  if (!queued.some((b) => asksRule(b, knownIds))) return [];
+  try {
+    const st = fs.statSync(path.join(root, rulesMod.FILE));
+    if (!st.isFile() || st.size > AXIS_MAP_MAX) return [];
+  } catch { return []; }
   const loaded = rulesMod.loadRules(root);
   const paths = loaded.present && !loaded.errors.length && loaded.raw && loaded.raw.paths;
   if (!paths || typeof paths !== 'object') return [];
   const keys = Object.keys(paths);
   const out = [];
-  const deadline = Date.now() + AXIS_TIME_MS;
   let seen = 0;   // the blocks one message may queue: no block past them is read
   for (const b of blocks) {
     if (!(b.status === 'blocking' || b.status === 'provisional') || !b.question) continue;
