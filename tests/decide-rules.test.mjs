@@ -342,6 +342,23 @@ describe('the axis of a [DECIDE] is resolved against the map when it is rendered
     assert.deepEqual(k(['src/a/**'], 'a'), ['src/a/**'], 'a word of one letter is a word');
     assert.deepEqual(k([`${'k'.repeat(201)}/billing/**`], 'billing'), [], 'a key too long to be told whole names nothing');
   });
+
+  test('an answer whose axis names a key never reads its path against the map\'s globs', async () => {
+    const d = repo({ version: 1, paths: { 'billing/**': { tier: 'high-risk' }, '*a*a*a*a*a*a*a*a*c': { tier: 'normal' } } });
+    await run(ORACLE, { input: stopPayload(d, decideBlock('blocking', 'G-001', 'Prorate?', { axis: 'billing/** × r' })), cwd: d });
+    const t = Date.now();
+    const ans = await run(MODE, { input: prompt(d, `/devanity decide G-001 prorate --path ${'a'.repeat(48)}`), cwd: d, timeoutMs: 8000 });
+    assert.ok(ans.stdout.includes('Written to the map as P-001 under billing/**'), ans.stdout);
+    assert.ok(Date.now() - t < 4000, `${Date.now() - t} ms`);
+  });
+
+  test('a name read against many keys stops at the reading\'s time, between two keys', () => {
+    const P = `*${'a'.repeat(32)}b`;
+    const keys = Array.from({ length: 6000 }, (_, i) => `**/${P}/**/${P}/**/${P}/**/x${i}`);
+    const t = Date.now();
+    assert.deepEqual(rulesMod.keysNamed(keys, Array.from({ length: 4 }, () => `${'a'.repeat(98)}b`).join('/'), t + 100), []);
+    assert.ok(Date.now() - t < 600, `${Date.now() - t} ms`);
+  });
 });
 
 describe('/devanity accept answers the provisional batch', () => {

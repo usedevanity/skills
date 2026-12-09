@@ -385,8 +385,10 @@ function writePrinciple(cwd, known, id, chosen = '') {
   const has = (k) => Boolean(k) && Object.prototype.hasOwnProperty.call(paths, k) && Boolean(paths[k]);
   const former = typeof known.axis === 'string' ? known.axis.split(/\s*[×x]\s*/)[0].trim() : '';
   const axisArea = rulesMod.axisArea(known.axis, Object.keys(paths));
-  const byPath = typeof known.path === 'string' && known.path ? rulesMod.ruleFor(loaded.rules, known.path).glob : null;
-  const area = has(former) ? former : (has(byPath) ? byPath : (has(axisArea) ? axisArea : null));
+  // The path is read against the map's globs only when the former reading names no key, as at the parent.
+  const byPath = () => (typeof known.path === 'string' && known.path ? rulesMod.ruleFor(loaded.rules, known.path).glob : null);
+  let area = has(former) ? former : byPath();
+  if (!has(area)) area = has(axisArea) ? axisArea : null;
   if (!area || !loaded.raw.paths || !loaded.raw.paths[area]) return ` The rule is recorded in the ledger only: the map has no entry for ${rt.clip(axisArea || 'its area', 80)}; add one to codify it.`;
   const entry = loaded.raw.paths[area];
   const inv = Array.isArray(entry.invariants) ? entry.invariants : (entry.invariants === undefined ? (entry.invariants = []) : null);

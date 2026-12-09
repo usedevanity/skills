@@ -830,13 +830,17 @@ function keysNamed(keys, name, deadline = Infinity) {
   const covers = (k) => globWithin(n, k) || (dir !== null && globWithin(dir, k));
   const carries = (k) => word !== null && k.toLowerCase().split(/[^a-z0-9_-]+/).includes(word);
   // Past `deadline` it names nothing: a name it could not finish reading is left as it is.
-  let late = false;
-  const hits = keys.filter((k) => typeof k === 'string' && k.length <= KEY_ECHO_MAX && !(late = late || Date.now() > deadline))
-    .map((k, at) => ({ k, at, covers: covers(k) })).filter((h) => h.covers || carries(h.k));
+  const hits = [];
+  for (let at = 0; at < keys.length; at++) {
+    const k = keys[at];
+    if (typeof k !== 'string' || k.length > KEY_ECHO_MAX) continue;
+    if (Date.now() > deadline) return [];
+    const h = { k, at, covers: covers(k) };
+    if (h.covers || carries(k)) hits.push(h);
+  }
   // How many of the others hold it: a count is an order, where pairwise containment mixed with length was none.
   // deferred: the pairs are counted among the first HITS_RANKED hits only (covering, then longer); a
   // map with more keys naming one word may list a wider key before a narrower one past them.
-  if (late) return [];
   const ranked = hits.sort((a, b) => (b.covers - a.covers) || (b.k.length - a.k.length) || (a.at - b.at)).slice(0, HITS_RANKED);
   for (const h of ranked) {
     if (Date.now() > deadline) return [];
