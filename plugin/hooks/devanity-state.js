@@ -122,6 +122,8 @@ function read(root, kind) {
 // then the commit is said not to be in this clone.
 const SHALLOW = 'not in this shallow clone';
 function commitOf(root, rel) {
+  // A record HEAD does not hold is not committed, whatever commit once added that path.
+  if (spawnSync('git', ['cat-file', '-e', `HEAD:${rel}`], { cwd: root, encoding: 'utf8', timeout: 3000 }).status !== 0) return null;
   const r = spawnSync('git', ['log', '-1', '--format=%H %h', '--diff-filter=A', '--', rel], { cwd: root, encoding: 'utf8', timeout: 3000 });
   const [full, sha] = r.status === 0 ? r.stdout.trim().split(' ') : [];
   if (!/^[0-9a-f]{4,64}$/.test(sha || '')) return null;
@@ -133,19 +135,19 @@ function commitOf(root, rel) {
 
 // Whether a path is a record this module's hooks wrote as it now stands: its content is one a
 // `state_write` for that path recorded.
+// Any content a hook wrote there, not only the latest: worktrees share one ledger, and another
+// session's write of the same record must not make this one foreign.
+const wroteAs = (rel, text, events) => rel.startsWith(`${DIR}/`) && Buffer.byteLength(text) <= BYTES_MAX
+  && events.some((e) => e.kind === 'state_write' && e.path === rel && e.sha === sha256(text));
 function isOwn(root, rel, events) {
   if (!rel.startsWith(`${DIR}/`)) return false;
-  // Any content a hook wrote there, not only the latest: worktrees share one ledger, and another
-  // session's write of the same record must not make this one foreign.
-  const shas = new Set((events || ledger.read(root, 'events')).filter((e) => e.kind === 'state_write' && e.path === rel).map((e) => e.sha));
-  if (!shas.size) return false;
   try {
     const file = path.join(root, rel);
     const st = fs.lstatSync(file);
-    return st.isFile() && st.size <= BYTES_MAX && shas.has(sha256(fs.readFileSync(file, 'utf8')));
+    return st.isFile() && st.size <= BYTES_MAX && wroteAs(rel, fs.readFileSync(file, 'utf8'), events || ledger.read(root, 'events'));
   } catch (e) { return false; }
 }
 
 const isState = (rel) => typeof rel === 'string' && (rel === DIR || rel.startsWith(`${DIR}/`));
 
-module.exports = { DIR, KINDS, SHALLOW, commitOf, isKey, isOwn, isState, plain, read, write };
+module.exports = { DIR, KINDS, SHALLOW, commitOf, isKey, isOwn, isState, plain, read, write, wroteAs };

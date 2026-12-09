@@ -144,7 +144,7 @@ function findReview(text) {
 // or `[G-###, <Key>]`. The Keys it names outside a code fence, at the margin, are the findings the
 // turn says it closed. A Key is `<path>:<symbol>:<dimension>:<rule>`: four parts or more, one
 // printable line, no bracket; anything else names nothing.
-const FIXED_HEAD = /^ {0,3}#{1,6} +Finding fixed\b(.*)$/;
+const FIXED_HEAD = /^ {0,3}#{1,6}[ \t]+Finding fixed\b(.*)$/;
 const FIXED_PER_MESSAGE = 10;
 function findFixed(text) {
   let fence = null;
@@ -463,6 +463,9 @@ function changedPaths(root, head) {
     // names it; git status reads against HEAD, which the session may have moved.
     const u = git(root, ['ls-files', '--others', '--exclude-standard', '-z']);
     if (u.status === 0) for (const p of u.stdout.split('\0')) if (p) set.add(p);
+    // The state in the tree is judged whether or not the repository ignores it (C4).
+    const s = git(root, ['ls-files', '--others', '-z', '--', state.DIR]);
+    if (s.status === 0) for (const p of s.stdout.split('\0')) if (p) set.add(p);
     return [...set];
   }
   // No start commit: every file is the change, committed by the session or not.
@@ -773,7 +776,8 @@ function unpermittedWrites(cwd, sid, env) {
     if (state.isOwn(root, rel, events)) continue;   // a record a hook wrote, as it wrote it
     let mtime = Infinity;   // gone: deleted by this session
     try { mtime = fs.statSync(path.join(root, rel)).mtimeMs; } catch (e) { /* deleted */ }
-    if (mtime < start - MTIME_SLACK_MS || granted.has(rel) || ledger.humanDecisionFor(root, rel, rulesMod.globToRegExp)) continue;
+    // A record no hook wrote is the session's to answer for, whatever its mtime says: it is read as settled.
+    if ((mtime < start - MTIME_SLACK_MS && !state.isState(rel)) || granted.has(rel) || ledger.humanDecisionFor(root, rel, rulesMod.globToRegExp)) continue;
     if (sameAs(root, main === undefined ? (main = remoteMain(root, false)) : main, rel)) continue;   // a human merged it (G-033)
     const prot = rulesMod.PROTECTED.find((p) => p.re.test(rel));
     const rule = prot ? { tier: 'high-risk', glob: prot.glob } : rulesMod.ruleFor(loaded.rules, rel);

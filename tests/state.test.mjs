@@ -354,3 +354,54 @@ describe('C4, what the sixth verifier round found', () => {
     }
   });
 });
+
+describe('C4, what the seventh verifier round found', () => {
+  const ago = (file) => spawnSync('touch', ['-d', '2 days ago', file]);
+
+  test('a record no hook wrote is named at the Stop whatever its mtime, and when the repository ignores it', async () => {
+    for (const hide of [false, true]) {
+      const d = repo();
+      const env = cleanEnv({ DEVANITY_GUARDS: 'enforce' });
+      await run(GUARD, d, { hook_event_name: 'PreToolUse', session_id: 's1', cwd: d, tool_name: 'Read', tool_input: { file_path: join(d, 'mod.js') } }, env);
+      const rel = `.devanity/closed/${require('node:crypto').createHash('sha256').update(KEY).digest('hex').slice(0, 24)}.json`;
+      write(d, rel, JSON.stringify({ key: KEY, closed: '2020-01-01T00:00:00.000Z' }) + '\n');
+      if (hide) write(d, '.git/info/exclude', '.devanity/\n'); else ago(join(d, rel));
+      const r = await stop(d, 'Nothing more.', {}, env);
+      assert.ok(r.stdout.includes(rel), `${hide ? 'ignored' : 'old mtime'}: ${r.stdout}`);
+    }
+  });
+
+  test('a record on disk that HEAD does not hold is not committed yet, whatever commit once added that path', async () => {
+    const d = repo();
+    await stop(d, fixedReport(`### Finding fixed [G-001] (Key: ${KEY})`));
+    commitAll(d, 'fix');
+    git(d, 'rm', '-rq', '.devanity'); write(d, 'mod.js', 'module.exports = (a, b) => a - b;\n'); commitAll(d, 'reopen');
+    write(d, 'mod.js', 'module.exports = (a, b) => a + b;\n');
+    await stop(d, fixedReport(`### Finding fixed [G-001] (Key: ${KEY})`));
+    const sit = await say(d, `/devanity fix ${KEY}`);
+    assert.ok(sit.stdout.includes(`- closed: ${KEY} (not committed yet)`), sit.stdout);
+  });
+
+  test('a commit holding only the hook\'s own records leaves the proof of the commit below it standing', async () => {
+    const d = repo();
+    const bare = fresh('origin'); git(bare, 'init', '-q', '--bare');
+    git(d, 'remote', 'add', 'origin', bare); git(d, 'push', '-q', '-u', 'origin', 'HEAD');
+    await run(GUARD, d, { hook_event_name: 'PreToolUse', session_id: 's1', cwd: d, tool_name: 'Read', tool_input: { file_path: join(d, 'mod.js') } });
+    git(d, 'add', 'mod.js', 'mod.test.js'); git(d, '-c', 'user.email=a@b', '-c', 'user.name=a', 'commit', '-qm', 'fix');
+    assert.equal((await stop(d, fixedReport(`### Finding fixed [G-001] (Key: ${KEY})`))).stdout, '');
+    assert.ok(!(await say(d, '/devanity add a toggle')).stdout.includes('unreviewed'));
+    commitAll(d, 'record');
+    const sit = await say(d, '/devanity add a toggle');
+    assert.ok(!sit.stdout.includes('unreviewed'), sit.stdout);
+    // a record no hook wrote, committed alone, is work nobody reviewed
+    write(d, '.devanity/closed/0123456789abcdef01234567.json', '{"key":"a:b:c:d","closed":"2020-01-01T00:00:00.000Z"}\n');
+    commitAll(d, 'forged');
+    assert.ok((await say(d, '/devanity add a toggle')).stdout.includes('unreviewed'));
+  });
+
+  test('a heading whose marks are followed by a tab closes, as a heading it is', async () => {
+    const d = repo();
+    assert.equal((await stop(d, fixedReport(`###\tFinding fixed [G-001] (Key: ${KEY})`))).stdout, '');
+    assert.deepEqual(state.read(d, 'closed').map((r) => r.key), [KEY]);
+  });
+});

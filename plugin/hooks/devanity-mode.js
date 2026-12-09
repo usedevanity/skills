@@ -519,8 +519,31 @@ function aheadUnproven(root) {
   if (up.status !== 0) return null;
   const n = Number(spawnSync('git', ['rev-list', '--count', '@{upstream}..HEAD'], { cwd: root, encoding: 'utf8', timeout: 3000 }).stdout.trim()) || 0;
   if (!n) return null;
-  const head = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8', timeout: 3000 }).stdout.trim();
-  return ledger.read(root, 'proofs').some((p) => p && p.head === head) ? null : { n, upstream: up.stdout.trim() };
+  const proven = new Set(ledger.read(root, 'proofs').map((p) => p && p.head));
+  // A proof stands through commits that hold only records a hook wrote (C4): no work to review.
+  const list = spawnSync('git', ['rev-list', `--max-count=${OWN_COMMITS_MAX}`, '@{upstream}..HEAD'], { cwd: root, encoding: 'utf8', timeout: 3000 });
+  const commits = String(list.stdout || '').split('\n').filter(Boolean);
+  const events = ledger.read(root, 'events');
+  for (const c of commits) {
+    if (proven.has(c)) return null;
+    if (!ownOnly(root, c, events)) break;
+  }
+  return { n, upstream: up.stdout.trim() };
+}
+const OWN_COMMITS_MAX = 20;
+function ownOnly(root, commit, events) {
+  const args = ['diff-tree', '--no-commit-id', '--name-status', '-r', '-z', '--no-renames', commit];
+  const d = spawnSync('git', args, { cwd: root, encoding: 'utf8', timeout: 3000 });
+  if (d.status !== 0) return false;
+  const parts = d.stdout.split('\0').filter(Boolean);
+  if (!parts.length) return false;
+  for (let i = 0; i + 1 < parts.length; i += 2) {
+    const [st, rel] = [parts[i], parts[i + 1]];
+    if ((st !== 'A' && st !== 'M') || !state.isState(rel)) return false;
+    const blob = spawnSync('git', ['show', `${commit}:${rel}`], { cwd: root, encoding: 'utf8', timeout: 3000, maxBuffer: 1 << 16 });
+    if (blob.status !== 0 || !state.wroteAs(rel, blob.stdout, events)) return false;
+  }
+  return true;
 }
 // What is owed, one line each with the line to type: the situation and `status` read the same.
 function owedNow(cwd) {
