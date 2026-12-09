@@ -26,6 +26,8 @@ const norm = (s) => String(s).replace(/\s+/g, ' ').trim().toLowerCase();
 // Text a record may carry: one printable line.
 const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
 const plain = (v) => typeof v === 'string' && v.length > 0 && v.length <= FIELD_MAX && !CONTROL.test(v);
+// A finding's Key: one printable line of four parts or more, none empty (path:symbol:loop:failure).
+const isKey = (v) => plain(v) && v.split(':').length >= 4 && v.split(':').every((part) => part.trim());
 
 // What a record is about, per kind, and the fields it must carry to read.
 const SHAPE = {
@@ -37,10 +39,13 @@ const SHAPE = {
 };
 const relFor = (kind, record) => `${DIR}/${kind}/${sha256(SHAPE[kind].identity(record)).slice(0, 24)}.json`;
 
-function shaped(kind, raw) {
+// The record a kind reads, or null. Written, an optional field that is not one printable line is
+// dropped; read (`whole`), it leaves the record out, as a closed record whose key is not a Key does.
+function shaped(kind, raw, whole = false) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const s = SHAPE[kind];
   if (!s.required.every((k) => plain(raw[k]))) return null;
+  if (whole && (s.optional.some((k) => raw[k] !== undefined && !plain(raw[k])) || (kind === 'closed' && !isKey(raw.key)))) return null;
   const out = {};
   for (const k of [...s.required, ...s.optional]) if (plain(raw[k])) out[k] = raw[k];
   return out;
@@ -65,7 +70,10 @@ function ownDir(root, kind) {
 function write(root, kind, record, sid) {
   try {
     const rec = shaped(kind, record);
-    if (!rec) return false;   // a field that is not one printable line: nothing is stored
+    if (!rec) {   // a field missing, or not one printable line: nothing is stored, and that is said
+      ledger.append(root, 'events', { kind: 'state_skip', state: kind, reason: 'a required field is missing or not one printable line' }, sid || null);
+      return false;
+    }
     const rel = relFor(kind, rec);
     const dir = ownDir(root, kind);
     const file = path.join(root, rel);
@@ -100,7 +108,7 @@ function read(root, kind) {
       const file = path.join(dir, name);
       const st = fs.lstatSync(file);
       if (!st.isFile() || st.size > BYTES_MAX) continue;
-      const rec = shaped(kind, JSON.parse(fs.readFileSync(file, 'utf8')));
+      const rec = shaped(kind, JSON.parse(fs.readFileSync(file, 'utf8')), true);
       // A record lives under the name of what it is about: one moved or renamed says nothing.
       if (rec && relFor(kind, rec) === `${DIR}/${kind}/${name}`) out.push({ ...rec, file: `${DIR}/${kind}/${name}` });
     } catch (e) { /* unreadable: left out */ }
@@ -130,4 +138,4 @@ function isOwn(root, rel, events) {
 
 const isState = (rel) => typeof rel === 'string' && (rel === DIR || rel.startsWith(`${DIR}/`));
 
-module.exports = { DIR, KINDS, commitOf, isOwn, isState, plain, read, write };
+module.exports = { DIR, KINDS, commitOf, isKey, isOwn, isState, plain, read, write };
