@@ -36,7 +36,7 @@ A unit that adds or alters an oracle (a test, type, schema, validator, lint rule
 
 ## Boundary
 
-Before verifying, name the expected files in order: oracle first, then implementation. Capture around each run (`reference/baseline.md`). Declare `Finding fixed` only once every delta is dispositioned and every changed expected file has been re-read.
+Before verifying, name the expected files in order: oracle first, then implementation. Capture around each run (`reference/baseline.md`). Declare `Finding fixed` only once every delta is dispositioned and every changed expected file has been re-read. Its heading carries the whole Key: from it the hook records the closed finding under `.devanity/closed/`, which is committed with the fix and never edited by hand.
 
 ## Output
 

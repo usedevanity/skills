@@ -28,6 +28,7 @@ const crypto = require('crypto');
 
 const rt = require('./devanity-runtime');
 const rulesMod = require('./devanity-rules');
+const state = require('./devanity-state');
 const ledger = require('./devanity-ledger');
 const sensor = require('./devanity-sensor');
 
@@ -137,6 +138,106 @@ function findReview(text) {
     if (h) verdict = h[1];
   }
   return verdict;
+}
+
+// A fix's report (modes/improve.md) opens each unit with `### Finding fixed [G-###] (Key: <Key>)`,
+// or `[G-###, <Key>]`. The Keys it names outside a code fence, at the margin, are the findings the
+// turn says it closed. A Key is `<path>:<symbol>:<dimension>:<rule>`: four parts or more, one
+// printable line, no bracket; anything else names nothing.
+const FIXED_HEAD = /^ {0,3}#{1,6}[ \t]+Finding fixed\b(.*)$/;
+const FIXED_PER_MESSAGE = 10;
+// What a fix's report closes is read with the containers CommonMark reads it with: list items
+// (each with the column its text begins at), fences (opened at an item's column, closed by a run of
+// their character, at least as long, indented zero to three columns past it), thematic breaks and
+// the paragraph a line may continue. Columns count a tab to the next multiple of four and a
+// no-break space as text. A fence line whose indentation holds a tab is one this reading does not
+// follow: the message then closes nothing (the closure is left to the next report).
+const FENCE_RUN = /^(`{3,}|~{3,})(.*)$/;
+const LIST_ITEM = /^([-*+]|\d{1,9}[.)])([ \t]+|$)/;
+const BREAK = /^([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
+// Only a space or a tab is blank to CommonMark: a no-break space is text.
+const BLANK = /^[ \t]*$/;
+// Blocks that may end a paragraph this reading does not follow: an HTML block, a setext underline.
+const HTML_START = /^<[A-Za-z/!?]/;
+const SETEXT = /^(=+|-+)[ \t]*$/;
+const columns = (ws) => { let c = 0; for (const ch of ws) c = ch === '\t' ? c + 4 - (c % 4) : c + 1; return c; };
+function findFixed(text) {
+  const keys = new Map();   // by identity: a Key in another case is the same record
+  const items = [];   // the columns the open list items' text begins at
+  let fence = null;
+  let para = false;   // the line before was paragraph text a new block may have to interrupt
+  const lines = String(text || '').split(/\r\n|\r|\n/);   // CommonMark's line endings: a lone CR ends one too
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const ws = /^[ \t]*/.exec(line)[0];
+    const lead = columns(ws);
+    const rest = line.slice(ws.length);
+    const found = FENCE_RUN.exec(rest);
+    const run = found && !(found[1][0] === '`' && found[2].includes('`')) ? found : null;   // a backtick run with a backtick after it is inline code
+    if (run && ws.includes('\t')) return [];
+    if (fence) {
+      if (rest === '') continue;
+      if (lead < fence.col) { fence = null; while (items.length && items[items.length - 1] > lead) items.pop(); }   // the item ended, and its fence
+      else {
+        if (run && lead <= fence.col + 3 && run[1][0] === fence.mark[0] && run[1].length >= fence.mark.length && BLANK.test(run[2])) fence = null;
+        continue;
+      }
+    }
+    if (rest === '') { para = false; continue; }
+    if (HTML_START.test(rest) || (para && SETEXT.test(rest))) return [];
+    const li = LIST_ITEM.exec(rest);
+    const empty = Boolean(li) && BLANK.test(rest.slice(li[0].length));
+    const starts = Boolean(li) && !(para && (empty || (/\d/.test(li[1]) && !/^1[.)]$/.test(li[1]))));   // what may interrupt a paragraph
+    // A marker that may not interrupt the paragraph before it may still continue a list: not followed.
+    if (li && !starts && lead - (items.length ? items[items.length - 1] : 0) < 4) return [];
+    // A line less indented than an item's text ends it, unless it continues that item's paragraph.
+    const lazy = para && !run && !BREAK.test(rest) && !/^#{1,6}([ \t]|$)/.test(rest) && !starts && !rest.startsWith('>');
+    if (!lazy) while (items.length && items[items.length - 1] > lead) items.pop();
+    const base = items.length ? items[items.length - 1] : 0;
+    if (lead - base >= 4) { if (!para) continue; }   // indented code, or the paragraph it continues
+    else if (run) { fence = { mark: run[1], col: base }; para = false; continue; }
+    else if (BREAK.test(rest)) { para = false; continue; }
+    else if (rest.startsWith('>')) {
+      // A quote is followed only as a paragraph of text: any other block in it is a reading not followed.
+      const q = rest.slice(1); const c = q.startsWith(' ') ? q.slice(1) : q;
+      const block = /^[ \t]/.test(c) || BLANK.test(c) || FENCE_RUN.test(c) || LIST_ITEM.test(c) || c.startsWith('>') || /^#{1,6}([ \t]|$)/.test(c);
+      if (block || BREAK.test(c) || HTML_START.test(c) || SETEXT.test(c)) return [];
+      para = true; continue;
+    } else if (starts) {
+      const gap = li[2].length;
+      if (li[2].includes('\t') || empty) return [];   // an empty item, or one whose text a tab places: a reading not followed
+      const col = lead + li[1].length + (gap > 4 ? 1 : gap);
+      const body = rest.slice(li[1].length + (gap > 4 ? 1 : gap));
+      // A block in a list's first line: a reading not followed.
+      const block = LIST_ITEM.test(body) || BREAK.test(body) || body.startsWith('>') || /^#{1,6}([ \t]|$)/.test(body) || HTML_START.test(body);
+      if (gap <= 4 && block) return [];
+      items.push(col);
+      const r = FENCE_RUN.exec(body);
+      if (r && gap <= 4 && !(r[1][0] === '`' && r[2].includes('`'))) { fence = { mark: r[1], col }; para = false; continue; }
+      para = gap <= 4;
+      continue;
+    }
+    para = !/^#{1,6}([ \t]|$)/.test(rest) || lead - base >= 4;
+    const h = line.length <= DECIDE_LINE_MAX ? FIXED_HEAD.exec(line) : null;
+    if (!h) continue;
+    // The Key runs to the last closing mark of its form: a path may hold `[id]` or `(group)`.
+    const m = /\(Key:\s*(.+)\)/.exec(h[1]) || /\[[^\],[\]]*,\s*(.+)\]/.exec(h[1]);
+    const key = m ? m[1].trim() : '';
+    if (state.isKey(key) && !keys.has(key.toLowerCase()) && keys.size < FIXED_PER_MESSAGE) keys.set(key.toLowerCase(), key);
+  }
+  return [...keys.values()];
+}
+// A finding is closed in the tree when the proof that ends its fix was measured: the session's own
+// turn, a `VERIFIED` the declared check backed. The record carries the commit the fix stood on; the
+// commit that brings the record is the one a later session is shown.
+function closeFindings(root, message, head, check, probes, sid) {
+  for (const key of findFixed(message)) {
+    const rec = { key, closed: new Date().toISOString() };
+    if (head) rec.head = head;
+    if (check) rec.check = rt.clip(check, 400);
+    if (probes) rec.probes = rt.clip(String(probes), 40);
+    state.write(root, 'closed', rec, sid);
+  }
 }
 
 function findDecideBlocks(text, onUnparsed) {
@@ -423,6 +524,18 @@ function changedPaths(root, head) {
     // names it; git status reads against HEAD, which the session may have moved.
     const u = git(root, ['ls-files', '--others', '--exclude-standard', '-z']);
     if (u.status === 0) for (const p of u.stdout.split('\0')) if (p) set.add(p);
+    // The state in the tree is judged whether or not the repository ignores it (C4).
+    const s = git(root, ['ls-files', '--others', '-z', '--', state.DIR]);
+    if (s.status === 0) for (const p of s.stdout.split('\0')) if (p) set.add(p);
+    // An index flag (assume-unchanged, skip-worktree) hides an edit from the diff: a flagged record is
+    // compared by its content with the start.
+    const v = git(root, ['ls-files', '-v', '-z', '--', state.DIR]);
+    const flagged = v.status === 0 ? v.stdout.split('\0').filter((e) => /^([a-z]|S) /.test(e)).map((e) => e.slice(2)) : [];
+    for (const p of flagged.slice(0, 4000)) {
+      const now = git(root, ['hash-object', '--', p]);
+      const then = git(root, ['rev-parse', '-q', '--verify', `${head}:${p}`]);
+      if (now.status !== 0 || then.status !== 0 || now.stdout.trim() !== then.stdout.trim()) set.add(p);
+    }
     return [...set];
   }
   // No start commit: every file is the change, committed by the session or not.
@@ -539,7 +652,9 @@ function changedOldTests(root, rules, head = 'HEAD') {
   // the destination, and the HEAD test that left the tree would never be seen.
   const d = git(root, ['diff', '--name-only', '-z', '--no-renames', head]);
   if (d.status !== 0) return [];
+  const events = ledger.read(root, 'events');
   return [...new Set(d.stdout.split('\0').filter(Boolean))].filter((rel) => rulesMod.isTestPath(rules, rel)
+    && !state.isOwn(root, rel, events)   // a record a hook wrote is no test, whatever the globs say
     && git(root, ['cat-file', '-e', `${head}:${rel}`]).status === 0
     && !ledger.humanDecisionFor(root, rel, rulesMod.globToRegExp));
 }
@@ -712,6 +827,16 @@ function writeCeiling(root, open = ledger.openContracts(root)) {
 // The filesystem stamps mtime from a coarse clock, a few ms behind the ledger's: a write right after
 // the start can read as older than it.
 const MTIME_SLACK_MS = 2000;
+function committedForeign(root, anchor, events) {
+  const out = new Set();
+  const d = git(root, ['diff', '--name-only', '-z', '--no-renames', anchor, 'HEAD', '--', state.DIR]);
+  if (d.status !== 0) return out;
+  for (const rel of d.stdout.split('\0').filter(Boolean).slice(0, 4000)) {
+    const blob = git(root, ['show', `HEAD:${rel}`]);
+    if (blob.status === 0 && !state.wroteAs(rel, blob.stdout, events)) out.add(rel);
+  }
+  return out;
+}
 function unpermittedWrites(cwd, sid, env) {
   const info = repoInfo(cwd);
   if (!info || !sid) return [];
@@ -727,10 +852,15 @@ function unpermittedWrites(cwd, sid, env) {
   const ceiling = writeCeiling(root);
   const out = [];
   let main;   // asked of the remote once, only when some path is left to judge
-  for (const rel of changedPaths(root, anchor)) {
+  // A record committed since the start is judged by what HEAD holds too: the tree may hold the
+  // hook's bytes again over a commit no hook wrote.
+  const forged = committedForeign(root, anchor, events);
+  for (const rel of new Set([...changedPaths(root, anchor), ...forged])) {
+    if (!forged.has(rel) && state.isOwn(root, rel, events)) continue;   // a record a hook wrote, as it wrote it
     let mtime = Infinity;   // gone: deleted by this session
     try { mtime = fs.statSync(path.join(root, rel)).mtimeMs; } catch (e) { /* deleted */ }
-    if (mtime < start - MTIME_SLACK_MS || granted.has(rel) || ledger.humanDecisionFor(root, rel, rulesMod.globToRegExp)) continue;
+    // A record no hook wrote is the session's to answer for, whatever its mtime says: it is read as settled.
+    if ((mtime < start - MTIME_SLACK_MS && !state.isState(rel)) || granted.has(rel) || ledger.humanDecisionFor(root, rel, rulesMod.globToRegExp)) continue;
     if (sameAs(root, main === undefined ? (main = remoteMain(root, false)) : main, rel)) continue;   // a human merged it (G-033)
     const prot = rulesMod.PROTECTED.find((p) => p.re.test(rel));
     const rule = prot ? { tier: 'high-risk', glob: prot.glob } : rulesMod.ruleFor(loaded.rules, rel);
@@ -835,7 +965,10 @@ function standingChange(cwd, sid) {
   const info = repoInfo(cwd);
   if (!info) return null;
   const { from } = sessionFrom(info, info.root, sid);
-  return { root: info.root, head: info.head, diff: diffId(info.root, changedPaths(info.root, from)) };
+  // A record a hook wrote is no part of the change a review read: closing a finding moves nothing.
+  const events = ledger.read(info.root, 'events');
+  const paths = changedPaths(info.root, from).filter((rel) => !state.isOwn(info.root, rel, events));
+  return { root: info.root, head: info.head, diff: diffId(info.root, paths) };
 }
 // The last review of this very change passed.
 function reviewPassed(root, diff) {
@@ -921,7 +1054,9 @@ function judge(payload, env, out) {
   // A proof without a `contract` field links to the contract declared in the same message.
   const contractId = agent.contract || (contract ? contract.fields.id : null) || 'adhoc';
   // `probes` is the verifier's count (run/survived); the oracle records it and never measures it.
-  const paths = info ? changedPaths(root, from) : [];
+  // A record a hook wrote, as it wrote it, is no part of the change the proof judges.
+  const stateEvents = info ? ledger.read(root, 'events') : [];
+  const paths = info ? changedPaths(root, from).filter((rel) => !state.isOwn(root, rel, stateEvents)) : [];
   // The block's scope, else the ledger's: an empty `scope:` line records nothing, so it decides nothing either.
   const scope = (contract && contract.fields.scope) || (ledger.contracts(root).find((c) => c.id === contractId) || {}).scope;
   const base = { kind: 'proof', contract: contractId, check: null, agent_check: agent.check || null, head: info ? info.head : null, agent_status: agentStatus, probes: agent.probes || null, pending, enforce, ...(agentId ? { node: agentId } : {}), ...(info ? { ...changeCost(root, from, loaded.rules, paths), ...scopeCoverage(scope, paths) } : {}) };
@@ -1035,7 +1170,10 @@ function judge(payload, env, out) {
   ].join(' ');
   ledger.append(root, 'proofs', { ...base, check, failed_before: m.failed_before, passed_after: m.passed_after, status: m.status, measured: true, reason: m.reason }, sid);
   const corrected = renderProofBlock({ ...agent, check, baseline, failed_before: yesNo(m.failed_before), passed_after: yesNo(m.passed_after), status: m.status, pending });
-  if (m.status === 'VERIFIED') return { action: 'exit', block: corrected };
+  if (m.status === 'VERIFIED') {
+    if (claimed && !agentId) closeFindings(root, message, info.head, check, agent.probes, sid);
+    return { action: 'exit', block: corrected };
+  }
   // An honest status over an oracle write: the contract held (the check passes), so the turn ends.
   if (!claimed && m.passed_after) return { action: 'exit', block: corrected };
   if (claimed) ledger.append(root, 'events', { kind: 'false_ready', check, agent_status: agentStatus, status: m.status, reason: m.reason, head: info.head }, sid);
@@ -1099,7 +1237,7 @@ function main() {
   });
 }
 
-module.exports = { NO_GRAFTS, REASONS, changedOldTests, inCeiling, writeCeiling, reviewedBase, decide, declaredRules, findContractBlock, findDecideBlocks, findReview, findProofBlock, lastAssistantFromTranscript, renderProofBlock, repoInfo };
+module.exports = { NO_GRAFTS, REASONS, changedOldTests, inCeiling, writeCeiling, reviewedBase, decide, declaredRules, findContractBlock, findDecideBlocks, findFixed, findReview, findProofBlock, lastAssistantFromTranscript, renderProofBlock, repoInfo };
 
 if (require.main === module) {
   try { main(); } catch (e) { rt.exitSoon(0); }
