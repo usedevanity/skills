@@ -1,5 +1,5 @@
 // Phase C, slice C2 (docs/evolution/FASE-C.md): the sensor picks the rung. When Balance's `compare`
-// is built, the surface a change opens (a new dependency, listener or entry point) is read from it: the Stop oracle makes the
+// is built, the surface a change opens (a new dependency, listener, entry point or unbounded directory) is read from it: the Stop oracle makes the
 // change owe a probe, the situation names it, and with no sensor, or a broken one, nothing changes
 // and nothing stops. node:test, no dependencies; the compare is a stand-in script.
 import { test, describe, before, after } from 'node:test';
@@ -9,6 +9,9 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync, existsSync
 import { tmpdir } from 'node:os';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const ORACLE = join(root, 'plugin', 'hooks', 'devanity-oracle.js');
@@ -55,11 +58,11 @@ const TEST_FILE = "const t=require('node:test');const a=require('node:assert');t
 
 // HEAD holds a buggy module on a normal path; the working tree holds the fix and its test, so the
 // declared check measures VERIFIED and C1 has nothing to say: only the sensor can.
-function repo() {
+function repo(more = {}) {
   const d = fresh(); git(d, 'init', '-q');
   write(d, 'mod.js', 'module.exports = (a, b) => a - b;\n');
   write(d, 'package.json', '{}\n');
-  write(d, 'devanity.rules.json', JSON.stringify({ version: 1, paths: { 'mod.js': { tier: 'normal', check: 'node --test mod.test.js' }, 'vault/**': { tier: 'high-risk' } } }));
+  write(d, 'devanity.rules.json', JSON.stringify({ version: 1, paths: { 'mod.js': { tier: 'normal', check: 'node --test mod.test.js' }, 'vault/**': { tier: 'high-risk' }, ...more } }));
   commitAll(d);
   write(d, 'mod.js', 'module.exports = (a, b) => a + b;\n');
   write(d, 'mod.test.js', TEST_FILE);
@@ -113,6 +116,61 @@ describe('C2, Stop oracle: a surface the sensor names owes a probe', () => {
     assert.doesNotMatch(r.stdout, /new surface/, r.stdout);
     assert.equal(events(d, 'sensor_error').length, 1);
     assert.equal(events(d, 'false_ready').length, 0);
+  });
+
+  test('a directory that imports under no declared boundary is a surface too, named by its place alone', async () => {
+    const d = repo();
+    const added = [{ label: 'outside', path: 'packages/admin' }, { label: 'outside', path: '.' }, { label: 'outside', path: 'vault' }];
+    const r = await stop(d, sensed(compare(JSON.stringify({ deltas: [delta('software.architecture.boundary-coverage', added)] }))), '0/0');
+    const want = 'directory outside every boundary packages/admin, directory outside every boundary .';
+    assert.ok(r.stdout.includes(`NOT_VERIFIED: no probe on a new surface (${want})`), r.stdout);
+    assert.equal(events(d, 'false_ready').length, 1);
+  });
+
+  test('a high-risk entry that names only some files of a directory does not take the directory from the sensor', async () => {
+    const risky = { tier: 'high-risk' };
+    const d = repo({ '**/_*': risky, 'keys/*': risky, 'safe/**': risky });
+    const added = ['admin', '.', 'keys', 'safe', 'safe/inner', 'vault/sub'].map((path) => ({ label: 'outside', path, name: 'never shown' }));
+    const r = await stop(d, sensed(compare(JSON.stringify({ deltas: [delta('software.architecture.boundary-coverage', added)] }))), '0/0');
+    const want = ['admin', '.', 'keys'].map((path) => `directory outside every boundary ${path}`).join(', ');
+    assert.ok(r.stdout.includes(`NOT_VERIFIED: no probe on a new surface (${want})`), r.stdout);
+    assert.doesNotMatch(r.stdout, /never shown/, r.stdout);
+  });
+
+  test('the root is the map\'s only under an entry that holds everything, or a high-risk default', () => {
+    const { outsideHighRisk } = require(join(root, 'plugin', 'hooks', 'devanity-sensor.js'));
+    const { parseRules } = require(join(root, 'plugin', 'hooks', 'devanity-rules.js'));
+    const here = { kind: 'directory outside every boundary', name: null, path: '.', directory: true };
+    const left = (map) => outsideHighRisk(parseRules(JSON.stringify({ version: 1, ...map })).rules, [here]).length;
+    assert.equal(left({ paths: { '*': { tier: 'high-risk' } } }), 1, 'files at the root only');
+    assert.equal(left({ paths: { '**': { tier: 'high-risk' } } }), 0);
+    assert.equal(left({ defaults: { tier: 'high-risk' } }), 0);
+    assert.equal(left({ defaults: { tier: 'high-risk' }, paths: { '_': { tier: 'normal' } } }), 1, 'the entry that answers is not high-risk');
+    assert.equal(left({ defaults: { tier: 'high-risk' }, paths: { 'admin/**': { tier: 'normal' } } }), 1, 'part of it is given to another tier');
+  });
+
+  test('a directory part of which another tier takes back is not the map\'s', () => {
+    const { outsideHighRisk } = require(join(root, 'plugin', 'hooks', 'devanity-sensor.js'));
+    const { parseRules } = require(join(root, 'plugin', 'hooks', 'devanity-rules.js'));
+    const at = (path) => ({ kind: 'directory outside every boundary', name: null, path, directory: true });
+    const left = (paths, path) => outsideHighRisk(parseRules(JSON.stringify({ version: 1, paths })).rules, [at(path)]).length;
+    const risky = { tier: 'high-risk' };
+    assert.equal(left({ 'vault/**': risky, 'vault/*.js': { tier: 'normal' } }, 'vault'), 1);
+    assert.equal(left({ 'vault/**': risky, '**/*.test.mjs': { tier: 'trivial' } }, 'vault'), 1);
+    assert.equal(left({ 'vault/**': risky, 'vault/docs/**': { tier: 'normal' } }, 'vault'), 1);
+    assert.equal(left({ 'vault/**': risky, 'vault/docs/**': { tier: 'normal' } }, 'vault/keys'), 0, 'the other tier is beside it');
+    assert.equal(left({ 'vault/**': risky, 'vault/keys/**': risky, 'src/**': { tier: 'normal' } }, 'vault/keys'), 0);
+  });
+
+  test('a directory that does not read as a place makes the whole answer unavailable', async () => {
+    for (const path of ['..', './x', 'a/../b', '/etc', 'a b', 'x\ndevanity-proof:', '', 7, 'pkg/*']) {
+      const d = repo();
+      const body = JSON.stringify({ deltas: [delta('software.architecture.boundary-coverage', [{ label: 'outside', path }])] });
+      const r = await stop(d, sensed(compare(body)), '0/0');
+      assert.doesNotMatch(r.stdout, /new surface/, `${JSON.stringify(path)}: ${r.stdout}`);
+      assert.equal(events(d, 'sensor_error').length, 1, JSON.stringify(path));
+      assert.equal(events(d, 'false_ready').length, 0, JSON.stringify(path));
+    }
   });
 
   test('with probes run, the same change ends as before', async () => {

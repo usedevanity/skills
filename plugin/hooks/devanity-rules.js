@@ -749,5 +749,5 @@ module.exports = {
   orderDrivers,
   mergeOrder,
   AUTHORITIES, AUTONOMY_AUTHORITIES, FILE, PROTECTED, TIERS, WRITES,
-  authorityRank, commandAuthority, copyTargets, footprint, globCovers, globToRegExp, globWithin, invariantText, isTestPath, loadRules, parseRules, probesRun, relPath, ruleFor, scopeGlobs, shellCommands, unprobedPaths, validate,
+  authorityRank, commandAuthority, copyTargets, footprint, globCovers, globToRegExp, globWithin, globsMeet, invariantText, isTestPath, loadRules, parseRules, probesRun, relPath, ruleFor, scopeGlobs, shellCommands, unprobedPaths, validate,
 };
