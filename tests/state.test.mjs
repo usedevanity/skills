@@ -405,3 +405,53 @@ describe('C4, what the seventh verifier round found', () => {
     assert.deepEqual(state.read(d, 'closed').map((r) => r.key), [KEY]);
   });
 });
+
+describe('C4, what the eighth verifier round found', () => {
+  const guardEnv = () => cleanEnv({ DEVANITY_GUARDS: 'enforce' });
+  const pre = (d, input, env) => run(GUARD, d, { hook_event_name: 'PreToolUse', session_id: 's1', cwd: d, ...input }, env);
+
+  test('a committed record edited behind assume-unchanged or skip-worktree is named at the Stop', async () => {
+    for (const flag of ['--assume-unchanged', '--skip-worktree']) {
+      const d = repo();
+      await stop(d, fixedReport(`### Finding fixed [G-001] (Key: ${KEY})`));
+      commitAll(d, 'fix');
+      const env = guardEnv();
+      await run(GUARD, d, { hook_event_name: 'PreToolUse', session_id: 's2', cwd: d, tool_name: 'Read', tool_input: { file_path: join(d, 'mod.js') } }, env);
+      const rel = `.devanity/closed/${readdirSync(join(d, '.devanity', 'closed'))[0]}`;
+      git(d, 'update-index', flag, rel);
+      writeFileSync(join(d, rel), readFileSync(join(d, rel), 'utf8').replace(/"closed": "[^"]*"/, '"closed": "2001-01-01T00:00:00.000Z"'));
+      const r = await run(ORACLE, d, { hook_event_name: 'Stop', session_id: 's2', cwd: d, transcript_path: join(d, 'nope.jsonl'), stop_hook_active: false, last_assistant_message: 'Nothing more.' }, env);
+      assert.ok(r.stdout.includes(rel), `${flag}: ${r.stdout}`);
+    }
+  });
+
+  test('a proof stands through twenty record-only commits', async () => {
+    const d = repo();
+    const bare = fresh('origin'); git(bare, 'init', '-q', '--bare');
+    git(d, 'remote', 'add', 'origin', bare); git(d, 'push', '-q', '-u', 'origin', 'HEAD');
+    await run(GUARD, d, { hook_event_name: 'PreToolUse', session_id: 's1', cwd: d, tool_name: 'Read', tool_input: { file_path: join(d, 'mod.js') } });
+    git(d, 'add', 'mod.js', 'mod.test.js'); git(d, '-c', 'user.email=a@b', '-c', 'user.name=a', 'commit', '-qm', 'fix');
+    // every proof stands on the fix: the twenty records are written first, then committed one by one
+    for (const part of [0, 1]) {
+      const heads = Array.from({ length: 10 }, (_, i) => `### Finding fixed [G-${part}${i}] (Key: mod.js:add:verification-loop:case-${part}${i})`);
+      assert.equal((await stop(d, `${heads.join('\n')}\n${fixedReport('')}`)).stdout, '');
+    }
+    const files = readdirSync(join(d, '.devanity', 'closed'));
+    assert.equal(files.length, 20);
+    for (const f of files) { git(d, 'add', join('.devanity', 'closed', f)); git(d, '-c', 'user.email=a@b', '-c', 'user.name=a', 'commit', '-qm', f); }
+    assert.equal(git(d, 'rev-list', '--count', '@{upstream}..HEAD').stdout.trim(), '21');
+    const sit = await say(d, '/devanity add a toggle');
+    assert.ok(!sit.stdout.includes('unreviewed'), sit.stdout);
+  });
+
+  test('the guard holds `.devanity` named whole, never a name that only begins with it', async () => {
+    const d = repo();
+    const env = guardEnv();
+    for (const command of ['cp x.json {a,.devanityx}/', 'cp x.json {.devanity.bak,sub}/', 'cd "a,.devanity" && echo x > b']) {
+      assert.equal((await pre(d, { tool_name: 'Bash', tool_input: { command } }, env)).code, 0, command);
+    }
+    for (const command of ['cp x.json {a,.devanity}/', 'cp x.json {.devanity/closed,sub}/', 'mkdir -p {a,.devanity}/closed']) {
+      assert.equal((await pre(d, { tool_name: 'Bash', tool_input: { command } }, env)).code, 2, command);
+    }
+  });
+});

@@ -521,7 +521,7 @@ function aheadUnproven(root) {
   if (!n) return null;
   const proven = new Set(ledger.read(root, 'proofs').map((p) => p && p.head));
   // A proof stands through commits that hold only records a hook wrote (C4): no work to review.
-  const list = spawnSync('git', ['rev-list', `--max-count=${OWN_COMMITS_MAX}`, '@{upstream}..HEAD'], { cwd: root, encoding: 'utf8', timeout: 3000 });
+  const list = spawnSync('git', ['rev-list', `--max-count=${OWN_COMMITS_MAX + 1}`, '@{upstream}..HEAD'], { cwd: root, encoding: 'utf8', timeout: 3000 });
   const commits = String(list.stdout || '').split('\n').filter(Boolean);
   const events = ledger.read(root, 'events');
   for (const c of commits) {
@@ -530,7 +530,7 @@ function aheadUnproven(root) {
   }
   return { n, upstream: up.stdout.trim() };
 }
-const OWN_COMMITS_MAX = 20;
+const OWN_COMMITS_MAX = 20;   // record-only commits a proof stands through, the proven one aside
 function ownOnly(root, commit, events) {
   const args = ['diff-tree', '--no-commit-id', '--name-status', '-r', '-z', '--no-renames', commit];
   const d = spawnSync('git', args, { cwd: root, encoding: 'utf8', timeout: 3000 });

@@ -155,7 +155,9 @@ const isLinear = (command, parsed) => !parsed.dynamic && !parsed.remote.length &
 const PROTECTED_NAMES = new Set([rules.FILE, ...ledger.KINDS.map((k) => `${k}.jsonl`)]);
 // The state in the tree (devanity-state.js), wherever a word names it: as a path segment, or in a
 // brace list (`{.devanity,.}`) the shell expands.
-const STATE_PATH = /(^|[/{,])\.devanity([/,}]|$)/;
+// `.devanity` as a whole segment, or as a whole element of a brace list (`{a,.devanity}/x`).
+const STATE_BRACE = /\{(?:[^{}]*,)?\.devanity(?=[,}/])[^{}]*\}/;
+const STATE_PATH = { test: (w) => /(^|\/)\.devanity(\/|$)/.test(w) || STATE_BRACE.test(w) };
 const MOVES_INTO = /^(cd|pushd)$/;
 const WHOLE = /\/\.$/;   // `dir/.`: a directory replaced whole, with all it holds (cp -T, a `src/.` copied)
 const lastName = (target) => String(target).replace(/\/+$/, '').split('/').pop();
@@ -512,7 +514,7 @@ function evaluate(payload, env) {
       && c.words.slice(c.at + 1).some((w) => STATE_PATH.test(String(w.value || ''))));
     const mkdirs = rules.shellCommands(command).commands.some((c) => String((c.words[c.at] || {}).value || '') === 'mkdir');
     // a brace list the shell expands into `.devanity` (`{.devanity,.}/x`) reads as a literal path here
-    const braced = written.some((w) => /\{[^}]*\.devanity/.test(w.path));
+    const braced = written.some((w) => STATE_BRACE.test(w.path));
     if ((inState || intoState || braced) && (written.length || mkdirs)) {
       const rule = { tier: 'high-risk', glob: '.devanity/**', builtin: true };
       const event = { tool, path: '.devanity/', rule: { glob: rule.glob, tier: rule.tier } };
