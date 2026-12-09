@@ -82,7 +82,7 @@ function matcher(toks) {
   let t = m; while (toks[t - 1].k === 'L') t--;
   const head = toks.slice(0, h).map((x) => x.c).join('');
   const tail = toks.slice(t).map((x) => x.c).join('');
-  const walk = m <= 30 ? bitWalk(toks) : (s) => globMatch(toks, s);
+  const walk = m <= 30 ? bitWalk(toks) : wordWalk(toks);
   return (v) => { const s = String(v); return s.length >= head.length + tail.length && s.startsWith(head) && s.endsWith(tail) && walk(s); };
 }
 function bitWalk(toks) {
@@ -121,41 +121,63 @@ function bitWalk(toks) {
     return (pl & end) !== 0;
   };
 }
-// States 0..m are the places before each token; m+1+p is inside the `.*` of a `**/` at p.
-function globMatch(toks, s) {
+// The same walk over words of thirty places each, for a glob with more tokens than one number holds.
+function wordWalk(toks) {
   const m = toks.length;
-  const close = (set) => {
-    for (let p = 0; p < m; p++) {
-      if (!set[p]) continue;
-      const k = toks[p].k;
-      if (k === 'S' || k === 'A' || k === 'D') set[p + 1] = 1;
-      if (k === 'D') set[m + 1 + p] = 1;
+  const B = 30; const FULL = (1 << B) - 1;
+  const W = Math.floor(m / B) + 1;
+  const mask = () => new Int32Array(W);
+  const q = mask(); const star = mask(); const any = mask(); const dirs = mask(); const skip = mask();
+  const lit = new Map();
+  toks.forEach((t, p) => {
+    const w = Math.floor(p / B); const b = 1 << (p % B);
+    if (t.k === 'L') { if (!lit.has(t.c)) lit.set(t.c, mask()); lit.get(t.c)[w] |= b; }
+    else if (t.k === 'Q') q[w] |= b;
+    else if (t.k === 'S') star[w] |= b;
+    else if (t.k === 'A') any[w] |= b;
+    else dirs[w] |= b;
+    if (t.k === 'S' || t.k === 'A' || t.k === 'D') skip[w] |= b;
+  });
+  const ascii = new Array(128).fill(null);
+  for (const [c, v] of lit) if (c.charCodeAt(0) < 128) ascii[c.charCodeAt(0)] = v;
+  const none = mask();
+  const endW = Math.floor(m / B); const endB = 1 << (m % B);
+  let pl = mask(); let ins = mask(); let np = mask(); const t = mask();
+  // One pass from the first word: a run of wildcards only ever reaches forward.
+  const close = (x) => {
+    let carry = 0;
+    for (let w = 0; w < W; w++) {
+      let v = x[w] | carry;
+      for (;;) { const add = ((v & skip[w]) << 1) & FULL; if (!(add & ~v)) break; v |= add; }
+      x[w] = v;
+      carry = ((v & skip[w]) >>> (B - 1)) & 1;
     }
-    return set;
   };
-  const start = new Uint8Array(2 * m + 1);
-  start[0] = 1;
-  let cur = close(start);
-  for (let i = 0; i < s.length; i++) {
-    const c = s[i];
-    const lineEnd = LINE_END.test(c);
-    const next = new Uint8Array(2 * m + 1);
-    let any = false;
-    for (let p = 0; p < m; p++) {
-      const t = toks[p];
-      if (cur[p]) {
-        if (t.k === 'L' ? c === t.c : t.k === 'Q' ? c !== '/' : false) { next[p + 1] = 1; any = true; }
-        if ((t.k === 'S' && c !== '/') || (t.k === 'A' && !lineEnd)) { next[p] = 1; any = true; }
+  return (s) => {
+    pl.fill(0); pl[0] = 1; close(pl);
+    for (let w = 0; w < W; w++) ins[w] = pl[w] & dirs[w];
+    for (let i = 0; i < s.length; i++) {
+      const code = s.charCodeAt(i);
+      const lineEnd = code === 10 || code === 13 || code === 0x2028 || code === 0x2029;
+      const slash = code === 47;
+      const l = (code < 128 ? ascii[code] : lit.get(s[i])) || none;
+      let carry = 0; let live = 0;
+      for (let w = 0; w < W; w++) {
+        t[w] = (pl[w] & (l[w] | (slash ? 0 : q[w]))) | (slash ? ins[w] : 0);
+        let v = ((t[w] << 1) & FULL) | carry;
+        carry = (t[w] >>> (B - 1)) & 1;
+        if (!slash) v |= pl[w] & star[w];
+        if (!lineEnd) v |= pl[w] & any[w];
+        np[w] = v;
+        live |= v | (lineEnd ? 0 : ins[w]);
       }
-      if (t.k === 'D' && cur[m + 1 + p]) {
-        if (!lineEnd) { next[m + 1 + p] = 1; any = true; }
-        if (c === '/') { next[p + 1] = 1; any = true; }
-      }
+      if (!live) return false;
+      close(np);
+      for (let w = 0; w < W; w++) ins[w] = (lineEnd ? 0 : ins[w]) | (np[w] & dirs[w]);
+      const swap = pl; pl = np; np = swap;
     }
-    if (!any) return false;
-    cur = close(next);
-  }
-  return cur[m] === 1;
+    return (pl[endW] & endB) !== 0;
+  };
 }
 
 // Paths no rules file can demote: rewriting them is how an agent would grant itself authority. Only
