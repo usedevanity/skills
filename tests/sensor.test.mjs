@@ -527,6 +527,16 @@ describe('C2, CI job: an unprobed VERIFIED on a change that opens a new surface 
     }
   });
 
+  test('an announcement in the config directory names nothing here: the job reads the option and the environment only', () => {
+    const env = cleanEnv();
+    const cli = koa();
+    write(env.CLAUDE_CONFIG_DIR, 'balance/compare.json', JSON.stringify({ compare: cli, node: process.execPath }));
+    const r = ci(ciRepo(), '0/0', [], env);
+    assert.equal(r.code, 0, r.out);
+    assert.match(r.out, /sensor: none/, r.out);
+    assert.equal(existsSync(join(dirname(cli), 'args.json')), false);
+  });
+
   test('with no sensor it says so and passes; one that fails is reported and fails nothing', () => {
     const none = ci(ciRepo(), '0/0');
     assert.equal(none.code, 0, none.out);

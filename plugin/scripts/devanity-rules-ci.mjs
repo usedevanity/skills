@@ -169,9 +169,11 @@ function surfaceRule(rules, from) {
   const file = join(dirname(loaderFile), 'devanity-sensor.js');
   if (!existsSync(file)) { note('sensor: none (this plugin holds no sensor)'); return; }
   const sensor = createRequire(import.meta.url)(file);
+  // The job reads what its caller names and nothing else: the announcement a developer's Balance
+  // leaves in the config directory is for the session on that machine, never for this verdict.
   const named = opt('--balance-compare', null);
   const env = named ? { ...process.env, DEVANITY_BALANCE_COMPARE: resolve(named) } : process.env;
-  const read = sensor.surface(root, from, env, SENSOR_TIMEOUT_MS);
+  const read = env.DEVANITY_BALANCE_COMPARE ? sensor.surface(root, from, env, SENSOR_TIMEOUT_MS) : { sensor: 'none' };
   if (read.sensor === 'none') { note('sensor: none (no compare named: --balance-compare <path>)'); return; }
   if (read.sensor === 'unavailable') { note(`sensor: unavailable (${String(read.why).slice(0, 200)}); nothing is held for it`); return; }
   const opened = sensor.outsideHighRisk(rules, read.added);
