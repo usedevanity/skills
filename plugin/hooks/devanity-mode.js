@@ -504,8 +504,14 @@ function decide(toks, pathGlob, cwd, sessionId, opts = {}) {
 // type), the open change and its phase, work not reviewed, the map. `next:` names the first rung of
 // the route that holds; the procedure stays the router's (modes/lead.md). Read-only.
 function dirtyFiles(root) {
-  const r = spawnSync('git', ['status', '--porcelain=v1', '-z', '--untracked-files=normal'], { cwd: root, encoding: 'utf8', timeout: 3000 });
-  return r.status === 0 ? r.stdout.split('\0').filter((x) => x.length > 3).length : null;
+  const status = (args) => spawnSync('git', ['status', '--porcelain=v1', '-z', ...args], { cwd: root, encoding: 'utf8', timeout: 3000 });
+  const r = status(['--untracked-files=normal', '--', '.', `:(exclude)${state.DIR}`]);
+  if (r.status !== 0) return null;
+  // The state's records one by one: a record a hook wrote, as it wrote it, is no unreviewed work.
+  const s = status(['--untracked-files=all', '--', state.DIR]);
+  const events = ledger.read(root, 'events');
+  const records = s.status === 0 ? s.stdout.split('\0').filter((x) => x.length > 3 && !state.isOwn(root, x.slice(3), events)).length : 0;
+  return r.stdout.split('\0').filter((x) => x.length > 3).length + records;
 }
 // Commits ahead of the upstream with no proof recorded at HEAD (§3.1 rung 3, beside a dirty tree).
 function aheadUnproven(root) {

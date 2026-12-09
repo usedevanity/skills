@@ -219,3 +219,65 @@ describe('C4, an answered question is a file in the tree, and it authorizes noth
     assert.ok(forged.stdout.includes('.devanity/closed/'), forged.stdout);
   });
 });
+
+describe('C4, what the fourth verifier round found', () => {
+  const nameOf = (kind, identity) => `${require('node:crypto').createHash('sha256').update(identity).digest('hex').slice(0, 24)}.json`;
+
+  test('a Key holding brackets or parentheses closes, in either heading form', async () => {
+    const key = 'app/[id]/page.tsx:GET:verification-loop:missing-auth';
+    const d = repo();
+    assert.equal((await stop(d, fixedReport(`### Finding fixed [G-001] (Key: ${key})`))).stdout, '');
+    const e = repo();
+    assert.equal((await stop(e, fixedReport(`### Finding fixed [G-001, app/(shop)/cart.ts:handler():verification-loop:missing-auth]`))).stdout, '');
+    assert.deepEqual([state.read(d, 'closed').map((r) => r.key), state.read(e, 'closed').map((r) => r.key)], [[key], ['app/(shop)/cart.ts:handler():verification-loop:missing-auth']]);
+  });
+
+  test('the hook\'s own record never changes the next verdict, nor counts as unreviewed work', async () => {
+    const d = repo();
+    const map = { version: 1, defaults: { tier: 'high-risk' }, paths: { 'mod.js': { tier: 'normal', check: 'node --test mod.test.js' }, 'mod.test.js': { tier: 'normal' }, 'package.json': { tier: 'normal' }, 'devanity.rules.json': { tier: 'normal' } } };
+    write(d, 'devanity.rules.json', JSON.stringify(map, null, 2) + '\n');
+    git(d, 'add', 'devanity.rules.json'); git(d, '-c', 'user.email=a@b', '-c', 'user.name=a', 'commit', '-qm', 'map');
+    assert.equal((await stop(d, fixedReport(`### Finding fixed [G-001] (Key: ${KEY})`))).stdout, '');
+    assert.equal(state.read(d, 'closed').length, 1);
+    const again = await stop(d, fixedReport(`### Finding fixed [G-001] (Key: ${KEY})`));
+    assert.equal(again.stdout, '', again.stdout);
+    assert.equal(events(d, 'false_ready').length, 0);
+    commitAll(d, 'fix');
+    // an area the map has no entry for: the answer writes the record and leaves the map as it is
+    await stop(d, decideBlock('G-002', 'payments × currency', 'prices are stored in cents'));
+    await say(d, '/devanity decide G-002 prorate');
+    const sit = await say(d, '/devanity add a toggle');
+    assert.ok(!sit.stdout.includes('unreviewed'), sit.stdout);
+  });
+
+  test('the guard keeps a directory made at `.devanity`, and a redirect whose target it cannot name, out', async () => {
+    const d = repo();
+    mkdirSync(join(d, 'sub'));
+    const env = cleanEnv({ DEVANITY_GUARDS: 'enforce' });
+    for (const command of ['mkdir .devanity', 'mkdir -p .devanity/closed', `mkdir -p .devanity/closed/${'a'.repeat(24)}.json`, 'echo x > "$PWD/.devanity/closed/x.json"']) {
+      const g = await run(GUARD, d, { hook_event_name: 'PreToolUse', session_id: 's1', cwd: d, tool_name: 'Bash', tool_input: { command } }, env);
+      assert.equal(g.code, 2, `${command}: ${g.stdout}${g.stderr}`);
+    }
+    const ok = await run(GUARD, d, { hook_event_name: 'PreToolUse', session_id: 's1', cwd: d, tool_name: 'Bash', tool_input: { command: 'mkdir -p sub/new' } }, env);
+    assert.equal(ok.code, 0, ok.stdout + ok.stderr);
+  });
+
+  test('an answered question that leaves no record says so in the ledger', async () => {
+    const d = repo({ fixed: false });
+    await stop(d, decideBlock('G-001', 'billing/** × proration', 'x').replace('  - rule: x\n', ''));
+    await say(d, '/devanity decide G-001 prorate');
+    assert.equal(state.read(d, 'decided').length, 0);
+    assert.equal(events(d, 'state_skip').length, 1);
+  });
+
+  test('a record reads whole or not at all, and a closed record names a Key', () => {
+    const d = repo({ fixed: false });
+    const put = (kind, identity, rec) => write(d, `.devanity/${kind}/${nameOf(kind, identity)}`, JSON.stringify(rec));
+    put('closed', KEY, { key: KEY, closed: 'x', head: 'a\nb' });
+    put('closed', 'e', { key: 'e', closed: 'x' });
+    put('closed', 'a:b:c:d', { key: 'a:b:c:d', closed: 'x', probes: { run: 1 } });
+    assert.deepEqual(state.read(d, 'closed'), []);
+    put('closed', KEY, { key: KEY, closed: 'x', head: 'abc' });
+    assert.equal(state.read(d, 'closed').length, 1);
+  });
+});

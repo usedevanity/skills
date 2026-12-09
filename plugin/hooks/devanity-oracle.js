@@ -159,10 +159,10 @@ function findFixed(text) {
     if (o) { fence = o[1] || o[2]; continue; }
     const h = line.length <= DECIDE_LINE_MAX ? FIXED_HEAD.exec(line) : null;
     if (!h) continue;
-    const m = /\(Key:\s*([^()[\]]+)\)/.exec(h[1]) || /\[[^\],[\]]*,\s*([^()[\]]+)\]/.exec(h[1]);
+    // The Key runs to the last closing mark of its form: a path may hold `[id]` or `(group)`.
+    const m = /\(Key:\s*(.+)\)/.exec(h[1]) || /\[[^\],[\]]*,\s*(.+)\]/.exec(h[1]);
     const key = m ? m[1].trim() : '';
-    const parts = key.split(':');
-    if (state.plain(key) && parts.length >= 4 && parts.every((part) => part.trim()) && keys.size < FIXED_PER_MESSAGE) keys.add(key);
+    if (state.isKey(key) && keys.size < FIXED_PER_MESSAGE) keys.add(key);
   }
   return [...keys];
 }
@@ -965,7 +965,9 @@ function judge(payload, env, out) {
   // A proof without a `contract` field links to the contract declared in the same message.
   const contractId = agent.contract || (contract ? contract.fields.id : null) || 'adhoc';
   // `probes` is the verifier's count (run/survived); the oracle records it and never measures it.
-  const paths = info ? changedPaths(root, from) : [];
+  // A record a hook wrote, as it wrote it, is no part of the change the proof judges.
+  const stateEvents = info ? ledger.read(root, 'events') : [];
+  const paths = info ? changedPaths(root, from).filter((rel) => !state.isOwn(root, rel, stateEvents)) : [];
   // The block's scope, else the ledger's: an empty `scope:` line records nothing, so it decides nothing either.
   const scope = (contract && contract.fields.scope) || (ledger.contracts(root).find((c) => c.id === contractId) || {}).scope;
   const base = { kind: 'proof', contract: contractId, check: null, agent_check: agent.check || null, head: info ? info.head : null, agent_status: agentStatus, probes: agent.probes || null, pending, enforce, ...(agentId ? { node: agentId } : {}), ...(info ? { ...changeCost(root, from, loaded.rules, paths), ...scopeCoverage(scope, paths) } : {}) };
