@@ -28,6 +28,7 @@ const crypto = require('crypto');
 
 const rt = require('./devanity-runtime');
 const rulesMod = require('./devanity-rules');
+const state = require('./devanity-state');
 const ledger = require('./devanity-ledger');
 const sensor = require('./devanity-sensor');
 
@@ -137,6 +138,45 @@ function findReview(text) {
     if (h) verdict = h[1];
   }
   return verdict;
+}
+
+// A fix's report (modes/improve.md) opens each unit with `### Finding fixed [G-###] (Key: <Key>)`,
+// or `[G-###, <Key>]`. The Keys it names outside a code fence, at the margin, are the findings the
+// turn says it closed. A Key is `<path>:<symbol>:<dimension>:<rule>`: four parts or more, one
+// printable line, no bracket; anything else names nothing.
+const FIXED_HEAD = /^ {0,3}#{1,6} +Finding fixed\b(.*)$/;
+const FIXED_PER_MESSAGE = 10;
+function findFixed(text) {
+  let fence = null;
+  const keys = new Set();
+  for (const line of String(text || '').replace(/\r/g, '').split('\n')) {
+    if (fence) {
+      const c = AT_MARGIN.test(line) ? FENCE_CLOSE.exec(line) : null;
+      if (c && c[1][0] === fence[0] && c[1].length >= fence.length) fence = null;
+      continue;
+    }
+    const o = AT_MARGIN.test(line) ? FENCE_OPEN.exec(line) : null;
+    if (o) { fence = o[1] || o[2]; continue; }
+    const h = line.length <= DECIDE_LINE_MAX ? FIXED_HEAD.exec(line) : null;
+    if (!h) continue;
+    const m = /\(Key:\s*([^()[\]]+)\)/.exec(h[1]) || /\[[^\],[\]]*,\s*([^()[\]]+)\]/.exec(h[1]);
+    const key = m ? m[1].trim() : '';
+    const parts = key.split(':');
+    if (state.plain(key) && parts.length >= 4 && parts.every((part) => part.trim()) && keys.size < FIXED_PER_MESSAGE) keys.add(key);
+  }
+  return [...keys];
+}
+// A finding is closed in the tree when the proof that ends its fix was measured: the session's own
+// turn, a `VERIFIED` the declared check backed. The record carries the commit the fix stood on; the
+// commit that brings the record is the one a later session is shown.
+function closeFindings(root, message, head, check, probes, sid) {
+  for (const key of findFixed(message)) {
+    const rec = { key, closed: new Date().toISOString() };
+    if (head) rec.head = head;
+    if (check) rec.check = rt.clip(check, 400);
+    if (probes) rec.probes = rt.clip(String(probes), 40);
+    state.write(root, 'closed', rec, sid);
+  }
 }
 
 function findDecideBlocks(text, onUnparsed) {
@@ -728,6 +768,7 @@ function unpermittedWrites(cwd, sid, env) {
   const out = [];
   let main;   // asked of the remote once, only when some path is left to judge
   for (const rel of changedPaths(root, anchor)) {
+    if (state.isOwn(root, rel, events)) continue;   // a record a hook wrote, as it wrote it
     let mtime = Infinity;   // gone: deleted by this session
     try { mtime = fs.statSync(path.join(root, rel)).mtimeMs; } catch (e) { /* deleted */ }
     if (mtime < start - MTIME_SLACK_MS || granted.has(rel) || ledger.humanDecisionFor(root, rel, rulesMod.globToRegExp)) continue;
@@ -835,7 +876,10 @@ function standingChange(cwd, sid) {
   const info = repoInfo(cwd);
   if (!info) return null;
   const { from } = sessionFrom(info, info.root, sid);
-  return { root: info.root, head: info.head, diff: diffId(info.root, changedPaths(info.root, from)) };
+  // A record a hook wrote is no part of the change a review read: closing a finding moves nothing.
+  const events = ledger.read(info.root, 'events');
+  const paths = changedPaths(info.root, from).filter((rel) => !state.isOwn(info.root, rel, events));
+  return { root: info.root, head: info.head, diff: diffId(info.root, paths) };
 }
 // The last review of this very change passed.
 function reviewPassed(root, diff) {
@@ -1035,7 +1079,10 @@ function judge(payload, env, out) {
   ].join(' ');
   ledger.append(root, 'proofs', { ...base, check, failed_before: m.failed_before, passed_after: m.passed_after, status: m.status, measured: true, reason: m.reason }, sid);
   const corrected = renderProofBlock({ ...agent, check, baseline, failed_before: yesNo(m.failed_before), passed_after: yesNo(m.passed_after), status: m.status, pending });
-  if (m.status === 'VERIFIED') return { action: 'exit', block: corrected };
+  if (m.status === 'VERIFIED') {
+    if (claimed && !agentId) closeFindings(root, message, info.head, check, agent.probes, sid);
+    return { action: 'exit', block: corrected };
+  }
   // An honest status over an oracle write: the contract held (the check passes), so the turn ends.
   if (!claimed && m.passed_after) return { action: 'exit', block: corrected };
   if (claimed) ledger.append(root, 'events', { kind: 'false_ready', check, agent_status: agentStatus, status: m.status, reason: m.reason, head: info.head }, sid);
@@ -1099,7 +1146,7 @@ function main() {
   });
 }
 
-module.exports = { NO_GRAFTS, REASONS, changedOldTests, inCeiling, writeCeiling, reviewedBase, decide, declaredRules, findContractBlock, findDecideBlocks, findReview, findProofBlock, lastAssistantFromTranscript, renderProofBlock, repoInfo };
+module.exports = { NO_GRAFTS, REASONS, changedOldTests, inCeiling, writeCeiling, reviewedBase, decide, declaredRules, findContractBlock, findDecideBlocks, findFixed, findReview, findProofBlock, lastAssistantFromTranscript, renderProofBlock, repoInfo };
 
 if (require.main === module) {
   try { main(); } catch (e) { rt.exitSoon(0); }

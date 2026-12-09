@@ -71,7 +71,8 @@ function globToRegExp(glob) {
 
 // Paths no rules file can demote: rewriting them is how an agent would grant itself authority. Only
 // a permission typed for the path itself reaches them, never a change's approved scope.
-const PROTECTED = [FILE, '.git/devanity/**'].map((glob) => ({ glob, re: globToRegExp(glob) }));
+// `.devanity/` is the state in the tree (devanity-state.js): records only a hook writes.
+const PROTECTED = [FILE, '.git/devanity/**', '.devanity', '.devanity/**'].map((glob) => ({ glob, re: globToRegExp(glob) }));
 
 // Specificity: literal characters win over wildcards; ties go to the later declaration.
 function specificity(glob) { return glob.replace(/\*+|\?/g, '').length; }
