@@ -90,6 +90,13 @@ describe('C3, the two declarations read against each other', () => {
     assert.deepEqual(said.unbounded, [{ glob: 'lib/', tier: 'high-risk', core: false }]);
   });
 
+  test('a glob with a `.` or `..` segment names no file: paths reach the map already normalized', () => {
+    const d = repo({ 'devanity.rules.json': map({ 'src/../lib/**': { tier: 'high-risk' }, 'b/.': { tier: 'high-risk' } }), 'balance.json': { boundaries: [{ from: 'src' }, { from: 'b' }] } });
+    const said = read(d);
+    assert.deepEqual([...said.unowned].sort(), ['b', 'src']);
+    assert.deepEqual(said.unbounded.map((u) => u.glob).sort(), ['b/.', 'src/../lib/**']);
+  });
+
   test('a `**/` may match nothing, so the slash it takes leaves no empty segment', () => {
     const d = repo({ 'devanity.rules.json': map({ 'a**//b': { tier: 'high-risk' }, 'src/a**/': { tier: 'high-risk' } }), 'balance.json': { boundaries: [{ from: 'a' }, { from: '.' }] } });
     const said = read(d);
