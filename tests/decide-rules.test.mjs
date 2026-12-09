@@ -129,6 +129,248 @@ describe('an answer is a rule: it is written into the map as a principle of its 
   });
 });
 
+// FASE-C, C4 (T6): the axis is resolved against the keys of the map when the block is rendered, so a
+// rule never stays out of the map because the area was named by a nickname.
+describe('the axis of a [DECIDE] is resolved against the map when it is rendered', () => {
+  const rulesMod = require(join(hooksDir, 'devanity-rules.js'));
+  const WIDE = { version: 1, paths: { 'packages/core/src/modules/orders/**': { tier: 'high-risk' }, 'src/index/**': { tier: 'normal' }, 'billing/**': { tier: 'high-risk' } } };
+
+  test('a nickname a key carries is refused once, with that key, and nothing is queued for a human', async () => {
+    const d = repo(WIDE);
+    const r = await run(ORACLE, { input: stopPayload(d, decideBlock('blocking', 'G-001', 'Keep cancelled orders?', { axis: 'orders × retention' })), cwd: d });
+    const out = JSON.parse(r.stdout);
+    assert.equal(out.decision, 'block', r.stdout);
+    assert.ok(out.reason.includes('G-001') && out.reason.includes('`orders`') && out.reason.includes('packages/core/src/modules/orders/** × retention'), out.reason);
+    assert.equal(ledger.decisions(d).length, 0, 'the refused block never reaches the pending list');
+    assert.ok(ledger.read(d, 'events').some((e) => e.kind === 'decide_axis_refused' && e.id === 'G-001'));
+    // written again with the key, it is queued and its answer reaches the map with no hand edit
+    const again = await run(ORACLE, { input: stopPayload(d, decideBlock('blocking', 'G-001', 'Keep cancelled orders?', { axis: 'packages/core/src/modules/orders/** × retention' })), cwd: d });
+    assert.equal(again.stdout, '', again.stdout);
+    const ans = await run(MODE, { input: prompt(d, '/devanity decide G-001 prorate'), cwd: d });
+    assert.ok(ans.stdout.includes('Written to the map as P-001 under packages/core/src/modules/orders/**'), ans.stdout);
+  });
+
+  test('a path or a narrower glob under a key is refused with the key that covers it', async () => {
+    const d = repo(WIDE);
+    for (const [id, axis] of [['G-001', 'billing/invoices.py × rounding'], ['G-002', 'billing/invoices/** × rounding'], ['G-003', 'billing × rounding']]) {
+      const r = await run(ORACLE, { input: stopPayload(d, decideBlock('blocking', id, `Round half up (${id})?`, { axis })), cwd: d });
+      assert.ok(r.stdout.includes('"decision":"block"') && r.stdout.includes('billing/** × rounding'), `${axis}: ${r.stdout}`);
+    }
+    assert.equal(ledger.decisions(d).length, 0);
+  });
+
+  test('a second pass that still names no key is queued as before, never held', async () => {
+    const d = repo(WIDE);
+    const payload = JSON.parse(stopPayload(d, decideBlock('blocking', 'G-001', 'Keep cancelled orders?', { axis: 'orders × retention' })));
+    const r = await run(ORACLE, { input: JSON.stringify({ ...payload, stop_hook_active: true }), cwd: d });
+    assert.equal(r.stdout, '', r.stdout);
+    assert.equal(ledger.decisions(d).length, 1);
+  });
+
+  test('what no key would resolve is left as it is: an area the map lacks, a risk acceptance, a block with no rule, no map', async () => {
+    const d = repo(WIDE);
+    const cases = [
+      decideBlock('blocking', 'G-001', 'Which currency?', { axis: 'payments × currency' }),
+      decideBlock('blocking', 'G-002', 'Accept the stale cache?', { axis: 'orders × staleness' }).replace('[G-002][rule]', '[G-002][acceptance]'),
+      decideBlock('blocking', 'G-003', 'Which name?', { axis: 'orders × naming', rule: null }),
+    ];
+    for (const c of cases) assert.equal((await run(ORACLE, { input: stopPayload(d, c), cwd: d })).stdout, '', c);
+    assert.equal(ledger.decisions(d).length, 3);
+    const bare = repo(null);
+    assert.equal((await run(ORACLE, { input: stopPayload(bare, decideBlock('blocking', 'G-001', 'Keep?', { axis: 'orders × retention' })), cwd: bare })).stdout, '');
+  });
+
+  test('a key reads as itself: between backticks, and with an x in its name', async () => {
+    const d = repo(WIDE);
+    for (const [id, axis, area] of [['G-001', '`billing/**` × rounding', 'billing/**'], ['G-002', 'src/index/** × naming', 'src/index/**'], ['G-003', 'src/index/** x casing', 'src/index/**']]) {
+      const r = await run(ORACLE, { input: stopPayload(d, decideBlock('blocking', id, `Question ${id}?`, { axis, rule: `the rule of ${id}` })), cwd: d });
+      assert.equal(r.stdout, '', `${axis}: ${r.stdout}`);
+      const ans = await run(MODE, { input: prompt(d, `/devanity decide ${id} prorate`), cwd: d });
+      assert.ok(ans.stdout.includes(`under ${area}`), `${axis}: ${ans.stdout}`);
+    }
+  });
+
+  test('the area of an axis and the keys a name resolves to', () => {
+    assert.equal(rulesMod.axisArea('src/index/** × naming'), 'src/index/**');
+    assert.equal(rulesMod.axisArea('`billing/**`×rounding'), 'billing/**');
+    assert.equal(rulesMod.axisArea('mailbox'), 'mailbox');
+    const keys = Object.keys(WIDE.paths);
+    assert.deepEqual(rulesMod.keysNamed(keys, 'Orders'), ['packages/core/src/modules/orders/**']);
+    assert.deepEqual(rulesMod.keysNamed(keys, 'order'), [], 'a part of a word names nothing');
+    assert.deepEqual(rulesMod.keysNamed(keys, 'the orders module'), [], 'a phrase names nothing');
+    assert.deepEqual(rulesMod.keysNamed(keys, 'billing/**'), [], 'a key is no nickname');
+    assert.deepEqual(rulesMod.keysNamed(['**', 'billing/**'], 'billing/x.py'), ['billing/**', '**'], 'the narrower key first');
+  });
+
+  test('a name the agent wrote never stalls the stop against a key with many wildcards', async () => {
+    const d = repo({ version: 1, paths: { '**/*-*-*-*-*.md': { tier: 'normal' }, 'billing/**': { tier: 'high-risk' } } });
+    const t0 = Date.now();
+    const r = await run(ORACLE, { input: stopPayload(d, decideBlock('blocking', 'G-001', 'Which?', { axis: `${'-'.repeat(380)} × s` })), cwd: d, timeoutMs: 8000 });
+    assert.equal(r.code, 0, `killed after ${Date.now() - t0} ms`);
+    assert.ok(Date.now() - t0 < 4000, `${Date.now() - t0} ms`);
+    assert.equal(ledger.decisions(d).length, 1, 'queued as it is');
+  });
+
+  test('every refused block is named, and no more than twenty are refused in one message', async () => {
+    const d = repo(WIDE);
+    const many = (k) => Array.from({ length: k }, (_, i) => decideBlock('blocking', `G-${String(i + 1).padStart(3, '0')}`, `Question ${i + 1}?`, { axis: 'orders × retention', rule: `rule ${i + 1}` })).join('\n\n');
+    const r = await run(ORACLE, { input: stopPayload(d, many(12)), cwd: d });
+    const { reason } = JSON.parse(r.stdout);
+    for (const id of ['G-001', 'G-010', 'G-011', 'G-012']) assert.ok(reason.includes(id), `${id}: ${reason}`);
+    assert.equal(ledger.decisions(d).length, 0);
+    const e = repo(WIDE);
+    await run(ORACLE, { input: stopPayload(e, many(30)), cwd: e });
+    assert.equal(ledger.read(e, 'events').filter((x) => x.kind === 'decide_axis_refused').length, 20);
+  });
+
+  test('an axis that resolved before still resolves: an x glued to text, a key that carries backticks', async () => {
+    const d = repo({ version: 1, paths: { 'billing/**': { tier: 'high-risk' }, '`gen`/**': { tier: 'normal' } } });
+    const cases = [['G-001', 'billing/** xref', 'billing/**'], ['G-002', 'billing/**x proration', 'billing/**'], ['G-003', 'billing/**xproration', 'billing/**'], ['G-004', '`gen`/** × naming', '`gen`/**']];
+    for (const [id, axis, area] of cases) {
+      const r = await run(ORACLE, { input: stopPayload(d, decideBlock('blocking', id, `Question ${id}?`, { axis, rule: `the rule of ${id}` })), cwd: d });
+      assert.equal(r.stdout, '', `${axis}: ${r.stdout}`);
+      const ans = await run(MODE, { input: prompt(d, `/devanity decide ${id} prorate`), cwd: d });
+      assert.ok(ans.stdout.includes(`under ${area}`), `${axis}: ${ans.stdout}`);
+    }
+  });
+
+  test('the refusal rides with the form note in one reason, and its event says what was named and which keys', async () => {
+    const d = repo(WIDE);
+    const fenced = ['```', decideBlock('blocking', 'G-002', 'Which currency?', { axis: 'billing/** × currency' }), '```'].join('\n');
+    const r = await run(ORACLE, { input: stopPayload(d, `${decideBlock('provisional', 'G-001', 'Keep cancelled orders?', { axis: 'orders × retention', acted: 'src/a.js, flip the flag' })}\n\n${fenced}`), cwd: d });
+    const { reason } = JSON.parse(r.stdout);
+    assert.ok(reason.includes('packages/core/src/modules/orders/** × retention'), reason);
+    assert.ok(reason.includes('G-002 reads as a decision but was not queued'), reason);
+    const ev = ledger.read(d, 'events').find((x) => x.kind === 'decide_axis_refused');
+    assert.deepEqual([ev.id, ev.named, ev.keys], ['G-001', 'orders', ['packages/core/src/modules/orders/**']]);
+  });
+
+  // The third verification (2026-12-09).
+  test('a map of keys carrying many `**` never holds the stop: every refused block is named in time', async () => {
+    const paths = {}; for (let i = 0; i < 50; i++) paths[`**/a/**/a/**/a/**/${'a/'.repeat(20)}z${i}/z`] = { tier: 'normal' };
+    const d = repo({ version: 1, paths });
+    const msg = Array.from({ length: 20 }, (_, i) => decideBlock('blocking', `G-${String(i + 1).padStart(3, '0')}`, `Q ${i}?`, { axis: `z × s${i}`, rule: `rule ${i}` })).join('\n\n');
+    const t = Date.now();
+    const r = await run(ORACLE, { input: stopPayload(d, msg), cwd: d, timeoutMs: 15000 });
+    assert.equal(r.code, 0, `killed after ${Date.now() - t} ms`);
+    assert.ok(Date.now() - t < 5000, `${Date.now() - t} ms`);
+    const { reason } = JSON.parse(r.stdout);
+    for (const id of ['G-001', 'G-020']) assert.ok(reason.includes(id), id);
+  });
+
+  test('where the former reading of an axis is a key, it is the key, whatever the new reading finds', async () => {
+    for (const [paths, axis, area] of [[{ '`billing/**`': {}, 'billing/**': {} }, '`billing/**` × rounding', '`billing/**`'], [{ ma: {}, 'max/**': {} }, 'max/** × rounding', 'ma']]) {
+      const d = repo({ version: 1, paths });
+      const r = await run(ORACLE, { input: stopPayload(d, decideBlock('blocking', 'G-001', 'Round?', { axis })), cwd: d });
+      assert.equal(r.stdout, '', `${axis}: ${r.stdout}`);
+      const ans = await run(MODE, { input: prompt(d, '/devanity decide G-001 prorate'), cwd: d });
+      assert.ok(ans.stdout.includes(`under ${area}`), `${axis}: ${ans.stdout}`);
+    }
+  });
+
+  // The fourth verification (2026-12-09).
+  test('the reading has a time of its own: long wildcard keys against many long names never hold the stop', async () => {
+    const paths = {}; for (let i = 0; i < 1000; i++) paths[`*${'a'.repeat(180)}${i}/**`] = { tier: 'normal' };
+    const d = repo({ version: 1, paths });
+    const msg = Array.from({ length: 300 }, (_, i) => decideBlock('blocking', `G-${String(i + 1).padStart(3, '0')}`, `Q ${i}?`, { axis: `${'a'.repeat(390)} × s${i}`, rule: `rule ${i}` })).join('\n\n');
+    const t = Date.now();
+    const r = await run(ORACLE, { input: stopPayload(d, msg), cwd: d, timeoutMs: 30000 });
+    assert.equal(r.code, 0);
+    assert.ok(Date.now() - t < 10000, `${Date.now() - t} ms`);
+  });
+
+  test('an id is named whole, and the blocks left alone are queued as they were before the reading', async () => {
+    const d = repo(WIDE);
+    const long = (k) => `AB-${'x'.repeat(38)}q${k}`;
+    const r = await run(ORACLE, { input: stopPayload(d, [1, 2].map((k) => decideBlock('blocking', long(k), `Q ${k}?`, { axis: 'orders × retention', rule: `rule ${k}` })).join('\n\n')), cwd: d });
+    for (const k of [1, 2]) assert.ok(JSON.parse(r.stdout).reason.includes(long(k)), long(k));
+    const e = repo(WIDE);
+    const blocks = [
+      ...Array.from({ length: 5 }, (_, i) => decideBlock('blocking', `G-${100 + i}`, `Nick ${i}?`, { axis: 'orders × retention', rule: `nick ${i}` })),
+      ...Array.from({ length: 20 }, (_, i) => decideBlock('blocking', `G-${200 + i}`, `Key ${i}?`, { axis: 'billing/** × rounding', rule: `key ${i}` })),
+    ];
+    await run(ORACLE, { input: stopPayload(e, blocks.join('\n\n')), cwd: e });
+    assert.deepEqual(ledger.decisions(e).map((x) => x.id), Array.from({ length: 15 }, (_, i) => `G-${200 + i}`));
+    const f = repo(WIDE);
+    await run(ORACLE, { input: stopPayload(f, [decideBlock('blocking', 'G-001', 'Nick?', { axis: 'orders × retention' }), decideBlock('blocking', 'G-001', 'Other?', { axis: 'payments × currency' })].join('\n\n')), cwd: f });
+    assert.deepEqual(ledger.decisions(f).map((x) => [x.id, x.asked_as]), [['G-001-2', 'G-001']]);
+  });
+
+  // The fifth verification (2026-12-09).
+  test('an answer that named its path keeps the key the path reads to, where the former reading of the axis is no key', async () => {
+    const d = repo({ version: 1, paths: { 'src/index/**': { tier: 'normal' }, 'src/index/a.js': { tier: 'normal' } } });
+    await run(ORACLE, { input: stopPayload(d, decideBlock('blocking', 'G-001', 'Name exports?', { axis: 'src/index/** × naming', rule: 'exports are named' })), cwd: d });
+    await run(MODE, { input: prompt(d, '/devanity decide G-001 prorate --path src/index/a.js'), cwd: d });
+    await run(MODE, { input: prompt(d, '/devanity decide G-001 flat'), cwd: d });
+    assert.deepEqual(readMap(d).paths['src/index/a.js'].invariants.map((v) => v.rule), ['exports are named']);
+    assert.ok(!(readMap(d).paths['src/index/**'].invariants || []).length, JSON.stringify(readMap(d).paths['src/index/**']));
+  });
+
+  test('a map past the size the reading takes is not read for it: the block is queued as before', async () => {
+    const paths = { ...WIDE.paths }; for (let i = 0; i < 40000; i++) paths[`gen/area-${String(i).padStart(6, '0')}/**`] = {};
+    const d = repo({ version: 1, paths });
+    const r = await run(ORACLE, { input: stopPayload(d, decideBlock('blocking', 'G-001', 'Keep cancelled orders?', { axis: 'orders × retention' })), cwd: d });
+    assert.equal(r.stdout, '', r.stdout);
+    assert.deepEqual(ledger.decisions(d).map((x) => x.id), ['G-001']);
+  });
+
+  // The sixth verification (2026-12-09): the ranking walked every pair again for every name.
+  test('twenty names against fifty wildcard keys are ranked well within the reading\'s time', () => {
+    const keys = Array.from({ length: 50 }, (_, i) => `**/a/**/a/**/a/**/${'a/'.repeat(20)}z${i}/z`);
+    const t = Date.now();
+    for (let i = 0; i < 20; i++) rulesMod.keysNamed(keys, 'z');
+    assert.ok(Date.now() - t < 600, `${Date.now() - t} ms`);
+  });
+
+  test('a key holding any character keeps its own pairs: the ranking is the same before and after other maps', () => {
+    const rank = (first) => spawnSync(process.execPath, ['-e', `const r = require(${JSON.stringify(join(hooksDir, 'devanity-rules.js'))});
+      for (const keys of ${JSON.stringify(first)}) r.keysNamed(keys, 'x');
+      process.stdout.write(JSON.stringify(r.keysNamed(['x\\0*', 'q.x'], 'x')));`], { encoding: 'utf8' }).stdout;
+    const cold = rank([]);
+    assert.ok(cold.length > 2, cold);
+    assert.equal(rank([['q.x\0x', '*']]), cold);
+  });
+
+  test('the narrower key comes first whatever the file order, and a covering key before one that only carries the word', () => {
+    const k = rulesMod.keysNamed;
+    const seen = k(['a/b/*', '*/b/c.ts', 'a/**/*/**', '*/*/c.ts'], 'a/b/c.ts');
+    assert.ok(seen.indexOf('a/b/*') < seen.indexOf('a/**/*/**') && seen.indexOf('*/b/c.ts') < seen.indexOf('*/*/c.ts'), String(seen));
+    assert.ok(seen.slice(0, 3).includes('a/b/*'), 'a key no other key narrows survives the cut to three');
+    const order = k(['a/**', '*/b/c.ts', 'a/b/**', 'a/b/*'], 'a/b/c.ts');
+    assert.ok(order.indexOf('a/b/*') < order.indexOf('a/b/**') && order.indexOf('a/b/**') < order.indexOf('a/**'), String(order));
+    assert.equal(k(['apps/web/src/features/billing/components/**', 'services/billing/**', 'packages/billing/**', 'billing/**'], 'billing')[0], 'billing/**');
+    assert.deepEqual(k(['src/a/**'], 'a'), ['src/a/**'], 'a word of one letter is a word');
+    assert.deepEqual(k([`${'k'.repeat(201)}/billing/**`], 'billing'), [], 'a key too long to be told whole names nothing');
+  });
+
+  test('an answer whose axis names a key never reads its path against the map\'s globs', async () => {
+    const d = repo({ version: 1, paths: { 'billing/**': { tier: 'high-risk' }, '*a*a*a*a*a*a*a*a*c': { tier: 'normal' } } });
+    await run(ORACLE, { input: stopPayload(d, decideBlock('blocking', 'G-001', 'Prorate?', { axis: 'billing/** × r' })), cwd: d });
+    const t = Date.now();
+    const ans = await run(MODE, { input: prompt(d, `/devanity decide G-001 prorate --path ${'a'.repeat(48)}`), cwd: d, timeoutMs: 8000 });
+    assert.ok(ans.stdout.includes('Written to the map as P-001 under billing/**'), ans.stdout);
+    assert.ok(Date.now() - t < 4000, `${Date.now() - t} ms`);
+  });
+
+  test('the reading runs no glob of the map against a path: a trivial key of many stars never holds the stop', async () => {
+    const d = repo({ version: 1, paths: { 'billing/**': { tier: 'normal' }, [`${'**'.repeat(13)}Z`]: { tier: 'trivial' } } });
+    const t = Date.now();
+    const r = await run(ORACLE, { input: stopPayload(d, decideBlock('blocking', 'G-001', 'Keep invoices?', { axis: 'billing/** × retention' })), cwd: d, timeoutMs: 8000 });
+    assert.equal(r.code, 0, r.stderr);
+    assert.equal(r.stdout, '');
+    assert.deepEqual(ledger.decisions(d).map((x) => x.id), ['G-001']);
+    assert.ok(Date.now() - t < 4000, `${Date.now() - t} ms`);
+  });
+
+  test('a name read against many keys stops at the reading\'s time, between two keys', () => {
+    const P = `*${'a'.repeat(32)}b`;
+    const keys = Array.from({ length: 6000 }, (_, i) => `**/${P}/**/${P}/**/${P}/**/x${i}`);
+    const t = Date.now();
+    assert.deepEqual(rulesMod.keysNamed(keys, Array.from({ length: 4 }, () => `${'a'.repeat(98)}b`).join('/'), t + 100), []);
+    assert.ok(Date.now() - t < 600, `${Date.now() - t} ms`);
+  });
+});
+
 describe('/devanity accept answers the provisional batch', () => {
   test('every provisional is answered with the label its recommendation names, exceptions as given; blocking ones stay', async () => {
     const d = repo();

@@ -379,8 +379,16 @@ function writePrinciple(cwd, known, id, chosen = '') {
   const root = rt.gitToplevel(cwd) || cwd;
   const loaded = rulesMod.loadRules(root);
   if (!loaded.present || loaded.errors.length || !loaded.raw) return ` The rule is recorded in the ledger only: no valid ${rulesMod.FILE} to write it into.`;
-  const axisArea = typeof known.axis === 'string' ? known.axis.split(/\s*[×x]\s*/)[0].trim() : '';
-  const area = axisArea && loaded.raw.paths && loaded.raw.paths[axisArea] ? axisArea : (typeof known.path === 'string' && known.path ? rulesMod.ruleFor(loaded.rules, known.path).glob : null);
+  // As before the axis was resolved: the former reading's key, else the key the answer's path reads
+  // to; only then the area the axis names read anew, so no rule moves from the key it went to.
+  const paths = loaded.raw.paths && typeof loaded.raw.paths === 'object' ? loaded.raw.paths : {};
+  const has = (k) => Boolean(k) && Object.prototype.hasOwnProperty.call(paths, k) && Boolean(paths[k]);
+  const former = typeof known.axis === 'string' ? known.axis.split(/\s*[×x]\s*/)[0].trim() : '';
+  const axisArea = rulesMod.axisArea(known.axis, Object.keys(paths));
+  // The path is read against the map's globs only when the former reading names no key, as at the parent.
+  const byPath = () => (typeof known.path === 'string' && known.path ? rulesMod.ruleFor(loaded.rules, known.path).glob : null);
+  let area = has(former) ? former : byPath();
+  if (!has(area)) area = has(axisArea) ? axisArea : null;
   if (!area || !loaded.raw.paths || !loaded.raw.paths[area]) return ` The rule is recorded in the ledger only: the map has no entry for ${rt.clip(axisArea || 'its area', 80)}; add one to codify it.`;
   const entry = loaded.raw.paths[area];
   const inv = Array.isArray(entry.invariants) ? entry.invariants : (entry.invariants === undefined ? (entry.invariants = []) : null);
@@ -473,7 +481,7 @@ function decide(toks, pathGlob, cwd, sessionId, opts = {}) {
   // A risk acceptance expires and nothing stands in for it (FASE-B 3.3): never a principle of the map.
   const principle = !known ? '' : known.decide_kind === 'acceptance'
     ? ' A risk acceptance is recorded in the ledger only, never written to the map: it lasts as its rule says, and no later case derives from it.'
-    : writePrinciple(cwd, known, id, chosen);
+    : writePrinciple(cwd, known.path || !pathGlob ? known : { ...known, path: pathGlob }, id, chosen);   // the path this answer names reads as the earlier one would
   if (!scope) return `DEVANITY DECISION RECORDED: ${id} = ${chosen}, by human. It records the answer and authorizes no edit; \`/devanity allow <glob>\` authorizes edits.${principle}`;
   const lasts = record.standing ? 'until a human revokes it (standing)' : change ? `while change ${change.id} is open, and never past ${Math.round(ledger.DECISION_TTL_MS / 3600000)} h` : `for ${Math.round(ledger.DECISION_TTL_MS / 3600000)} h`;
   return `DEVANITY DECISION RECORDED: ${id} = ${chosen}, path ${scope}, by human. Guarded edits under that path are allowed ${lasts}.${principle}`;

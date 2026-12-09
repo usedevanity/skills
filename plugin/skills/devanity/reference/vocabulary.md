@@ -42,7 +42,7 @@ Every decision you cannot derive renders as this block. It hands over the rule, 
 
 ```txt
 - **[DECIDE][blocking|provisional|dormant][G-###][rule|trade|acceptance|scope|design] Question, one line**
-  - axis: <map area> × <slug>
+  - axis: <map area: a key of the map, as written there> × <slug>
   - rule: <the sentence the answer instantiates, in product terms, true in cases not yet seen>
   - derivation: <the principle tried (`id: rule` from the map, a decision already made, a sibling), and why it does not decide this; or `none applies`>
   - context: <why it surfaced: one line of evidence> · anchors <G-### or Key>

@@ -126,6 +126,7 @@ Cada fatia tem um aceite por replay: uma fixture sintética que reproduz a forma
 
 - **Skills:** decisões respondidas e achados fechados passam a ter um arquivo versionado, identificados pela `Key` (que já é estrutural); pendentes continuam locais. O eixo de um bloco `[DECIDE]` é resolvido contra as chaves do mapa ao ser renderizado: apelido que não resolve é recusado ali, com a chave que resolveria. A Situação lê o arquivo e mostra achado fechado como fechado.
 - **Balance:** lê achados P0 e P1 abertos como `claimed`.
+- **Feito no Skills (T6):** o oráculo resolve o eixo contra as chaves do mapa ao renderizar: um apelido que alguma chave resolveria não entra na fila, e o agente reescreve o bloco com a linha `axis:` que o hook entrega, sem pergunta a ninguém; `decide` e o oráculo leem o eixo pela mesma função, e uma chave com `x` no nome não é mais cortada na letra. **Falta na C4:** o arquivo versionado de decisões respondidas e achados fechados, a Situação que o lê (T7), e a leitura do Balance.
 - **Aceite (T6, T7):** num clone novo, a Situação conhece o achado fechado; a regra de uma decisão respondida chega ao mapa sem edição à mão.
 
 ### C5. Um só fechamento

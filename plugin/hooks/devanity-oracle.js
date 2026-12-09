@@ -180,7 +180,10 @@ function findDecideBlocks(text, onUnparsed) {
   return out;
 }
 
-function persistDecisions(root, blocks, sid) {
+// `held`: blocks refused this pass (axisRefusals). Each takes its place as if queued (its id, its
+// question, one of the message's twenty), so the blocks left alone are queued as they would be
+// without it; nothing of it is written.
+function persistDecisions(root, blocks, sid, held = new Set()) {
   const all = ledger.decisions(root);   // read once: many blocks must not re-read the ledger each time
   const ids = new Set(all.map((d) => d.id));
   // Compared as they read: a question stored before clipping, or with other spacing, is the same one.
@@ -205,12 +208,54 @@ function persistDecisions(root, blocks, sid) {
     // A provisional decision is pending like a blocking one (the human still answers it), acted on
     // already: `acted` says where, and `/devanity accept` answers the batch with its recommendations.
     const rec = { id, status: 'pending', by: 'agent', kind: 'human', decide_kind: b.kind, question: b.question };
+    if (held.has(b)) { ids.add(id); asked.add(b.question); if (axisKey(b.id, b.axis)) askedAxis.add(axisKey(b.id, b.axis)); added++; continue; }
     if (b.status === 'provisional') rec.provisional = true;
     if (id !== b.id) rec.asked_as = b.id;
     for (const k of ['axis', 'rule', 'decision', 'derivation', 'context', 'options', 'recommendation', 'acted', 'if_undecided']) if (b[k]) rec[k] = b[k];
     if (!ledger.append(root, 'decisions', rec, sid)) break;   // an unwritable ledger fails the same way for the next one
     ids.add(id); asked.add(b.question); if (axisKey(b.id, b.axis)) askedAxis.add(axisKey(b.id, b.axis)); added++;
   }
+}
+
+// A decision whose answer becomes a rule of the map must name its area by a key of the map: the
+// answer is written under that key (`decide`), and a nickname would leave the rule in the ledger
+// only, said after a human had already answered. Read when the block is rendered, so the agent
+// writes it again before anybody sees it. Only where some key would resolve the name: an area the
+// map lacks, a risk acceptance (never written to the map) and a question already asked are left.
+const AXIS_REFUSED_MAX = 20;   // as many as one message may queue
+const AXIS_TIME_MS = 2000;      // the stop's share for this reading: past it, the rest is left alone
+const AXIS_MAP_MAX = 1 << 20;   // a map larger is not read for it: its parse alone would outrun the share
+const asked = (b) => (b.status === 'blocking' || b.status === 'provisional') && b.question;
+const asksRule = (b, knownIds) => asked(b) && b.kind !== 'acceptance' && b.rule && !knownIds.has(b.id);
+function axisRefusals(root, blocks, knownIds) {
+  const deadline = Date.now() + AXIS_TIME_MS;
+  // The map is read only for a message that asks a rule question, and only within its size.
+  const queued = blocks.filter(asked).slice(0, DECIDE_PER_MESSAGE);
+  if (!queued.some((b) => asksRule(b, knownIds))) return [];
+  let text;
+  try {
+    const st = fs.statSync(path.join(root, rulesMod.FILE));
+    if (!st.isFile() || st.size > AXIS_MAP_MAX) return [];
+    text = fs.readFileSync(path.join(root, rulesMod.FILE), 'utf8');
+  } catch { return []; }
+  // Only the keys are read: no glob of the map is run against a path here.
+  const loaded = rulesMod.parseRules(text, { samples: false });
+  const paths = loaded.present && !loaded.errors.length && loaded.raw && loaded.raw.paths;
+  if (!paths || typeof paths !== 'object') return [];
+  const keys = Object.keys(paths);
+  const out = [];
+  let seen = 0;   // the blocks one message may queue: no block past them is read
+  for (const b of blocks) {
+    if (!(b.status === 'blocking' || b.status === 'provisional') || !b.question) continue;
+    if (++seen > DECIDE_PER_MESSAGE || Date.now() > deadline) break;
+    if (b.kind === 'acceptance' || !b.rule || knownIds.has(b.id)) continue;
+    const { area, slug } = rulesMod.axisParts(b.axis, keys);
+    if (!area || Object.prototype.hasOwnProperty.call(paths, area)) continue;
+    const named = rulesMod.keysNamed(keys, area, deadline);
+    if (named.length) out.push({ block: b, id: b.id, named: area, slug, keys: named.slice(0, 3) });
+    if (out.length >= AXIS_REFUSED_MAX) break;   // the rest is queued as it is: a bounded trace, and every refusal named
+  }
+  return out;
 }
 
 function persistContract(root, fields, sid, agentId) {
@@ -717,7 +762,8 @@ function decide(payload, env = process.env) {
   // judged only on a first stop: with stop_hook_active the host is already re-running the turn
   const unpermitted = payload.stop_hook_active !== true && rt.readState() !== 'off' && !nodeId(payload)
     ? unpermittedWrites(payload.cwd && String(payload.cwd).trim() ? String(payload.cwd) : process.cwd(), payload.session_id || null, env) : [];
-  return { ...d, ...(out.form && out.form.length ? { form: out.form } : {}), ...(unpermitted.length ? { unpermitted } : {}) };
+  const some = (k, v) => (v && v.length ? { [k]: v } : {});
+  return { ...d, ...some('form', out.form), ...some('axis', out.axis), ...some('unpermitted', unpermitted) };
 }
 
 // What a change is, as one name: every path it touches with what is there now, read from the disk
@@ -842,7 +888,13 @@ function judge(payload, env, out) {
   if (!found && !contract && !decides.length && !unparsed) return owed.length && payload.stop_hook_active !== true ? owe(cwd, owed, sid) : { action: 'exit' };
   const info = repoInfo(cwd);
   const root = info ? info.root : cwd;
-  if (decides.length) persistDecisions(root, decides, sid);
+  // Held for one pass only: a second stop queues the block as it is, as before.
+  const refused = payload.stop_hook_active !== true && decides.length ? axisRefusals(root, decides, knownIds) : [];
+  if (refused.length) {
+    out.axis = refused.map(({ id, named, slug, keys }) => ({ id, named, slug, keys }));
+    for (const r of out.axis) ledger.append(root, 'events', { kind: 'decide_axis_refused', id: r.id, named: rt.clip(r.named, 120), keys: r.keys }, sid);
+  }
+  if (decides.length) persistDecisions(root, decides, sid, new Set(refused.map((r) => r.block)));
   // A decision the form did not carry is a question nobody will see: traced, so `stats` and `debt`
   // can say why answers went unscored, never silently dropped.
   if (unparsed) ledger.append(root, 'events', { kind: 'decide_unparsed', count: unparsed }, sid);
@@ -1002,6 +1054,15 @@ const formNote = (ids) => [
   '  - recommendation: <label>, p=<0..1>',
 ];
 
+const axisNote = (refused) => [
+  'devanity: a decision names its area by a name that is no key of the map, so its answer could not be written there as a rule. It was not queued.',
+  'Write the block again, whole, with the key of the map first in `axis:`:',
+  ...refused.flatMap((r) => [
+    `- ${rt.clip(r.id, 48)} names \`${rt.clip(r.named, 120)}\`:`,
+    ...r.keys.map((k) => `  - axis: ${k} × ${rt.clip(r.slug || '<slug>', 120)}`),
+  ]),
+];
+
 function main() {
   rt.readStdinJson((payload) => {
     let d;
@@ -1010,7 +1071,8 @@ function main() {
       d = { action: 'exit' };
     }
     const first = payload.stop_hook_active !== true;
-    const form = [...(first && d.form ? ['', ...formNote(d.form)] : []), ...(first && d.unpermitted ? ['', ...unpermittedNote(d.unpermitted)] : [])];
+    const noted = (v, note) => (first && v ? ['', ...note(v)] : []);
+    const form = [...noted(d.form, formNote), ...noted(d.axis, axisNote), ...noted(d.unpermitted, unpermittedNote)];
     if (d.action === 'owe' && first) {
       block([
         `devanity oracle: this session wrote to ${d.paths.slice(0, 10).join(', ')}${d.paths.length > 10 ? ', …' : ''} with no permission asked: the map at the session's start says its tests stand in for it (\`write: oracle\`).`,
