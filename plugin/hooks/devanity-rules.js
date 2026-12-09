@@ -78,14 +78,15 @@ function globToRegExp(glob) {
 // shorter than its literals and `?`s is refused and its literal head and tail are compared as
 // strings. Only what the glob string needs is kept: its tokens are read again when the walk between
 // the literal ends is first built, at the first path that reaches it, never when the map loads.
-// A glob the backtracking engine cannot blow up is handed to it, as the expression it spells: at
-// most one `**` (the only token that crosses a `/`), and each `*`, and a `**` not followed by `/`,
-// held apart from the next wildcard by a literal `/`. Such a glob costs the engine about the path
-// times the glob; any other (`*a*b`, two `**`, a run of stars) is walked.
+// A glob the backtracking engine cannot blow up is handed to it, as the expression it spells (the
+// parent's own): at most two `**` (the tokens that cross a `/`), and each `*`, and a `**` not
+// followed by `/`, held apart from the next wildcard by a literal `/`. Such a glob costs the engine
+// at most about the square of the path times the glob, as it did at the parent; any other (`*a*b`,
+// three `**`, a run of stars), where the engine's cost has no such bound, is walked.
 function backtracksLittle(toks) {
   let crossing = 0; let open = false;
   for (const t of toks) {
-    if (t.k === 'A' || t.k === 'D') { if (++crossing > 1 || open) return false; open = t.k === 'A'; }
+    if (t.k === 'A' || t.k === 'D') { if (++crossing > 2 || open) return false; open = t.k === 'A'; }
     else if (t.k === 'S') { if (open) return false; open = true; }
     else if (t.k === 'L' && t.c === '/') open = false;
   }
@@ -103,7 +104,7 @@ function matcher(glob, source) {
   const tail = glob.slice(glob.length - (m - t));
   const least = toks.filter((x) => x.k === 'L' || x.k === 'Q').length;
   toks = null;
-  let walk = null;
+  let walk = null; let runs = null;
   return (v) => {
     const s = String(v);
     if (!(s.length >= least && s.startsWith(head) && s.endsWith(tail))) return false;
@@ -111,8 +112,16 @@ function matcher(glob, source) {
       // An expression too large for the engine is refused when it is first run: walked from then on.
       try { if (rx === undefined) rx = new RegExp(source); return rx.test(s); } catch (e) { if (!(e instanceof SyntaxError)) throw e; rx = null; }
     }
-    if (!walk) { const mid = tokens(glob).slice(h, t); walk = mid.length <= 30 ? bitWalk(mid) : wordWalk(mid); }
-    return walk(s.slice(head.length, s.length - tail.length));
+    if (!walk) {
+      const mid = tokens(glob).slice(h, t);
+      // The literal runs between the wildcards, which a match holds in order: a path missing one is
+      // refused by a scan before any walk.
+      runs = mid.map((x) => (x.k === 'L' ? x.c : '\0')).join('').split('\0').filter(Boolean);
+      walk = mid.length <= 30 ? bitWalk(mid) : wordWalk(mid);
+    }
+    const body = s.slice(head.length, s.length - tail.length);
+    for (let k = 0, at = 0; k < runs.length; k++) { const i = body.indexOf(runs[k], at); if (i < 0) return false; at = i + runs[k].length; }
+    return walk(body);
   };
 }
 function bitWalk(toks) {
@@ -185,54 +194,74 @@ function wordWalk(toks) {
     return v;
   };
   const endW = Math.floor(m / B); const endB = 1 << (m % B);
-  let pl = mask(); let ins = mask(); let np = mask(); const t = mask();
-  // One pass from word a: a run of wildcards only ever reaches forward. Returns the last word it
-  // wrote; every word past it is zero.
-  const close = (x, a, b) => {
-    let carry = 0; let w = a;
-    for (; w < W && (w <= b || carry); w++) {
+  let pl = mask(); let np = mask(); const ins = mask();
+  // The words holding a live place, in order; only they and the word after each are walked, so a
+  // glob whose live places stay few costs a few numbers per character however long it is, even
+  // with a place held at its start (a leading `**`) and another far ahead.
+  const act = new Int32Array(W); let nAct = 0;
+  const nxt = new Int32Array(W + 1); const seen = new Uint8Array(W);
+  // From word w on, a run of wildcards reaches forward: the carry is followed past the given words.
+  const closeAt = (x, w) => {
+    let carry = 0;
+    for (; w < W; w++) {
       let v = x[w] | carry;
       for (;;) { const add = ((v & skip[w]) << 1) & FULL; if (!(add & ~v)) break; v |= add; }
       x[w] = v;
       carry = ((v & skip[w]) >>> (B - 1)) & 1;
+      if (!carry) return w;
     }
-    return w - 1;
+    return W - 1;
   };
-  // Only the words between the first and the last live place are walked: a glob whose places stay
-  // few (most globs, segment by segment) costs a few numbers per character however long it is.
   return (s) => {
-    pl.fill(0); np.fill(0); ins.fill(0);
+    pl.fill(0); np.fill(0); ins.fill(0); seen.fill(0); nAct = 0;
     pl[0] = 1;
-    let hi = close(pl, 0, 0); let lo = 0;
-    let ilo = W; let ihi = -1;
-    for (let w = 0; w <= hi; w++) { ins[w] = pl[w] & dirs[w]; if (ins[w]) { if (w < ilo) ilo = w; ihi = w; } }
+    const e0 = closeAt(pl, 0);
+    for (let w = 0; w <= e0; w++) ins[w] = pl[w] & dirs[w];
+    for (let w = 0; w <= e0; w++) if (pl[w] | ins[w]) { seen[w] = 1; act[nAct++] = w; }
     for (let i = 0; i < s.length; i++) {
       const code = s.charCodeAt(i);
       const lineEnd = code === 10 || code === 13 || code === 0x2028 || code === 0x2029;
       const slash = code === 47;
       const l = (code < 128 && ascii[code]) || litOf(code, s[i]);
-      const a = Math.min(lo, ilo); const b = Math.min(W - 1, Math.max(hi, ihi) + 1);
-      let carry = 0; let live = 0;
-      for (let w = a; w <= b; w++) {
-        t[w] = (pl[w] & (l[w] | (slash ? 0 : q[w]))) | (slash ? ins[w] : 0);
-        let v = ((t[w] << 1) & FULL) | carry;
-        carry = (t[w] >>> (B - 1)) & 1;
+      // The words to walk: each live word and the one after it, in order.
+      let n = 0;
+      for (let k = 0; k < nAct; k++) {
+        const w = act[k];
+        if (!n || nxt[n - 1] < w) nxt[n++] = w;
+        if (w + 1 < W && nxt[n - 1] < w + 1) nxt[n++] = w + 1;
+      }
+      let live = 0; let prev = -2; let carry = 0;
+      for (let k = 0; k < n; k++) {
+        const w = nxt[k];
+        if (w !== prev + 1) carry = 0;
+        const tw = (pl[w] & (l[w] | (slash ? 0 : q[w]))) | (slash ? ins[w] : 0);
+        let v = ((tw << 1) & FULL) | carry;
+        carry = (tw >>> (B - 1)) & 1;
         if (!slash) v |= pl[w] & star[w];
         if (!lineEnd) v |= pl[w] & any[w];
         np[w] = v;
         live |= v | (lineEnd ? 0 : ins[w]);
+        prev = w;
       }
       if (!live) return false;
-      const e = Math.max(b, close(np, a, b));
-      lo = W; hi = -1; ilo = W; ihi = -1;
-      for (let w = a; w <= e; w++) {
-        ins[w] = (lineEnd ? 0 : ins[w]) | (np[w] & dirs[w]);
-        if (np[w]) { if (w < lo) lo = w; hi = w; }
-        if (ins[w]) { if (w < ilo) ilo = w; ihi = w; }
-      }
-      if (hi < 0) { lo = ilo < W ? ilo : 0; hi = lo; }
-      for (let w = a; w <= b; w++) pl[w] = 0;
+      // Close each run of walked words; a closure may carry past the last of them.
+      let ends = -1;
+      for (let k = 0; k < n; k++) { const w = nxt[k]; if (w > ends) ends = closeAt(np, w); }
+      // The old places are cleared where they were; the new live words are listed in order.
+      for (let k = 0; k < nAct; k++) { pl[act[k]] = 0; seen[act[k]] = 0; }
       const swap = pl; pl = np; np = swap;
+      nAct = 0;
+      // Words that may hold a place now: the walked ones and those a closure reached.
+      for (let k = 0; k < n; k++) {
+        const w = nxt[k];
+        ins[w] = (lineEnd ? 0 : ins[w]) | (pl[w] & dirs[w]);
+        if ((pl[w] | ins[w]) && !seen[w]) { seen[w] = 1; act[nAct++] = w; }
+        const stop = k + 1 < n ? nxt[k + 1] - 1 : ends;
+        for (let x = w + 1; x <= Math.min(stop, ends); x++) {
+          ins[x] = (lineEnd ? 0 : ins[x]) | (pl[x] & dirs[x]);
+          if ((pl[x] | ins[x]) && !seen[x]) { seen[x] = 1; act[nAct++] = x; }
+        }
+      }
     }
     return (pl[endW] & endB) !== 0;
   };
