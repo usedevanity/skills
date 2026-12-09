@@ -3,6 +3,7 @@
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createRequire } from 'node:module';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname, resolve } from 'node:path';
@@ -25,7 +26,7 @@ function repo(files) {
   return d;
 }
 const run = (d, ...args) => {
-  const r = spawnSync(process.execPath, [SCRIPT, '--root', d, ...args], { encoding: 'utf8' });
+  const r = spawnSync(process.execPath, [SCRIPT, '--root', d, ...args], { encoding: 'utf8', timeout: 20000 });
   return { code: r.status, out: r.stdout, err: r.stderr };
 };
 const read = (d) => { const r = run(d, '--json'); assert.equal(r.code, 0, r.err); return JSON.parse(r.out); };
@@ -108,5 +109,59 @@ describe('C3, the two declarations read against each other', () => {
     assert.match(r.out, /balance\.json: unread/);
     assert.doesNotMatch(r.out, /Verdict/);
     assert.equal(run(d, '--nope').code, 1);
+  });
+
+  // What the fresh-context verifier broke (2026-12-09): each exits 0 with both outputs whole.
+  test('a map of the wrong shape, or one that is no file, reads as unread in both outputs and never throws', () => {
+    const rulesMod = createRequire(import.meta.url)(join(root, 'plugin', 'hooks', 'devanity-rules.js'));
+    for (const bad of [{ version: 1, defaults: null }, { version: 1, paths: null }, { version: 1, commands: null }, { version: 1, autonomy: null }]) {
+      assert.ok(rulesMod.parseRules(JSON.stringify(bad)).errors.length, JSON.stringify(bad));
+      const d = repo({ 'devanity.rules.json': bad, 'balance.json': { boundaries: [{ from: 'src', only: [] }] } });
+      const said = read(d);
+      assert.equal(said.rules.state, 'unread', JSON.stringify(bad));
+      assert.deepEqual([said.unowned, said.unbounded, said.restated], [[], [], []]);
+      assert.match(run(d).out, /devanity\.rules\.json: unread/);
+    }
+    const dir = repo({ 'devanity.rules.json/x': '1', 'balance.json': { boundaries: [] } });
+    assert.equal(read(dir).rules.state, 'unread');
+    assert.ok(rulesMod.loadRules(dir).errors.length, 'the loader says so instead of throwing');
+    const big = repo({ 'devanity.rules.json': `{"version":1,"paths":{},"x":"${'a'.repeat(5 * 1024 * 1024)}"}`, 'balance.json': { boundaries: [] } });
+    assert.equal(read(big).rules.state, 'unread');
+  });
+
+  test('a pipe where a file should be is unread, never waited on', { skip: process.platform === 'win32' }, () => {
+    for (const name of ['devanity.rules.json', 'balance.json']) {
+      const other = name === 'balance.json' ? { 'devanity.rules.json': map({ 'src/**': {} }) } : { 'balance.json': { boundaries: [] } };
+      const d = repo(other);
+      assert.equal(spawnSync('mkfifo', [join(d, name)]).status, 0);
+      const said = read(d);
+      assert.equal(name === 'balance.json' ? said.balance.state : said.rules.state, 'unread', name);
+    }
+  });
+
+  test('a glob or a place the comparison cannot follow is read by its literal start, never taken for covering everything', () => {
+    const deep = Array(33).fill('a').join('/');
+    const d = repo({
+      'devanity.rules.json': map({ 'docs/**.md': { tier: 'high-risk' }, 'src/**/a/**/b/**/c/**/d/**/x.js': { tier: 'high-risk' }, 'src/auth/**': { tier: 'high-risk' }, 'li**': {} }),
+      'balance.json': { boundaries: [{ from: 'src/cli', only: [] }, { from: 'tools', only: [] }, { from: deep, only: [] }, { from: 'lib', only: [] }, { from: 'docs/api', only: [] }] },
+    });
+    const said = read(d);
+    assert.deepEqual(said.unowned, [deep, 'tools']);
+    assert.deepEqual(said.unbounded.map((u) => u.glob), ['src/auth/**']);
+  });
+
+  test('a comparison too large or too slow to finish says so and names nothing', () => {
+    const paths = {}; for (let i = 0; i < 700; i++) paths[`p${i}/**`] = { tier: 'high-risk' };
+    const many = repo({ 'devanity.rules.json': map(paths), 'balance.json': { boundaries: Array.from({ length: 700 }, (_, i) => ({ from: `q${i}`, only: [] })) } });
+    const said = read(many);
+    assert.equal(said.compared, false);
+    assert.deepEqual([said.unowned, said.unbounded], [[], []]);
+    assert.match(run(many).out, /compared: nothing \(/);
+    const slow = repo({ 'devanity.rules.json': map({ '*a*a*a*a*a*a*a*a*a*a*a*a*b': { tier: 'high-risk' } }), 'balance.json': { boundaries: [{ from: `${'a'.repeat(60)}c`, only: [] }] } });
+    const t = Date.now();
+    const r = read(slow);
+    assert.ok(Date.now() - t < 5000, `took ${Date.now() - t} ms`);
+    assert.deepEqual(r.unowned, []);   // the glob may match the place: it speaks of it
+    assert.equal(run(repo({}), '--root').code, 1);
   });
 });

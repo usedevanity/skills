@@ -7,7 +7,8 @@
 //   - a path the map calls high-risk or core that no boundary is declared over;
 //   - an invariant of the map that speaks of imports, which a boundary may already state.
 // It reads the two files and nothing else, changes nothing, and exits 0 whatever it finds: these
-// are observations for a mode to judge, never a gate.
+// are observations for a mode to judge, never a gate. A file that is no plain file, or too large, is
+// unread; a comparison too large or too slow names nothing and says so (`compared: false`).
 //   node declarations.mjs [--root <dir>] [--json]
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -22,8 +23,8 @@ let root = process.cwd();
 let json = false;
 for (let i = 0; i < argv.length; i++) {
   if (argv[i] === '--json') json = true;
-  else if (argv[i] === '--root' && argv[i + 1]) root = resolve(argv[++i]);
-  else usage(`unknown argument ${argv[i]}`);
+  else if (argv[i] === '--root') { if (!argv[i + 1]) usage('--root needs a directory'); root = resolve(argv[++i]); }
+  else usage(`unknown argument ${String(argv[i]).replace(/[^\x20-\x7e]/g, '?').slice(0, 80)}`);
 }
 
 const BALANCE_FILE = 'balance.json';
@@ -39,7 +40,8 @@ function boundaries() {
   const file = join(root, BALANCE_FILE);
   if (!existsSync(file)) return { state: 'none', places: [] };
   try {
-    if (statSync(file).size > MAX_BYTES) return { state: 'unread', places: [] };
+    const st = statSync(file);
+    if (!st.isFile() || st.size > MAX_BYTES) return { state: 'unread', places: [] };   // a directory or a pipe is never opened
     const said = JSON.parse(readFileSync(file, 'utf8'));
     const list = said && typeof said === 'object' && !Array.isArray(said) ? (said.boundaries === undefined ? [] : said.boundaries) : null;
     if (!Array.isArray(list) || !list.every((b) => b && typeof b === 'object' && isPlace(b.from))) return { state: 'unread', places: [] };
@@ -47,7 +49,9 @@ function boundaries() {
   } catch (e) { return { state: 'unread', places: [] }; }
 }
 
-const loaded = rulesMod.loadRules(root);
+// A map that throws while it loads is a map that does not read.
+let loaded;
+try { loaded = rulesMod.loadRules(root); } catch (e) { loaded = { present: true, errors: [String(e && e.message)], rules: { paths: [], defaults: {} } }; }
 const rulesState = !loaded.present ? 'none' : loaded.errors.length ? 'unread' : 'read';
 const paths = rulesState === 'read' ? loaded.rules.paths : [];
 const balance = boundaries();
@@ -55,21 +59,41 @@ const both = rulesState === 'read' && balance.state === 'read';
 
 // Everything under a place, as a glob; the root is everything.
 const under = (place) => (place === '.' ? '**' : `${place}/**`);
+// A glob is read segment by segment when the shared reading follows it and no segment holds more
+// wildcards than a match stays quick with. Any other, and a place too deep to follow, is read by its
+// literal start: the two can only meet when one start is the start of the other. That reading may
+// say two meet that do not; it never says a glob covers what its own text rules out.
+const quick = (glob) => rulesMod.globFollowed(glob) && glob.split('/').every((seg) => (seg.match(/[*?]/g) || []).length <= 2);
+const literalStart = (glob) => glob.slice(0, glob.search(/[*?[\]{}]|$/));
 // A path of the map speaks of a place when some file may lie under both, or the place is one file it matches.
-const speaksOf = (glob, place) => rulesMod.globsMeet(glob, under(place)) || (place !== '.' && rulesMod.globToRegExp(glob).test(place));
+function speaksOf(glob, place) {
+  if (quick(glob) && rulesMod.globFollowed(under(place))) return rulesMod.globsMeet(glob, under(place)) || (place !== '.' && rulesMod.globToRegExp(glob).test(place));
+  const g = literalStart(glob); const p = place === '.' ? '' : `${place}/`;
+  return p.startsWith(g) || g.startsWith(p);
+}
 
-const unowned = both ? balance.places.filter((place) => place !== '.' && !paths.some((p) => speaksOf(p.glob, place))) : [];
+// Whole or not at all: past a number of pairs, or past the time a mode can wait, nothing is named.
+const PAIRS_MAX = 250000; const TIME_MS = 4000;
+const started = Date.now();
+let stopped = both && paths.length * balance.places.length > PAIRS_MAX ? `${paths.length} path(s) against ${balance.places.length} place(s) is more than is compared here` : null;
+const late = () => { if (!stopped && Date.now() - started > TIME_MS) stopped = `it did not finish in ${TIME_MS / 1000} s`; return Boolean(stopped); };
 const judged = paths.filter((p) => p.rule.tier === 'high-risk' || p.rule.core === true);
-const unbounded = both
-  ? judged.filter((p) => !balance.places.some((place) => speaksOf(p.glob, place)))
-    .map((p) => ({ glob: p.glob, tier: p.rule.tier || loaded.rules.defaults.tier, core: p.rule.core === true }))
-  : [];
+let unowned = []; let unbounded = [];
+if (both && !stopped) {
+  try {
+    unowned = balance.places.filter((place) => !late() && place !== '.' && !paths.some((p) => speaksOf(p.glob, place)));
+    unbounded = judged.filter((p) => !late() && !balance.places.some((place) => speaksOf(p.glob, place)))
+      .map((p) => ({ glob: p.glob, tier: p.rule.tier || loaded.rules.defaults.tier, core: p.rule.core === true }));
+  } catch (e) { stopped = 'a path of the map could not be compared'; }
+  if (stopped) { unowned = []; unbounded = []; }
+}
+const compared = both && !stopped;
 const restated = rulesState === 'read'
   ? paths.flatMap((p) => (p.rule.invariants || []).map((inv) => rulesMod.invariantText(inv)).filter((t) => /\bimports?\b/i.test(t)).map((invariant) => ({ glob: p.glob, invariant })))
   : [];
 
 if (json) {
-  process.stdout.write(`${JSON.stringify({ rules: { state: rulesState, paths: paths.length }, balance: { state: balance.state, boundaries: balance.places.length }, unowned, unbounded, restated }, null, 2)}\n`);
+  process.stdout.write(`${JSON.stringify({ rules: { state: rulesState, paths: paths.length }, balance: { state: balance.state, boundaries: balance.places.length }, compared, ...(stopped ? { stopped } : {}), unowned, unbounded, restated }, null, 2)}\n`);
   process.exit(0);
 }
 const clip = (s) => String(s).replace(/[^\x20-\x7e]/g, '?').slice(0, 160);
@@ -79,6 +103,7 @@ const out = [
   `${BALANCE_FILE}: ${balance.state}${balance.state === 'read' ? ` (${balance.places.length} place(s) a boundary is declared from)` : ''}`,
 ];
 if (!both) out.push('compared: nothing (both files must be present and read whole)');
+else if (stopped) out.push(`compared: nothing (${stopped})`);
 else {
   out.push(...section('boundary with no path of the map', unowned));
   out.push(...section('high-risk or core path with no boundary', unbounded.map((u) => `${u.glob}  ${u.core ? 'core' : u.tier}`)));
