@@ -19,6 +19,7 @@ const { spawnSync } = require('child_process');
 const rt = require('./devanity-runtime');
 const ledger = require('./devanity-ledger');
 const rulesMod = require('./devanity-rules');
+const sensor = require('./devanity-sensor');
 
 // Accepts the bare command and the plugin-scoped form Claude Code may show.
 const COMMAND = /^\/(?:devanity:)?devanity(?:\s+(\S+))?$/;
@@ -525,6 +526,24 @@ function owedNow(cwd) {
   if (waiting) owedLines.push(`- launch: ${waiting}`);
   return { questions, areas, owedLines, l, waiting, oneLine, declared };
 }
+// The sensor's line (FASE-C, C2): what the working tree opens since the upstream, read from Balance
+// when its compare is built. Stated, never blocking: the Stop oracle is where it is owed. Its time
+// is a part of this hook's own deadline, never all of it.
+const SENSOR_TIMEOUT_MS = 2000;
+function sensorLine(cwd, root, rules) {
+  const base = spawnSync('git', ['merge-base', 'HEAD', '@{upstream}'], { cwd: root, encoding: 'utf8', timeout: 1000 });
+  const from = base.status === 0 && base.stdout.trim() ? base.stdout.trim() : 'HEAD';
+  const read = sensor.surface(root, from, process.env, SENSOR_TIMEOUT_MS);
+  if (read.sensor === 'none') return '- sensor: none';
+  if (read.sensor === 'unavailable') {
+    ledger.append(cwd, 'events', { kind: 'sensor_error', why: rt.clip(read.why, 200) }, null);
+    return '- sensor: unavailable (Balance did not answer; nothing is held for it)';
+  }
+  const opened = rules ? sensor.outsideHighRisk(rules, read.added) : read.added;
+  if (!opened.length) return '- sensor: balance; no new surface';
+  const more = opened.length > 5 ? `, … ${opened.length - 5} more` : '';
+  return `- sensor: balance; new surface: ${opened.slice(0, 5).map(sensor.describe).join(', ')}${more} (owes a probe and a review)`;
+}
 function situation(cwd, goal) {
   if (!ledger.ledgerDir(cwd)) return 'DEVANITY SITUATION: no ledger here (not a git repository); nothing is tracked. The router collects the state itself.';
   const root = rt.gitToplevel(cwd) || cwd;
@@ -543,6 +562,7 @@ function situation(cwd, goal) {
   }
   const ahead = aheadUnproven(root);
   if (ahead) lines.push(`- unreviewed: ${ahead.n} commit(s) ahead of ${rt.clip(ahead.upstream, 60)} with no proof`);
+  lines.push(sensorLine(cwd, root, loaded.present && !loaded.errors.length ? loaded.rules : null));
   if (!loaded.present) lines.push('- map: no devanity.rules.json → `/devanity init` drafts one');
   else if (loaded.errors.length) lines.push(`- map: devanity.rules.json does not load (${rt.clip(loaded.errors[0], 120)})`);
   const provisional = questions.filter((q) => q.provisional === true).length;
