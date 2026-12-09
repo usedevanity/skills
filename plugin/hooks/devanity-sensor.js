@@ -20,7 +20,11 @@ const SURFACES = {
   'software.surface.dependencies': 'dependency',
   'software.surface.listeners': 'listener',
   'software.surface.entry-points': 'entry point',
+  'software.architecture.boundary-coverage': 'directory outside every boundary',
 };
+// A fact of this indicator is a directory and nothing else: it has a place and no name, and the
+// root of the repository (`.`) is one of the places it may be.
+const PLACES_ONLY = 'software.architecture.boundary-coverage';
 const MAX_OUTPUT = 16 * 1024 * 1024;
 
 const str = (v) => (typeof v === 'string' && v ? v : null);
@@ -74,8 +78,7 @@ function read(at, root, base, env, timeoutMs) {
     if (!kind) continue;
     if (!Array.isArray(d.added)) return { sensor: 'unavailable', why: 'a counted indicator holds no list of what was added' };
     for (const item of d.added) {
-      const reads = item && typeof item.name === 'string' && WRITTEN.test(item.name) && place(item.path);
-      const fact = reads ? { kind, name: item.name, path: item.path } : null;
+      const fact = d.indicator === PLACES_ONLY ? directory(kind, item) : named(kind, item);
       if (!fact) return { sensor: 'unavailable', why: 'a fact does not read as a name in a place of the repository' };
       added.push(fact);
     }
@@ -83,10 +86,25 @@ function read(at, root, base, env, timeoutMs) {
   return { sensor: 'balance', added };
 }
 
+function named(kind, item) {
+  const reads = item && typeof item.name === 'string' && WRITTEN.test(item.name) && place(item.path);
+  return reads ? { kind, name: item.name, path: item.path } : null;
+}
+// A name the compare may write beside a directory is never read, so it is never shown.
+function directory(kind, item) {
+  const reads = item && (item.path === '.' || place(item.path));
+  return reads ? { kind, name: null, path: item.path, directory: true } : null;
+}
+
 // The facts no high-risk entry of the map already covers: those are the map's, and owe what it says.
-const outsideHighRisk = (rules, facts) => facts.filter((f) => rulesMod.ruleFor(rules, f.path).tier !== 'high-risk');
+// A directory is asked as a file would be under it: an entry written `dir/**` covers it, one that
+// names only some of its files does not, and the directory then owes on its own.
+const asked = (f) => (f.directory ? (f.path === '.' ? '_' : `${f.path}/_`) : f.path);
+const outsideHighRisk = (rules, facts) => facts.filter((f) => rulesMod.ruleFor(rules, asked(f)).tier !== 'high-risk');
 
 // Each fact short, so that five of them stay a line.
-const describe = (fact) => `${fact.kind} ${rt.clip(fact.name, 60)} in ${rt.clip(fact.path, 60)}`;
+const describe = (fact) => (fact.name === null
+  ? `${fact.kind} ${rt.clip(fact.path, 60)}`
+  : `${fact.kind} ${rt.clip(fact.name, 60)} in ${rt.clip(fact.path, 60)}`);
 
 module.exports = { locate, surface, describe, outsideHighRisk, SURFACES };
