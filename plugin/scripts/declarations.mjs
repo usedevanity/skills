@@ -105,9 +105,12 @@ function matchesFile(glob, file) {
 }
 // true, false, or null when this reading cannot tell.
 // A file path has no empty segment, so a glob with one (`lib/`, `a//b`) names no file and speaks of
-// no place; every file is under the root, so the root speaks of every other glob.
+// no place; every file is under the root, so the root speaks of every other glob. A `**/` may match
+// nothing, slash included (`a**//b` matches `a/b`): the tokens are read left to right as the loader
+// reads them, and every `**/` is dropped before the segments are looked at.
+const noFile = (glob) => glob.replace(/\*\*\/|\*\*|\*|[^*]+/g, (t) => (t === '**/' ? '' : t)).split('/').includes('');
 function speaksOf(glob, place) {
-  if (glob.split('/').includes('')) return false;
+  if (noFile(glob)) return false;
   if (place === '.') return true;
   if (quick(glob) && rulesMod.globFollowed(under(place))) return rulesMod.globsMeet(glob, under(place)) || (place !== '.' && matchesFile(glob, place));
   const g = literalStart(glob); const p = place === '.' ? '' : `${place}/`;

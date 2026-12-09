@@ -90,6 +90,13 @@ describe('C3, the two declarations read against each other', () => {
     assert.deepEqual(said.unbounded, [{ glob: 'lib/', tier: 'high-risk', core: false }]);
   });
 
+  test('a `**/` may match nothing, so the slash it takes leaves no empty segment', () => {
+    const d = repo({ 'devanity.rules.json': map({ 'a**//b': { tier: 'high-risk' }, 'src/a**/': { tier: 'high-risk' } }), 'balance.json': { boundaries: [{ from: 'a' }, { from: '.' }] } });
+    const said = read(d);
+    assert.deepEqual(said.unowned, [], 'a**//b matches a/b, under a');
+    assert.deepEqual(said.unbounded, [], 'src/a**/ matches src/a, under the root');
+  });
+
   test('an invariant that speaks of imports is shown as one a boundary may already state', () => {
     const d = repo({
       'devanity.rules.json': map({ 'src/core/**': { core: true, invariants: ['core never imports from cli', 'a charge is written once'] } }),
