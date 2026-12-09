@@ -16,7 +16,7 @@ const rulesMod = require('./devanity-rules');
 
 // The facts that count as the high-risk class (decision C-6): a closed list, each item entering with
 // the replay that justifies it. The label is how a fact reads in a status line.
-const SURFACES = { 'software.surface.dependencies': 'dependency' };
+const SURFACES = { 'software.surface.dependencies': 'dependency', 'software.surface.listeners': 'listener' };
 const MAX_OUTPUT = 16 * 1024 * 1024;
 
 const str = (v) => (typeof v === 'string' && v ? v : null);
