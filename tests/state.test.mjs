@@ -577,3 +577,25 @@ describe('C4, what the eleventh verifier round found', () => {
     }
   });
 });
+
+describe('C4, what the twelfth verifier round found', () => {
+  const { findFixed } = require(join(hooks, 'devanity-oracle.js'));
+  const K = 'src/a.js:fn:loop:rule';
+  const H = `### Finding fixed [G-001] (Key: ${K})`;
+
+  test('only a space or a tab is blank: a no-break space after a closing run, or alone in an item, is text', () => {
+    assert.deepEqual(findFixed(['```', 'x', '```\u00a0', H, '```'].join('\n')), [], 'the fence stays open, as micromark reads it');
+    assert.deepEqual(findFixed(['```', 'x', '```\u3000', H, '```'].join('\n')), []);
+    assert.deepEqual(findFixed(['- \u00a0', '', H].join('\n')), [K], 'an item holding a no-break space is not empty');
+  });
+
+  test('a block that may end a paragraph the reading does not follow closes nothing', () => {
+    for (const lines of [
+      ['- # Notes', 'text', '  ```', H, '  ```'],   // a heading in an item's first line
+      ['- foo', '  ===', 'bar', '  ```', H, '  ```'],   // a setext underline
+      ['text', '---', H],
+      ['- foo', '<div>', '', '  ```', H, '  ```'],   // an HTML block
+      ['- <div>', '', '  ```', H, '  ```'],
+    ]) assert.deepEqual(findFixed(lines.join('\n')), [], JSON.stringify(lines));
+  });
+});

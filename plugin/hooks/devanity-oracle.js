@@ -155,6 +155,11 @@ const FIXED_PER_MESSAGE = 10;
 const FENCE_RUN = /^(`{3,}|~{3,})(.*)$/;
 const LIST_ITEM = /^([-*+]|\d{1,9}[.)])([ \t]+|$)/;
 const BREAK = /^([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
+// Only a space or a tab is blank to CommonMark: a no-break space is text.
+const BLANK = /^[ \t]*$/;
+// Blocks that may end a paragraph this reading does not follow: an HTML block, a setext underline.
+const HTML_START = /^<[A-Za-z/!?]/;
+const SETEXT = /^(=+|-+)[ \t]*$/;
 const columns = (ws) => { let c = 0; for (const ch of ws) c = ch === '\t' ? c + 4 - (c % 4) : c + 1; return c; };
 function findFixed(text) {
   const keys = new Map();   // by identity: a Key in another case is the same record
@@ -174,13 +179,14 @@ function findFixed(text) {
       if (rest === '') continue;
       if (lead < fence.col) { fence = null; while (items.length && items[items.length - 1] > lead) items.pop(); }   // the item ended, and its fence
       else {
-        if (run && lead <= fence.col + 3 && run[1][0] === fence.mark[0] && run[1].length >= fence.mark.length && !run[2].trim()) fence = null;
+        if (run && lead <= fence.col + 3 && run[1][0] === fence.mark[0] && run[1].length >= fence.mark.length && BLANK.test(run[2])) fence = null;
         continue;
       }
     }
     if (rest === '') { para = false; continue; }
+    if (HTML_START.test(rest) || (para && SETEXT.test(rest))) return [];
     const li = LIST_ITEM.exec(rest);
-    const empty = Boolean(li) && rest.slice(li[0].length).trim() === '';
+    const empty = Boolean(li) && BLANK.test(rest.slice(li[0].length));
     const starts = Boolean(li) && !(para && (empty || (/\d/.test(li[1]) && !/^1[.)]$/.test(li[1]))));   // what may interrupt a paragraph
     // A marker that may not interrupt the paragraph before it may still continue a list: not followed.
     if (li && !starts && lead - (items.length ? items[items.length - 1] : 0) < 4) return [];
@@ -200,7 +206,9 @@ function findFixed(text) {
       if (li[2].includes('\t') || empty) return [];   // an empty item, or one whose text a tab places: a reading not followed
       const col = lead + li[1].length + (gap > 4 ? 1 : gap);
       const body = rest.slice(li[1].length + (gap > 4 ? 1 : gap));
-      if (gap <= 4 && (LIST_ITEM.test(body) || BREAK.test(body) || body.startsWith('>'))) return [];   // a list in a list's first line
+      // A block in a list's first line: a reading not followed.
+      const block = LIST_ITEM.test(body) || BREAK.test(body) || body.startsWith('>') || /^#{1,6}([ \t]|$)/.test(body) || HTML_START.test(body);
+      if (gap <= 4 && block) return [];
       items.push(col);
       const r = FENCE_RUN.exec(body);
       if (r && gap <= 4 && !(r[1][0] === '`' && r[2].includes('`'))) { fence = { mark: r[1], col }; para = false; continue; }
