@@ -153,7 +153,7 @@ const FIXED_PER_MESSAGE = 10;
 // no-break space as text. A fence line whose indentation holds a tab is one this reading does not
 // follow: the message then closes nothing (the closure is left to the next report).
 const FENCE_RUN = /^(`{3,}|~{3,})(.*)$/;
-const LIST_ITEM = /^([-*+]|\d{1,9}[.)])( +|\t|$)/;
+const LIST_ITEM = /^([-*+]|\d{1,9}[.)])([ \t]+|$)/;
 const BREAK = /^([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
 const columns = (ws) => { let c = 0; for (const ch of ws) c = ch === '\t' ? c + 4 - (c % 4) : c + 1; return c; };
 function findFixed(text) {
@@ -161,7 +161,7 @@ function findFixed(text) {
   const items = [];   // the columns the open list items' text begins at
   let fence = null;
   let para = false;   // the line before was paragraph text a new block may have to interrupt
-  const lines = String(text || '').replace(/\r/g, '').split('\n');
+  const lines = String(text || '').split(/\r\n|\r|\n/);   // CommonMark's line endings: a lone CR ends one too
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     const ws = /^[ \t]*/.exec(line)[0];
@@ -197,7 +197,7 @@ function findFixed(text) {
       para = true; continue;
     } else if (starts) {
       const gap = li[2].length;
-      if (li[2] === '\t' || empty) return [];   // an empty item, or one whose text a tab places: a reading not followed
+      if (li[2].includes('\t') || empty) return [];   // an empty item, or one whose text a tab places: a reading not followed
       const col = lead + li[1].length + (gap > 4 ? 1 : gap);
       const body = rest.slice(li[1].length + (gap > 4 ? 1 : gap));
       if (gap <= 4 && (LIST_ITEM.test(body) || BREAK.test(body) || body.startsWith('>'))) return [];   // a list in a list's first line
