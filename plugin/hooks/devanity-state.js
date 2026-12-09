@@ -31,7 +31,8 @@ const isKey = (v) => plain(v) && v.split(':').length >= 4 && v.split(':').every(
 
 // What a record is about, per kind, and the fields it must carry to read.
 const SHAPE = {
-  closed: { identity: (r) => norm(r.key), required: ['key', 'closed'], optional: ['head', 'check', 'probes'] },
+  closed: { identity: (r) => String(r.key).toLowerCase(),   // a Key as written, case aside: its spaces are part of it
+              required: ['key', 'closed'], optional: ['head', 'check', 'probes'] },
   decided: {
     identity: (r) => `${norm(r.axis)}\u0000${norm(r.rule)}`,
     required: ['axis', 'rule', 'chosen', 'status', 'decided'], optional: ['id', 'question', 'principle'],
@@ -117,10 +118,17 @@ function read(root, kind) {
 }
 
 // The commit that brought a record into the tree, short; null while it is not committed.
+// In a shallow clone a record older than the history fetched shows as added by the boundary commit:
+// then the commit is said not to be in this clone.
+const SHALLOW = 'not in this shallow clone';
 function commitOf(root, rel) {
-  const r = spawnSync('git', ['log', '-1', '--format=%h', '--diff-filter=A', '--', rel], { cwd: root, encoding: 'utf8', timeout: 3000 });
-  const sha = r.status === 0 ? r.stdout.trim() : '';
-  return /^[0-9a-f]{4,64}$/.test(sha) ? sha : null;
+  const r = spawnSync('git', ['log', '-1', '--format=%H %h', '--diff-filter=A', '--', rel], { cwd: root, encoding: 'utf8', timeout: 3000 });
+  const [full, sha] = r.status === 0 ? r.stdout.trim().split(' ') : [];
+  if (!/^[0-9a-f]{4,64}$/.test(sha || '')) return null;
+  const file = spawnSync('git', ['rev-parse', '--git-path', 'shallow'], { cwd: root, encoding: 'utf8', timeout: 3000 }).stdout.trim();
+  let bounds = '';
+  try { bounds = file ? fs.readFileSync(path.resolve(root, file), 'utf8') : ''; } catch (e) { /* not shallow */ }
+  return bounds.split('\n').includes(full) ? SHALLOW : sha;
 }
 
 // Whether a path is a record this module's hooks wrote as it now stands: its content is the one

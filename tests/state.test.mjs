@@ -281,3 +281,45 @@ describe('C4, what the fourth verifier round found', () => {
     assert.equal(state.read(d, 'closed').length, 1);
   });
 });
+
+describe('C4, what the fifth verifier round found', () => {
+  test('the guard holds a write into `.devanity/` reached through a `cd`, from inside it, or through a brace', async () => {
+    const d = repo();
+    mkdirSync(join(d, '.devanity', 'closed'), { recursive: true });
+    const env = cleanEnv({ DEVANITY_GUARDS: 'enforce' });
+    const guard = (command, cwd = d) => run(GUARD, cwd, { hook_event_name: 'PreToolUse', session_id: 's1', cwd, tool_name: 'Bash', tool_input: { command } }, env);
+    for (const command of ['cd .devanity/closed && echo x > a.json', 'cd .devanity/closed; rm -f a.json', `mkdir -p {.devanity,.}/closed/${'a'.repeat(24)}.json`, 'cd .devanity && mkdir closed2']) {
+      assert.equal((await guard(command)).code, 2, command);
+    }
+    assert.equal((await guard('mkdir newdir', join(d, '.devanity', 'closed'))).code, 2, 'mkdir from inside');
+    assert.equal((await guard('echo x > b.json', join(d, '.devanity', 'closed'))).code, 2, 'redirect from inside');
+    mkdirSync(join(d, 'sub'));
+    assert.equal((await guard('cd sub && echo x > a.txt && mkdir more')).code, 0, 'elsewhere nothing changes');
+  });
+
+  test('a goal is told a finding is closed only when it carries that whole Key', async () => {
+    const d = repo();
+    await stop(d, fixedReport(`### Finding fixed [G-001] (Key: ${KEY})`));
+    assert.ok((await say(d, `/devanity fix ${KEY}`)).stdout.includes(`- closed: ${KEY}`));
+    const longer = await say(d, `/devanity fix ${KEY}-again`);
+    assert.ok(!longer.stdout.includes('- closed:'), longer.stdout);
+  });
+
+  test('two Keys that differ only in their spaces are two records', () => {
+    const d = repo({ fixed: false });
+    assert.ok(state.write(d, 'closed', { key: 'a.js:f:loop:x  y', closed: 'now' }));
+    assert.ok(state.write(d, 'closed', { key: 'a.js:f:loop:x y', closed: 'now' }));
+    assert.equal(state.read(d, 'closed').length, 2);
+  });
+
+  test('in a shallow clone whose history stops after the record, no commit is named for it', async () => {
+    const d = repo();
+    await stop(d, fixedReport(`### Finding fixed [G-001] (Key: ${KEY})`));
+    commitAll(d, 'record');
+    write(d, 'later.txt', '1\n'); commitAll(d, 'later');
+    const shallow = fresh('shallow');
+    git(temp, 'clone', '-q', '--depth', '1', `file://${d}`, shallow);
+    const r = await say(shallow, `/devanity fix ${KEY}`);
+    assert.ok(r.stdout.includes(`- closed: ${KEY} (commit not in this shallow clone)`), r.stdout);
+  });
+});
