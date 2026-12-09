@@ -133,6 +133,7 @@ Cada fatia tem um aceite por replay: uma fixture sintética que reproduz a forma
 
 - **Balance e Skills:** os dois têm hook de `Stop` medindo desde o começo da sessão. O do Balance roda primeiro e entrega o `compare`; o oráculo do Devanity o consome em vez de recalcular o que já foi lido.
 - **Aceite:** atos por mudança fechada e tempo de `Stop` não sobem, pelo `ledger stats`. Sem linha de base A0.3, a fatia não afirma melhora.
+- **Medido em 2026-12-09, fatia não construída.** O host roda em paralelo os hooks do mesmo evento e não dá ordem entre plugins nem a saída de um hook ao outro (documentação de hooks do host), então "o do Balance roda primeiro" não é algo que um plugin possa declarar. O `compare` leva cerca de 1 s no repositório do próprio Balance, e o oráculo só o chama num `Stop` com prova em que a resposta pode mudar o veredito. O que resta possível é o Balance guardar a análise do commit de base, que é determinística, para as duas chamadas; sem a linha de base A0.3 isso não afirmaria melhora. Proposta ao mantenedor, julgada no lote: fechar a C5 como não construída.
 
 ## 5. Ordem e dependências
 
