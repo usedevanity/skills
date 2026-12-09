@@ -53,20 +53,61 @@ function authorityRank(a) { return AUTHORITIES.indexOf(a); }
 
 // Minimal glob → RegExp: `**` crosses directories, `*` and `?` stay within one segment.
 // Anchored, POSIX separators; a Windows path is normalized by the caller (relPath).
+// A glob is read as the regular expression it spells (`*` is `[^/]*`, `**` is `.*`, `**/` is
+// `(?:.*/)?`, `?` is `[^/]`), but matched by walking every place in it at once: time linear in the
+// path times the glob, so no glob a map holds can hold a hook (a backtracking engine takes
+// exponential time on a run of stars). `.` stops at a line terminator, as in the expression.
+const LINE_END = /[\n\r\u2028\u2029]/;
 function globToRegExp(glob) {
+  const toks = [];
   let re = '';
   for (let i = 0; i < glob.length; i++) {
     const c = glob[i];
     if (c === '*') {
       if (glob[i + 1] === '*') {
         i++;
-        if (glob[i + 1] === '/') { i++; re += '(?:.*/)?'; } else re += '.*';
-      } else re += '[^/]*';
-    } else if (c === '?') re += '[^/]';
-    else if ('.+^${}()|[]\\'.includes(c)) re += '\\' + c;
-    else re += c;
+        if (glob[i + 1] === '/') { i++; re += '(?:.*/)?'; toks.push({ k: 'D' }); } else { re += '.*'; toks.push({ k: 'A' }); }
+      } else { re += '[^/]*'; toks.push({ k: 'S' }); }
+    } else if (c === '?') { re += '[^/]'; toks.push({ k: 'Q' }); }
+    else { re += '.+^${}()|[]\\'.includes(c) ? '\\' + c : c; toks.push({ k: 'L', c }); }
   }
-  return new RegExp('^' + re + '$');
+  return { source: `^${re}$`, test: (s) => globMatch(toks, String(s)) };
+}
+// States 0..m are the places before each token; m+1+p is inside the `.*` of a `**/` at p.
+function globMatch(toks, s) {
+  const m = toks.length;
+  const close = (set) => {
+    for (let p = 0; p < m; p++) {
+      if (!set[p]) continue;
+      const k = toks[p].k;
+      if (k === 'S' || k === 'A' || k === 'D') set[p + 1] = 1;
+      if (k === 'D') set[m + 1 + p] = 1;
+    }
+    return set;
+  };
+  const start = new Uint8Array(2 * m + 1);
+  start[0] = 1;
+  let cur = close(start);
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    const lineEnd = LINE_END.test(c);
+    const next = new Uint8Array(2 * m + 1);
+    let any = false;
+    for (let p = 0; p < m; p++) {
+      const t = toks[p];
+      if (cur[p]) {
+        if (t.k === 'L' ? c === t.c : t.k === 'Q' ? c !== '/' : false) { next[p + 1] = 1; any = true; }
+        if ((t.k === 'S' && c !== '/') || (t.k === 'A' && !lineEnd)) { next[p] = 1; any = true; }
+      }
+      if (t.k === 'D' && cur[m + 1 + p]) {
+        if (!lineEnd) { next[m + 1 + p] = 1; any = true; }
+        if (c === '/') { next[p + 1] = 1; any = true; }
+      }
+    }
+    if (!any) return false;
+    cur = close(next);
+  }
+  return cur[m] === 1;
 }
 
 // Paths no rules file can demote: rewriting them is how an agent would grant itself authority. Only

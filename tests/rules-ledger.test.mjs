@@ -185,6 +185,39 @@ describe('rules: matching', () => {
     assert.ok(rules.globToRegExp('src/**/*.py').test('src/a.py'), '**/ matches zero directories too');
   });
 
+  // FASE-C, C4 (the fifth verification of the axis reading): a glob is matched in time linear in the
+  // path and the glob, whatever its stars; a map of a few bytes never holds a hook.
+  test('a glob of many stars, or of stars and ? mixed, is matched at once', () => {
+    const t = Date.now();
+    for (const g of ['*'.repeat(40) + 'Z', '*?'.repeat(20) + 'Z', '**/'.repeat(15) + 'Z', '*a'.repeat(20) + 'Z']) {
+      for (const s of ['a'.repeat(40), 'CLAUDE.md', `${'a/'.repeat(20)}b`]) rules.globToRegExp(g).test(s);
+    }
+    assert.ok(Date.now() - t < 500, `${Date.now() - t} ms`);
+  });
+
+  test('the matcher answers as the glob read as a regular expression, on every glob and path', () => {
+    const old = (glob) => {
+      let re = '';
+      for (let i = 0; i < glob.length; i++) {
+        const c = glob[i];
+        if (c === '*') {
+          if (glob[i + 1] === '*') { i++; if (glob[i + 1] === '/') { i++; re += '(?:.*/)?'; } else re += '.*'; } else re += '[^/]*';
+        } else if (c === '?') re += '[^/]';
+        else if ('.+^${}()|[]\\'.includes(c)) re += '\\' + c;
+        else re += c;
+      }
+      return new RegExp('^' + re + '$');
+    };
+    let seed = 7; const rnd = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
+    const G = ['*', '**', '**/', '?', 'a', 'b', '/', '.', '(', '[', '$', '\\', '\n'];
+    const S = ['a', 'b', '/', '.', '(', '[', '$', '\\', '\n', '\r', 'é'];
+    for (let n = 0; n < 20000; n++) {
+      const g = Array.from({ length: 1 + rnd(6) }, () => G[rnd(G.length)]).join('');
+      const s = Array.from({ length: rnd(7) }, () => S[rnd(S.length)]).join('');
+      assert.equal(rules.globToRegExp(g).test(s), old(g).test(s), JSON.stringify([g, s]));
+    }
+  });
+
   test('relPath normalizes and rejects escapes', () => {
     const d = fresh();
     assert.equal(rules.relPath(d, join(d, 'a', 'b.py')), 'a/b.py');
