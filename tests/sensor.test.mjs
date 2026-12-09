@@ -391,4 +391,78 @@ describe('C2, Stop oracle: a surface the sensor names owes a review once it is p
       assert.equal(ledger(d, 'proofs').at(-1).status, 'VERIFIED', JSON.stringify(added));
     }
   });
+
+  test('what a changed directory holds is part of the change: a repository inside the tree, edited after its review', async () => {
+    const d = repo();
+    write(d, 'sub/a.js', '1;\n');
+    git(d, '-C', 'sub', 'init', '-q'); commitAll(join(d, 'sub'));
+    await say(d, sensed(koa()), REVIEW('PASS'));
+    write(d, 'sub/a.js', '2;\n');
+    const r = await stop(d, sensed(koa()), '4/4');
+    assert.match(r.stdout, /NOT_VERIFIED: no review on a new surface/, r.stdout);
+  });
+
+  test('a name git writes in its own way is read as the file it is, never as a sibling or as gone', async () => {
+    const odd = [Buffer.from('caf\xe9.js', 'latin1'), Buffer.from('"q.txt"'), Buffer.from('r.txt\r')];
+    for (const name of odd) {
+      const d = repo();
+      write(d, 'q.txt', 'q\n'); write(d, 'r.txt', 'r\n');
+      const file = Buffer.concat([Buffer.from(`${d}/`), name]);
+      writeFileSync(file, 'one\n');
+      await say(d, sensed(koa()), REVIEW('PASS'));
+      writeFileSync(file, 'two\n');
+      const r = await stop(d, sensed(koa()), '4/4');
+      assert.match(r.stdout, /NOT_VERIFIED: no review on a new surface/, `${JSON.stringify(name.toString('latin1'))}: ${r.stdout}`);
+    }
+  });
+
+  test('a file that went away after the review is a change that moved, and the last review of a change is the one read', async () => {
+    const gone = repo();
+    write(gone, 'new.js', '1;\n');
+    await say(gone, sensed(koa()), REVIEW('PASS'));
+    rmSync(join(gone, 'new.js'));
+    assert.match((await stop(gone, sensed(koa()), '4/4')).stdout, /NOT_VERIFIED: no review on a new surface/);
+    const d = repo();
+    await say(d, sensed(koa()), REVIEW('PASS'));
+    await say(d, sensed(koa()), REVIEW('BLOCK'));
+    assert.match((await stop(d, sensed(koa()), '4/4')).stdout, /NOT_VERIFIED: no review on a new surface/);
+    await say(d, sensed(koa()), REVIEW('PASS'));
+    await stop(d, sensed(koa()), '4/4');
+    assert.equal(ledger(d, 'proofs').at(-1).status, 'VERIFIED');
+  });
+
+  test('a fence is one only where a fence may start: an indented run inside one closes nothing', () => {
+    const { findReview } = createRequire(import.meta.url)(ORACLE);
+    assert.equal(findReview('```\n    ```\n### Verdict PASS\n```\n'), null);
+    assert.equal(findReview('~~~\n     ~~~\n### Verdict PASS\n~~~\n'), null);
+    assert.equal(findReview('```\n### Verdict BLOCK\n```\n### Verdict PASS\n'), 'PASS');
+    assert.equal(findReview('   ```\n### Verdict PASS\n   ```\n'), null);
+  });
+
+  test('a verdict ends where its word ends, in any alphabet', () => {
+    const { findReview } = createRequire(import.meta.url)(ORACLE);
+    for (const tail of ['\u00c9', '\u0415', '\u0661', '\u00e9s']) assert.equal(findReview(`### Verdict PASS${tail}\n`), null, tail);
+    assert.equal(findReview('### Verdict PASS\n'), 'PASS');
+    assert.equal(findReview('### Verdict PASS \u2014 clean\n'), 'PASS');
+  });
+
+  test('a check that rewrites a file each time it runs does not move the change away from its review', async () => {
+    const d = repo({ 'mod.js': { tier: 'normal', check: 'node stamp.js && node --test mod.test.js' } });
+    write(d, 'stamp.js', "require('fs').writeFileSync('stamp.txt', String(process.hrtime.bigint()));\n");
+    for (let turn = 0; turn < 2; turn++) {
+      await say(d, sensed(koa()), REVIEW('PASS'));
+      await stop(d, sensed(koa()), '4/4');
+      assert.equal(ledger(d, 'proofs').at(-1).status, 'VERIFIED', `turn ${turn}`);
+    }
+    assert.equal(events(d, 'false_ready').length, 0);
+  });
+
+  test('a node owes no review: its report is never read, so the row is the session\'s alone', async () => {
+    const d = repo();
+    const node = { hook_event_name: 'SubagentStop', session_id: 's1', cwd: d, agent_id: 'a7', agent_type: 'devanity:implementer', agent_transcript_path: join(d, 'nope.jsonl'), stop_hook_active: false, last_assistant_message: claim('4/4') };
+    const r = await run(ORACLE, sensed(koa()), d, node);
+    assert.doesNotMatch(r.stdout, /no review on a new surface/, r.stdout);
+    assert.equal(ledger(d, 'proofs').at(-1).status, 'VERIFIED');
+    assert.equal(events(d, 'false_ready').length, 0);
+  });
 });

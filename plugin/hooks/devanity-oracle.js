@@ -117,18 +117,21 @@ const FENCE_CLOSE = /^\s*(`{3,}|~{3,})\s*$/;
 // A review's report (modes/review.md) opens with its verdict as a heading. The last one a message
 // carries outside a code fence is the review it ends with; one in a fence or a quote is an example.
 // Line-anchored and linear, like the decision headline above.
-const VERDICT_HEAD = /^ {0,3}#{1,6} +Verdict +(PASS_WITH_ACCEPTED_RISK|PASS_WITH_FIXES|PASS|BLOCK|none)(?![A-Za-z0-9_])/;
+const VERDICT_HEAD = /^ {0,3}#{1,6} +Verdict +(PASS_WITH_ACCEPTED_RISK|PASS_WITH_FIXES|PASS|BLOCK|none)(?![\p{L}\p{N}_])/u;
 const REVIEW_PASSES = new Set(['PASS', 'PASS_WITH_ACCEPTED_RISK']);
+// A fence starts and ends within three spaces of the margin: a run further in is text of the block
+// it sits in, and closes nothing.
+const AT_MARGIN = /^ {0,3}\S/;
 function findReview(text) {
   let fence = null;
   let verdict = null;
   for (const line of String(text || '').replace(/\r/g, '').split('\n')) {
     if (fence) {
-      const c = FENCE_CLOSE.exec(line);
+      const c = AT_MARGIN.test(line) ? FENCE_CLOSE.exec(line) : null;
       if (c && c[1][0] === fence[0] && c[1].length >= fence.length) fence = null;
       continue;
     }
-    const o = FENCE_OPEN.exec(line);
+    const o = AT_MARGIN.test(line) ? FENCE_OPEN.exec(line) : null;
     if (o) { fence = o[1] || o[2]; continue; }
     const h = line.length <= DECIDE_LINE_MAX ? VERDICT_HEAD.exec(line) : null;
     if (h) verdict = h[1];
@@ -717,18 +720,33 @@ function decide(payload, env = process.env) {
   return { ...d, ...(out.form && out.form.length ? { form: out.form } : {}), ...(unpermitted.length ? { unpermitted } : {}) };
 }
 
-// What a change is, as one name: every path it touches with what the file holds now. A review is
-// of the change it read, so one that moved since is another change. Null when git does not answer:
+// What a change is, as one name: every path it touches with what is there now, read from the disk
+// itself so a name is the file it names however git would write it. A directory git lists as one
+// entry (a repository inside the tree) is named by everything it holds. A review is of the change
+// it read, so one that moved since is another change. Null when the change cannot be read whole:
 // nothing is then taken for reviewed.
+// deferred: a name that is not UTF-8 reads as no name, so no review counts there; revisit when one is met.
+const DIFF_FILES_MAX = 20000;
+function heldAt(abs, left) {
+  let st;
+  try { st = fs.lstatSync(abs); } catch (e) { return null; }   // gone
+  if (st.isSymbolicLink()) return `link ${fs.readlinkSync(abs)}`;
+  if (st.isDirectory()) {
+    const names = fs.readdirSync(abs).filter((n) => n !== '.git').sort();
+    if (names.some((n) => n.includes('\uFFFD'))) throw new Error('unreadable name');
+    return names.map((n) => [n, heldAt(path.join(abs, n), left)]);
+  }
+  if (!st.isFile()) return 'other';
+  if (--left.files < 0) throw new Error('too many files');
+  return crypto.createHash('sha256').update(fs.readFileSync(abs)).digest('hex');
+}
 function diffId(root, paths) {
   const sorted = [...paths].sort();
-  const there = sorted.filter((rel) => { try { return fs.statSync(path.join(root, rel)).isFile(); } catch (e) { return false; } });
-  const hashed = there.length ? git(root, ['hash-object', '--no-filters', '--stdin-paths'], { input: `${there.join('\n')}\n` }) : { status: 0, stdout: '' };
-  if (hashed.status !== 0) return null;
-  const ids = hashed.stdout.split('\n').filter(Boolean);
-  if (ids.length !== there.length) return null;
-  const held = new Map(there.map((rel, i) => [rel, ids[i]]));
-  return crypto.createHash('sha256').update(JSON.stringify(sorted.map((rel) => [rel, held.get(rel) || null]))).digest('hex');
+  if (sorted.some((rel) => rel.includes('\uFFFD'))) return null;
+  const left = { files: DIFF_FILES_MAX };
+  try {
+    return crypto.createHash('sha256').update(JSON.stringify(sorted.map((rel) => [rel, heldAt(path.join(root, rel), left)]))).digest('hex');
+  } catch (e) { return null; }
 }
 // Where the session's change is measured from: its start commit, or nothing before a first commit.
 function sessionFrom(info, root, sid) {
@@ -738,12 +756,16 @@ function sessionFrom(info, root, sid) {
 }
 // A review that ran leaves a record (FASE-C, C2): its verdict, and the change it was of. Written by
 // the agent's own report, as `probes` is: the oracle records that it was said and of what.
-function recordReview(cwd, sid, verdict) {
+function recordReview(standing, sid, verdict) {
+  if (standing) ledger.append(standing.root, 'events', { kind: 'review', verdict, head: standing.head, diff: standing.diff }, sid);
+}
+// The change as it stands when the turn ends, named once and before the check runs: a check that
+// writes as it runs must not move the change away from the review that read it.
+function standingChange(cwd, sid) {
   const info = repoInfo(cwd);
-  if (!info) return;
+  if (!info) return null;
   const { from } = sessionFrom(info, info.root, sid);
-  const diff = diffId(info.root, changedPaths(info.root, from));
-  ledger.append(info.root, 'events', { kind: 'review', verdict, head: info.head, diff }, sid);
+  return { root: info.root, head: info.head, diff: diffId(info.root, changedPaths(info.root, from)) };
 }
 // The last review of this very change passed.
 function reviewPassed(root, diff) {
@@ -791,7 +813,8 @@ function judge(payload, env, out) {
   const owed = owedWrites(cwd, sid);
   // Recorded before anything is judged: a review and the proof it closes may end the same turn.
   const review = agentId ? null : findReview(message);
-  if (review) recordReview(cwd, sid, review);
+  const standing = !agentId && (review || found) ? standingChange(cwd, sid) : null;
+  if (review) recordReview(standing, sid, review);
   if (!found && !contract && !decides.length && !unparsed) return owed.length && payload.stop_hook_active !== true ? owe(cwd, owed, sid) : { action: 'exit' };
   const info = repoInfo(cwd);
   const root = info ? info.root : cwd;
@@ -914,9 +937,10 @@ function judge(payload, env, out) {
     m.reason = REASONS.noSurfaceProbe;
   }
   // Probed, such a change still owes a review of what it is now. One that passed is on record, so
-  // the sensor is asked only when none is.
-  const probed = m.status === 'VERIFIED' && claimed && !noProbes && from;
-  const unreviewed = probed && !reviewPassed(root, diffId(root, paths)) ? openedSurface(root, from, loaded.rules, env, timeoutMs, sid) : [];
+  // the sensor is asked only when none is. The session's own turn only: a node's report is never
+  // read, so a node could not pay it.
+  const probed = m.status === 'VERIFIED' && claimed && !noProbes && from && !agentId;
+  const unreviewed = probed && !reviewPassed(root, standing && standing.diff) ? openedSurface(root, from, loaded.rules, env, timeoutMs, sid) : [];
   if (unreviewed.length) {
     m.status = `NOT_VERIFIED: ${REASONS.noSurfaceReview} (${unreviewed.slice(0, 5).map(sensor.describe).join(', ')})`;
     m.reason = REASONS.noSurfaceReview;
