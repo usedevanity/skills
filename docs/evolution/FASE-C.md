@@ -119,6 +119,7 @@ Cada fatia tem um aceite por replay: uma fixture sintética que reproduz a forma
 
 - **Skills:** o mapa deixa de ter invariantes que repetem fronteira; `init` e `audit` leem o `balance.json` e apontam caminho com fronteira e sem entrada de autoridade, e o inverso. `init` e o `declare` do Balance propõem os dois arquivos numa passada só.
 - **Balance:** lê `check` e `invariants` do `devanity.rules.json` como `claimed`. Indicador novo, `software.verification.declared-checks-run`: dos caminhos `high-risk` ou `core` declarados, a parte cujo `check` existe como script e roda na CI.
+- **Feito no Skills:** `plugin/scripts/declarations.mjs` lê as duas declarações uma contra a outra (fronteira sem caminho do mapa; caminho de alto risco ou `core` sem fronteira; invariante que fala de imports), e `audit` e `init` o citam em vez de comparar à mão. **No Balance:** os fatos `authorities` e `pipeline` e o indicador `software.verification.declared-checks-run`. **Falta:** o `declare` do Balance propor os dois arquivos na mesma passada, e a fixture no harness.
 - **Aceite (T5):** declarar um diretório num arquivo só gera um achado no `audit` e move o indicador.
 
 ### C4. O estado na árvore
