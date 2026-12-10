@@ -18,9 +18,9 @@
 # A push made with GITHUB_TOKEN starts no workflow, so the attestation commit does not run this again.
 #
 # What the human merge alone bounds: everything a merged commit can do. It runs in `verify`, so it can
-# forge the report; it can edit this file, and the next push runs the edited `sign` with the key. In
-# the plugin's own repository, DEVANITY_REF left at `main` makes `sign` run main's own script with
-# the key: pin it to a full sha there above all.
+# forge the report; it can edit this file, and the next push runs the edited `sign` with the key.
+# DEVANITY_REF left at a branch makes `sign` run whatever that branch holds with your key, code no
+# merge of yours reviewed (in the plugin's own repository, main's own script): pin it to a full sha.
 
 name: devanity-attest
 

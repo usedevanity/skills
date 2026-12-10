@@ -282,7 +282,7 @@ test('a tag that points at a commit is not the commit: touched and sign refuse i
 });
 
 test('a PROBES count that is not a plain whole number, or too large to compare exactly, is refused', { skip: !hasKeygen && 'no ssh-keygen' }, () => {
-  for (const probes of ['9007199254740993/9007199254740992', '1/1.5', '1.5/1', '3/3x']) {
+  for (const probes of ['9007199254740993/9007199254740992', '1/1.5', '1.5/1', '3/3x', '1/1,5', '3/3/0', '1/1²', '1/1٣', '1/1-0', '3/3:1']) {
     const { dir } = repo();
     const sha = commit(dir, { 'src/a.js': '2\n' }, 'change');
     const r = run(['sign', '--root', dir, '--commit', sha, '--report', write(report(sha, { probes })), '--key', key()]);
@@ -302,4 +302,15 @@ test('a sign that fails leaves no directory it made behind', { skip: !hasKeygen 
   const r = run(['sign', '--root', dir, '--commit', sha, '--report', write(report(sha)), '--key', k], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } });
   assert.notEqual(r.code, 0);
   assert.ok(!existsSync(join(dir, '.balance')));
+});
+
+test('touched refuses a commit whose recorded parent is not in the clone, instead of reading it as a root', () => {
+  const { dir } = repo();
+  commit(dir, { 'docs/d.md': 'y\n' }, 'docs');
+  const shallow = join(temp, `shallow${++n}`);
+  assert.equal(git(temp, 'clone', '-q', '--depth', '1', `file://${dir}`, shallow).status, 0);
+  const sha = git(shallow, 'rev-parse', 'HEAD').stdout.trim();
+  const r = run(['touched', '--root', shallow, '--commit', sha]);
+  assert.notEqual(r.code, 0, r.out);
+  assert.equal(r.out, '');
 });

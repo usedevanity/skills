@@ -53,7 +53,11 @@ function touched() {
   if (errors.length) refuse(`devanity.rules.json: ${errors.join('; ')}`);
   // The first parent is the line the commit landed on: a merge names what it brought in, a root commit
   // names everything it holds.
-  const hasParent = git('rev-parse', '--verify', '--quiet', `${sha}^1`).status === 0;
+  // The parents the commit records, read from the object: a shallow clone lacks the objects, and a
+  // commit whose parent is missing is not a root, so it is refused rather than read as one.
+  const parents = git('cat-file', '-p', sha).stdout.split('\n\n')[0].split('\n').filter((l) => l.startsWith('parent ')).map((l) => l.slice(7));
+  if (parents.length && git('cat-file', '-e', `${parents[0]}^{commit}`).status !== 0) refuse(`${sha}'s parent ${parents[0]} is not in this clone: fetch the whole history`);
+  const hasParent = parents.length > 0;
   const r = hasParent
     ? git('diff', '--name-only', '--no-renames', '-z', `${sha}^1`, sha)
     : git('ls-tree', '-r', '--name-only', '-z', sha);
@@ -76,8 +80,9 @@ function readReport(file, sha) {
   const targets = lines.filter((l) => /^\s*TARGET\s*:/.test(l));
   if (targets.length !== 1 || !new RegExp(`(^|[^0-9a-fA-F])${sha}([^0-9a-fA-F]|$)`).test(targets[0])) refuse(`the report's TARGET does not name ${sha}`);
   const probes = lines.filter((l) => /^\s*PROBES\s*:/.test(l));
-  // Whole numbers small enough to compare exactly, and nothing glued on: `1/1.5` is no count.
-  const m = probes.length === 1 ? /^\s*PROBES\s*:\s*(\d{1,6})\s*\/\s*(\d{1,6})(?![\d.\w])/.exec(probes[0]) : null;
+  // Whole numbers small enough to compare exactly, ended by a space or the line: `1/1.5`, `1/1,5`,
+  // `3/3/0` are no count.
+  const m = probes.length === 1 ? /^\s*PROBES\s*:\s*([0-9]{1,6})\s*\/\s*([0-9]{1,6})(?=\s|$)/.exec(probes[0]) : null;
   if (!m || +m[1] < 1) refuse('VERIFIED with no probe run is the author\'s word, not the verifier\'s: nothing to sign');
   if (+m[2] !== +m[1]) refuse(`a probe broke a claim (${m[2]} of ${m[1]} held) under VERIFIED: the report contradicts itself`);
 }
