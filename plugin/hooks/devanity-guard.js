@@ -60,6 +60,8 @@ function readWord(c, i) {
   const ansi = { a: '\x07', b: '\b', e: '\x1b', E: '\x1b', f: '\f', n: '\n', r: '\r', t: '\t', v: '\v' };
   while (i < c.length && !/[\s;&|<>()]/.test(c[i])) {
     const ch = c[i];
+    const group = /^(?:\$\(|\$\{|`)/.exec(c.slice(i));
+    if (group) { const e = groupEnd(c, i); if (e < 0) return null; w += c.slice(i, e); i = e; continue; }
     if (ch === '\\') { w += c[i + 1] === '\n' ? '' : (c[i + 1] || ''); i += 2; continue; }
     if (ch === "'") { const j = c.indexOf("'", i + 1); if (j < 0) return null; w += c.slice(i + 1, j); i = j + 1; continue; }
     if (ch === '"' || (ch === '$' && c[i + 1] === '"')) {
@@ -89,27 +91,53 @@ function readWord(c, i) {
   }
   return { w, i };
 }
-// The command name: the first word after leading comments, assignments (X=1) and redirects (2>/dev/null).
+// Where a substitution or group opened at i ($( ), $(( )), ${ }, ` `, <( ), ( )) closes, quotes and
+// nesting followed; -1 when it never closes.
+function groupEnd(c, i) {
+  if (c[i] === '`') { for (let j = i + 1; j < c.length; j++) { if (c[j] === '\\') j++; else if (c[j] === '`') return j + 1; } return -1; }
+  const open = c[i] === '$' || c[i] === '<' || c[i] === '>' ? c[i + 1] : c[i];
+  const close = open === '{' ? '}' : ')';
+  let depth = 0;
+  for (let j = c[i] === open ? i : i + 1; j < c.length; j++) {
+    const ch = c[j];
+    if (ch === '\\') { j++; continue; }
+    if (ch === "'") { const e = c.indexOf("'", j + 1); if (e < 0) return -1; j = e; continue; }
+    if (ch === '"') { j++; while (j < c.length && c[j] !== '"') { if (c[j] === '\\') j++; j++; } if (j >= c.length) return -1; continue; }
+    if (ch === open) depth++;
+    else if (ch === close && --depth === 0) return j + 1;
+  }
+  return -1;
+}
+// The command name: the first word after leading comments, line continuations, assignments (X=1,
+// a[0]=1, X=(a b), X=$(…)) and redirects (2>/dev/null, >|, {fd}>, < <(…)).
 function commandName(c) {
   let i = 0;
-  for (let n = 0; n < 64; n++) {
-    while (i < c.length && /\s/.test(c[i])) i++;
+  for (;;) {
+    while (i < c.length && (/\s/.test(c[i]) || (c[i] === '\\' && c[i + 1] === '\n'))) i += c[i] === '\\' ? 2 : 1;
+    if (i >= c.length) return null;
     if (c[i] === '#') { const e = c.indexOf('\n', i); if (e < 0) return null; i = e + 1; continue; }
-    const redirect = /^\d*(?:&>>?|>>?&?|<<?<?-?|<&|<>)/.exec(c.slice(i));
+    const redirect = /^(?:\d+|\{\w+\})?(?:&>>?|>\||>>?&?|<<<|<<-?|<&|<>|<|>)/.exec(c.slice(i));
     if (redirect) {
       i += redirect[0].length;
       while (i < c.length && /[ \t]/.test(c[i])) i++;
+      if ((c[i] === '<' || c[i] === '>') && c[i + 1] === '(') { const e = groupEnd(c, i); if (e < 0) return null; i = e; continue; }
       const t = readWord(c, i);
-      if (!t) return null;
+      if (!t || t.i === i) return null;
       i = t.i;
       continue;
     }
+    const assign = /^[A-Za-z_]\w*(?:\[[^\]]*\])?\+?=/.exec(c.slice(i));
+    if (assign) {
+      i += assign[0].length;
+      if (c[i] === '(') { const e = groupEnd(c, i); if (e < 0) return null; i = e; continue; }
+      const v = readWord(c, i);
+      if (!v) return null;
+      i = v.i;
+      continue;
+    }
     const r = readWord(c, i);
-    if (!r) return null;
-    if (/^[A-Za-z_]\w*\+?=/.test(c.slice(i))) { i = r.i; continue; }
-    return r.w;
+    return r ? r.w : null;
   }
-  return null;
 }
 const claudeFirst = (c) => { const w = commandName(c); return !!w && path.posix.basename(w) === 'claude'; };
 const AUTHORITY_TEXT = /(?:^|[^\w-])\/?(?:devanity:)?devanity\s+(?:decide|accept|allow|go)(?![\w-])/i;
@@ -180,7 +208,7 @@ function sameFileAsProtected(resolved, protectedFiles) {
 
 // (w) A file with another name may be any checkout's ledger or map, which a session cannot see from
 // here (a hard link made outside every checkout). Its other names cannot be found, so it is judged by
-// what it holds: one that reads as a ledger (empty, or a JSON record on its first line) or a map (a JSON
+// what it holds: one that reads as a ledger (a JSON record on its first line) or a map (a JSON
 // object) is refused, whatever repository it is in; any other hard-linked file is written as before.
 function multiLinked(resolved) {
   let st;
