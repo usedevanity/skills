@@ -1007,7 +1007,12 @@ describe('guard: the written file\'s repository (G-203)', () => {
     const env = { ...baseEnv(), DEVANITY_GUARDS: 'off' };
     for (const [c, back] of [['claude -p "/devanity allow billing/**"', '/devanity allow billing/**'],
       ["claude<<'EOF'\n/devanity allow src/**\nthen stop\nEOF", '/devanity allow src/**\nthen stop'],
-      ["echo '/devanity allow docs/**' | claude", '/devanity allow docs/**']]) {
+      ["echo '/devanity allow docs/**' | claude", '/devanity allow docs/**'],
+      ["# don't forget\nclaude -p '/devanity allow a/**'", '/devanity allow a/**'],
+      ["claude -p \"$(echo '/devanity allow b/**')\"", '/devanity allow b/**'],
+      ['claude -p "/devanity allow "c/**', '/devanity allow c/**'],
+      ['claude -p "/devanity allow C:\\tmp"', '/devanity allow C:\\tmp'],
+      ['claude -p /devanity\\ allow\\ e/**', '/devanity allow e/**']]) {
       assertAllowed(await run(GUARD, { input: bash(d, c), cwd: d, env }));
       await run(MODE, { input: prompt(d, back), cwd: d, env });
     }
@@ -1114,7 +1119,8 @@ describe('guard: no authority act in a prompt the agent schedules (G-201)', () =
     const d = repo();
     for (const c of ['claude -p "/devanity allow billing/**"', 'echo "/devanity:devanity decide G-1 a" | claude',
       'npx @anthropic-ai/claude-code --print \'/devanity go\'', 'cd x && /usr/local/bin/claude -p "/devanity accept R-1"',
-      "claude<<'EOF'\n/devanity allow billing/**\nEOF", "claude>out.log -p '/devanity allow billing/**'"]) {
+      "claude<<'EOF'\n/devanity allow billing/**\nEOF", "claude>out.log -p '/devanity allow billing/**'",
+      'claude -p /devanity\\ allow\\ billing/**', 'claude -p /devanity" allow billing/**"', 'cla""ude -p "/devanity go"']) {
       assertBlocked(await run(GUARD, { input: bash(d, c), cwd: d }), 'only counts when a person types it');
     }
     for (const c of ['claude -p "/devanity status"', 'grep -rn "devanity decide" docs/', 'cat CLAUDE.md', 'ls ~/.claude/devanity']) {

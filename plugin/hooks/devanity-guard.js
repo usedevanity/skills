@@ -466,14 +466,6 @@ function strings(input, limited = true) {
   return { values, keys, whole: true };
 }
 
-// The texts a command may hand another claude as its prompt: each quoted span, each heredoc body, each line.
-function promptsIn(c) {
-  const out = c.split('\n');
-  for (const m of c.matchAll(/'([^']*)'|"((?:[^"\\]|\\.)*)"/g)) out.push(m[1] !== undefined ? m[1] : m[2].replace(/\\(.)/g, '$1'));
-  for (const m of c.matchAll(/<<-?\s*(['"]?)(\w+)\1[^\n]*\n([\s\S]*?)\n\s*\2(?:\n|$)/g)) out.push(m[3]);
-  return out;
-}
-
 // (q) A scheduled text with an authority act is refused, and so is one too large to read whole; any
 // other leaves the hashes of its values, never their text (the one that comes back as a prompt is one of them).
 const HASHES_MAX = 200;
@@ -587,8 +579,14 @@ function evaluate(payload, env, opts = {}) {
   if (SCHEDULERS.test(name)) return scheduling(name, input, cwd, sid, off);
   if (name === 'Bash' && !opts.elsewhere) {
     const c = String(input.command || '');
-    if (CLAUDE_RUN.test(c) && AUTHORITY_TEXT.test(c)) {
-      const v = scheduling(name, { command: c, prompts: promptsIn(c) }, cwd, sid, off);
+    // read without its quoting, as the shell hands it on: `/devanity" allow x"` is the act too
+    const plain = ledger.unquote(c);
+    const keys = ledger.actKeys(c);
+    if (keys.length && CLAUDE_RUN.test(plain)) {
+      // with guards off it goes through, and its acts leave their keys: the prompt that comes back
+      // carrying one records nothing, however the command quoted it
+      if (off) ledger.recordScheduled(rt.gitToplevel(cwd), { tool: name, act_keys: [...new Set(keys.map(ledger.promptHash))] }, sid);
+      const v = scheduling(name, { command: plain }, cwd, sid, off);
       if (!v.allow) return v;
     }
   }
