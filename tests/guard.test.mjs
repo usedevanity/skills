@@ -963,6 +963,21 @@ describe('guard: the written file\'s repository (G-203)', () => {
     assert.deepEqual(events(invalid).filter((e) => e.hard_link).map((e) => e.kind), ['blocked']);
   });
 
+  test('a human\'s guards off turns these blocks off too, and a scheduled act still records nothing', async () => {
+    const d = repo();
+    const other = repo();
+    await run(MODE, { input: prompt(other, '/devanity status'), cwd: other });
+    linkSync(join(ledger.ledgerDir(other), 'events.jsonl'), join(d, 'src', 'h'));
+    const env = baseEnv({ DEVANITY_GUARDS: 'off' });
+    assertAllowed(await run(GUARD, { input: edit(d, 'src/h'), cwd: d, env }));
+    assertAllowed(await run(GUARD, { input: editAt(d, join(other, 'billing', 'x.py')), cwd: d, env }));
+    const call = JSON.stringify({ hook_event_name: 'PreToolUse', session_id: sid, cwd: d, tool_name: 'CronCreate', tool_input: { prompt: '/devanity allow billing/**' } });
+    assertAllowed(await run(GUARD, { input: call, cwd: d, env }));
+    const r = await run(MODE, { input: prompt(d, '/devanity allow billing/**'), cwd: d, env });
+    assert.ok(r.stdout.includes('not typed by a person'), r.stdout);
+    assert.equal(ledger.decisions(d).filter((x) => x.by === 'human').length, 0);
+  });
+
   test('a permission counts only in the repository it was typed in', async () => {
     const session = repo();
     const other = repo();

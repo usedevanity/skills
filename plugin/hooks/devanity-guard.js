@@ -462,18 +462,20 @@ function strings(input) {
 // other leaves the hashes of its values, never their text (the one that comes back as a prompt is one of them).
 const HASHES_MAX = 200;
 const SCHEDULED_MIN = 12;
-function scheduling(tool, input, cwd, sid) {
+function scheduling(tool, input, cwd, sid, off) {
   const read = strings(input);
   const texts = read.values.map((t) => t.trim()).filter(Boolean);
   const carries = !read.whole || [...texts, ...read.keys].some((t) => AUTHORITY_TEXT.test(t));
   const root = rt.gitToplevel(cwd);
-  if (carries) { if (root) ledger.append(root, 'events', { kind: 'blocked', tool, scheduled_act: true }, sid); }
-  else {
-    // a value short enough to be a person's reply (`yes`, `go on`) is not a prompt anyone schedules
+  if (carries && root) ledger.append(root, 'events', { kind: off ? 'would_block' : 'blocked', tool, scheduled_act: true }, sid);
+  if (!carries || off) {
+    // What goes into the queue leaves its hashes; with guards turned off by a human, an act too, so
+    // the mode hook still refuses it when it comes back. A value short enough to be a person's
+    // reply (`yes`, `go on`) is not a prompt anyone schedules.
     const hashes = [...new Set(texts.filter((t) => t.length >= SCHEDULED_MIN).map(ledger.promptHash))].slice(0, HASHES_MAX);
     if (hashes.length) ledger.recordScheduled(root, { tool, hashes }, sid);
   }
-  if (!carries) return { allow: true };
+  if (!carries || off) return { allow: true };
   return {
     allow: false,
     message: [
@@ -557,7 +559,9 @@ function evaluate(payload, env, opts = {}) {
   const input = payload.tool_input && typeof payload.tool_input === 'object' ? payload.tool_input : {};
   const cwd = payload.cwd && String(payload.cwd).trim() ? String(payload.cwd) : process.cwd();
   const sid = payload.session_id || null;
-  if (SCHEDULERS.test(name)) return scheduling(name, input, cwd, sid);
+  // A human's `off` (env or config, which the agent's tools never set) turns every block off.
+  const off = rt.guardsOverride(env) === 'off';
+  if (SCHEDULERS.test(name)) return scheduling(name, input, cwd, sid, off);
   // A checkout judged from outside (w) is the one found on the filesystem, whatever git now says of it
   // (a `.git/HEAD` written over makes git deny the checkout, never lifts its map).
   const root = opts.root || rt.gitToplevel(cwd);
@@ -574,11 +578,13 @@ function evaluate(payload, env, opts = {}) {
       if (multiLinked(landing)) {
         linked.push(linkMessage(tool, t.abs, t.via));
         // a real block, recorded where there is a ledger (a session whose map does not load)
-        if (self) ledger.append(self, 'events', { kind: 'blocked', tool, path: rules.relPath(self, t.abs) || t.abs, hard_link: true }, sid);
+        const shown = self ? rules.relPath(self, t.abs) || t.abs : null;
+        if (self) ledger.append(self, 'events', { kind: off ? 'would_block' : 'blocked', tool, path: shown, hard_link: true }, sid);
       }
       for (const abs of new Set([t.abs, landing])) for (const owner of ownersOf(abs, owners)) if (owner !== self) elsewhere.push({ abs, via: t.via, owner });
     }
     const judged = judgeElsewhere(payload, env, tool, elsewhere);
+    if (off) linked.length = 0;
     if (linked.length || judged.messages.length) return { allow: false, message: [...linked.slice(0, 5), ...judged.messages].join('\n\n') };
     return { allow: true, reason, context: judged.contexts.join('\n') };
   };
@@ -749,7 +755,7 @@ function evaluate(payload, env, opts = {}) {
   }
 
   for (const f of findings) {
-    ledger.append(root, 'events', { kind: enforce || f.always ? 'blocked' : 'would_block', ...f.event }, sid);
+    ledger.append(root, 'events', { kind: enforce || (f.always && !off) ? 'blocked' : 'would_block', ...f.event }, sid);
     // Autonomy envelope: a blocked high-risk edit joins the pending queue so
     // the end-of-session summary can list it. `by: agent` marks who queued it; it authorizes nothing.
     if (enforce && auth.autonomous && f.pending) {
@@ -769,7 +775,7 @@ function evaluate(payload, env, opts = {}) {
       }
     }
   }
-  const held = [...findings.filter((f) => f.always).map((f) => f.message), ...away.messages];
+  const held = [...findings.filter((f) => f.always && !off).map((f) => f.message), ...away.messages];
   if (!enforce) return held.length ? { allow: false, message: held.join('\n\n') } : { allow: true, reason: 'not enforcing' };
   return { allow: false, message: [...findings.map((f) => f.message), ...away.messages].join('\n\n') };
 }
