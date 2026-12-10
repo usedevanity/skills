@@ -531,7 +531,11 @@ function recordScheduled(root, rec, sessionId) {
 // An authority act as both sides read it, whatever the shell quoting around it: the text without
 // quote, escape and substitution characters, each act as its verb and first argument. A command
 // that starts another claude and the prompt that claude receives give the same keys.
-const unquote = (text) => String(text).replace(/['"\\`$(){}]/g, '');
+// A line continuation joins, and an ANSI-C string's \t \n \r \v are whitespace, as bash reads them.
+const unquote = (text) => String(text)
+  .replace(/\\\r?\n/g, '')
+  .replace(/\$'((?:[^'\\]|\\.)*)'/g, (m, body) => body.replace(/\\[tnrv]/g, ' ').replace(/\\(.)/g, '$1'))
+  .replace(/['"\\`$(){}]/g, '');
 function actKeys(text) {
   const keys = [];
   for (const m of unquote(text).matchAll(/(?:^|[^\w-])\/?(?:devanity:)?devanity\s+(decide|accept|allow|go)(?![\w-])(?:[ \t]+([^\s;&|<>]+))?/gi)) {

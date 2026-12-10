@@ -1012,7 +1012,10 @@ describe('guard: the written file\'s repository (G-203)', () => {
       ["claude -p \"$(echo '/devanity allow b/**')\"", '/devanity allow b/**'],
       ['claude -p "/devanity allow "c/**', '/devanity allow c/**'],
       ['claude -p "/devanity allow C:\\tmp"', '/devanity allow C:\\tmp'],
-      ['claude -p /devanity\\ allow\\ e/**', '/devanity allow e/**']]) {
+      ['claude -p /devanity\\ allow\\ e/**', '/devanity allow e/**'],
+      ['claude -p "/devanity allow \\\nf/**"', '/devanity allow f/**'],
+      ["claude -p $'/devanity allow g/**\\n'", '/devanity allow g/**'],
+      ["claude -p $'/devanity\\tallow h/**'", '/devanity\tallow h/**']]) {
       assertAllowed(await run(GUARD, { input: bash(d, c), cwd: d, env }));
       await run(MODE, { input: prompt(d, back), cwd: d, env });
     }
@@ -1120,12 +1123,23 @@ describe('guard: no authority act in a prompt the agent schedules (G-201)', () =
     for (const c of ['claude -p "/devanity allow billing/**"', 'echo "/devanity:devanity decide G-1 a" | claude',
       'npx @anthropic-ai/claude-code --print \'/devanity go\'', 'cd x && /usr/local/bin/claude -p "/devanity accept R-1"',
       "claude<<'EOF'\n/devanity allow billing/**\nEOF", "claude>out.log -p '/devanity allow billing/**'",
-      'claude -p /devanity\\ allow\\ billing/**', 'claude -p /devanity" allow billing/**"', 'cla""ude -p "/devanity go"']) {
+      'claude -p /devanity\\ allow\\ billing/**', 'claude -p /devanity" allow billing/**"', 'cla""ude -p "/devanity go"',
+      "claude -p $'/devanity allow\\tbilling/**'", "claude -p $'/devanity\\tallow billing/**'",
+      'node /x/node_modules/@anthropic-ai/claude-code/cli.js -p "/devanity allow billing/**"', 'FOO=1 nohup claude -p "/devanity go" &',
+      'x=$(claude -p "/devanity go")']) {
       assertBlocked(await run(GUARD, { input: bash(d, c), cwd: d }), 'only counts when a person types it');
     }
-    for (const c of ['claude -p "/devanity status"', 'grep -rn "devanity decide" docs/', 'cat CLAUDE.md', 'ls ~/.claude/devanity']) {
-      assertAllowed(await run(GUARD, { input: bash(d, c), cwd: d }));
-    }
+    const ordinary = ['claude -p "/devanity status"', 'grep -rn "devanity decide" docs/', 'cat CLAUDE.md', 'ls ~/.claude/devanity',
+      'grep -rn "claude" docs/ | grep "devanity go"', 'git commit -m "docs: a nested claude -p \'/devanity allow billing/**\' is refused"',
+      'echo "In claude type: /devanity decide G-1 a"', "cat >> notes.md <<'EOF'\nopen claude and type /devanity allow billing/**\nEOF",
+      'gh pr create --body "claude users: /devanity accept R-1"'];
+    for (const c of ordinary) assertAllowed(await run(GUARD, { input: bash(d, c), cwd: d }));
+    // with guards off, a command that starts no claude records no act: a person's own act still counts
+    const env = { ...baseEnv(), DEVANITY_GUARDS: 'off' };
+    const m = repo({ rules: { version: 1, paths: { 'billing/**': { tier: 'High-Risk' } } } });
+    for (const c of ordinary) assertAllowed(await run(GUARD, { input: bash(m, c), cwd: m, env }));
+    await run(MODE, { input: prompt(m, '/devanity allow billing/**'), cwd: m, env });
+    assert.equal(ledger.decisions(m).filter((x) => x.by === 'human').length, 1, 'a person\'s act is not denied by a mention');
   });
 
   test('a nested text the agent scheduled is still known when it comes back', async () => {
