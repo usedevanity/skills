@@ -54,7 +54,7 @@ const SCHEDULERS = /^(?:CronCreate|ScheduleWakeup|RemoteTrigger|SendMessage|mcp_
 // inside a longer text, the plain word form.
 // A command that starts another claude session: its prompt is the agent's text, as a scheduled one is (G-201).
 // A command that is itself a claude launch (its first word, by any path): its prompt is the agent's text.
-const CLAUDE_FIRST = /^\s*(?:\S*\/)?claude(?=$|[\s;&|<>])/;
+const CLAUDE_FIRST = /^\s*\\?(['"]?)(?:\S*\/)?claude\1(?=$|[\s;&|<>])/;
 const AUTHORITY_TEXT = /(?:^|[^\w-])\/?(?:devanity:)?devanity\s+(?:decide|accept|allow|go)(?![\w-])/i;
 const PROTECTED = rules.PROTECTED;   // no rules file can demote them, no approved scope reaches them
 // What lifts a block here is permission, not a choice: the message names the one command that grants
@@ -475,18 +475,22 @@ function scheduling(tool, input, cwd, sid, off) {
   const read = strings(input);
   const texts = read.values.map((t) => t.trim()).filter(Boolean);
   const carries = !read.whole || [...texts, ...read.keys].some((t) => AUTHORITY_TEXT.test(t));
-  const root = rt.gitToplevel(cwd);
-  if (carries && root) ledger.append(root, 'events', { kind: off ? 'would_block' : 'blocked', tool, scheduled_act: true }, sid);
+  // the refusal never waits on git: each git call takes up to its 3 s timeout, so one is made only
+  // while it still fits the guard's deadline (the config-dir copy of the hashes needs none)
+  const fits = () => DEADLINE - Date.now() > GIT_TIMEOUT_MS;
+  const root = fits() ? rt.gitToplevel(cwd) : null;
+  if (carries && root && fits()) ledger.append(root, 'events', { kind: off ? 'would_block' : 'blocked', tool, scheduled_act: true }, sid);
   if (!carries || off) {
     // What goes into the queue leaves its hashes; with guards turned off by a human, an act too, so
     // the mode hook still refuses it when it comes back. A value short enough to be a person's
     // reply (`yes`, `go on`) is not a prompt anyone schedules.
     // every text that carries an act is hashed, past the cap too: it is the one that must not count when it comes back
     // with guards off nothing is refused, so an input too large to judge is read whole for its acts
-    const all = read.whole ? texts : strings(input, false).values.map((t) => t.trim()).filter(Boolean);
+    const whole = read.whole ? read : strings(input, false);
+    const all = [...whole.values, ...whole.keys].map((t) => t.trim()).filter(Boolean);
     const acts = all.filter((t) => AUTHORITY_TEXT.test(t));
     const hashes = [...new Set([...acts, ...texts.filter((t) => t.length >= SCHEDULED_MIN).slice(0, HASHES_MAX)].map(ledger.promptHash))];
-    if (hashes.length) ledger.recordScheduled(root, { tool, hashes }, sid);
+    if (hashes.length) ledger.recordScheduled(root && fits() ? root : null, { tool, hashes }, sid);
   }
   if (!carries || off) return { allow: true };
   return {
@@ -505,6 +509,7 @@ function scheduling(tool, input, cwd, sid, off) {
 // whole (`TooCostly`), never let through by the host's timeout. Set by main(); tests calling
 // evaluate() directly run with none.
 let DEADLINE = Infinity;
+const GIT_TIMEOUT_MS = 3000;   // the timeout of every git call the hooks make
 class TooCostly extends Error {}
 const inBudget = () => { if (Date.now() > DEADLINE) throw new TooCostly('budget'); };
 // No path past PATH_MAX can be written; its owners are not climbed.
