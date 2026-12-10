@@ -26,11 +26,12 @@ const CLOSED_PHASES = ['DONE', 'ABANDONED'];
 const CONTRACT_TTL_MS = 24 * 3600000;
 
 // The repository's common git dir for `cwd` (worktrees share it), or null outside git. Found once
-// per directory in a hook's run: a command naming many guarded paths asks for each of them.
+// per directory in a hook's run, an answer of none included: a command naming many guarded paths asks
+// for each of them, and a git that does not answer is waited on once.
 const commonDirs = new Map();
 function gitCommonDir(cwd) {
   const key = cwd || process.cwd();
-  if (!commonDirs.has(key)) { const dir = findCommonDir(key); if (dir) commonDirs.set(key, dir); else return null; }
+  if (!commonDirs.has(key)) commonDirs.set(key, findCommonDir(key));
   return commonDirs.get(key);
 }
 
@@ -75,7 +76,8 @@ function read(cwd, kind) {
   const dir = ledgerDir(cwd);
   if (!dir) return [];
   let text;
-  try { text = fs.readFileSync(fileFor(dir, kind), 'utf8'); } catch (e) { return []; }
+  // a ledger is a regular file: anything else (a fifo, a device) is never waited on
+  try { const f = fileFor(dir, kind); if (!fs.statSync(f).isFile()) return []; text = fs.readFileSync(f, 'utf8'); } catch (e) { return []; }
   const out = [];
   for (const line of text.split('\n')) {
     if (!line.trim()) continue;
@@ -513,6 +515,29 @@ function sessionBase(cwd, sid) {
   const e = read(cwd, 'events').find((x) => x && x.kind === 'session_start' && x.session_id === sid && typeof x.head === 'string' && x.head);
   return e && e.inferred !== true && typeof e.base === 'string' && e.base ? e.base : null;
 }
+// G-201, G-202: the fingerprint of a text the agent scheduled, compared with a later prompt; the
+// text itself never enters the ledger. Trimmed, as the mode hook reads a prompt.
+const promptHash = (text) => require('crypto').createHash('sha256').update(String(text).trim()).digest('hex');
+// Recorded in the repository the call was made in, and in the user's config dir: the text can come
+// back in a session whose directory is another repository, or none.
+const scheduledFile = () => path.join(rt.configDir(), 'devanity', 'scheduled.jsonl');
+function recordScheduled(root, rec, sessionId) {
+  if (root) append(root, 'events', { kind: 'scheduled_prompt', ...rec }, sessionId);
+  try {
+    fs.mkdirSync(path.dirname(scheduledFile()), { recursive: true });
+    fs.appendFileSync(scheduledFile(), JSON.stringify({ ts: new Date().toISOString(), session_id: sessionId || null, ...rec }) + '\n');
+  } catch (e) { /* best effort, like every ledger write */ }
+}
+// deferred: the config-dir file is read whole and never pruned; revisit when it passes a few MB.
+function scheduledBy(cwd, text) {
+  const h = promptHash(text);
+  const has = (e) => e && (e.hash === h || (Array.isArray(e.hashes) && e.hashes.includes(h)));
+  if (read(cwd, 'events').some((e) => e.kind === 'scheduled_prompt' && has(e))) return true;
+  try {
+    return fs.readFileSync(scheduledFile(), 'utf8').split('\n').some((l) => { try { return has(JSON.parse(l)); } catch (e) { return false; } });
+  } catch (e) { return false; }
+}
+
 function recordSessionStart(cwd, sid, head, extra = {}) {
   if (!sid || (!head && head !== null) || sessionHead(cwd, sid) || startedUnborn(cwd, sid)) return false;
   return append(cwd, 'events', { kind: 'session_start', head, ...extra }, sid);
@@ -523,7 +548,7 @@ module.exports = {
   sessionHead, sessionBase, recordSessionStart, startedUnborn,
   CONTRACT_PHASES, KINDS,
   DECISION_TTL_MS, append, approval, contracts, decisions, expiredContracts, humanDecisionFor, inForce, isGrant, isTestQuestion,
-  labelOf, optionLabels, ledgerDir,
+  labelOf, optionLabels, ledgerDir, promptHash, recordScheduled, scheduledBy,
   openContract, openContracts, owed, pendingDecisions, prune, read, stats,
 };
 

@@ -284,6 +284,7 @@ module.exports = {
   exitSoon,
   gitToplevel,
   guardsEnforcing,
+  guardsOverride,
   isAutonomous,
   pluginRoot,
   readKernel,

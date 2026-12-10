@@ -60,11 +60,13 @@ As três falhas eram invisíveis na suíte e na CI. Nenhuma custou atenção hum
 
 ## O que o instrumento mediu errado
 
-1. **`human_turn` conta o que não é humano.** As notificações de tarefa em segundo plano e os eventos do GitHub que o host entrega como turno de usuário entram no ledger como `message`. No intervalo dos marcos, 18 `human_turn` correspondem a 6 mensagens digitadas. Os falsos se separam pelo tamanho e pelo envelope, não pelo tipo. Sem corrigir isso, `attention` no `stats` não é a atenção do dev.
-2. **Respostas em texto livre não viram decisão.** O `decide` só grava `by: human` quando a resposta vem como `/devanity decide <id> <opção>`, e o mantenedor respondeu em uma linha ("D1 a, D4 a, D2 a, D3 a"). O ledger mostra 0 decisões no intervalo; a contagem acima é manual. O `allow` também exige a mensagem inteira: uma primeira tentativa, junto com as respostas e sem o glob, não foi registrada, e custou um turno a mais.
-3. **Sem contrato declarado, `cost` e `scope coverage` ficam vazios.** O agente trabalhou com contratos no texto do PR, não com o bloco `devanity-contract:`. O `stats` mostra 0 mudanças fechadas.
+Corrigido depois da primeira versão deste arquivo: dos três problemas que ela atribuía ao plugin, só o primeiro é do plugin. Os outros dois foram uso errado pelo agente.
 
-Os três são defeitos de captura e nenhum muda as contagens acima, que foram tiradas à mão do ledger, do git e das respostas. Mas os três impedem que a próxima medição saia do `stats` sem trabalho manual, que é o que A0.5 prometia.
+1. **`human_turn` conta o que não é humano (defeito do plugin).** As notificações de tarefa em segundo plano e os eventos que o host entrega como turno de usuário entravam no ledger como `message`. No intervalo dos marcos, 18 `human_turn` correspondem a 6 mensagens digitadas. A investigação achou por trás disso dois furos de segurança. O primeiro: um prompt que o próprio agente agenda chega pelo mesmo evento e era tratado como digitado. Uma sonda com `/devanity status` agendado foi executada e registrada como comando humano, então `allow <glob>` agendado daria ao agente permissão concedida por ele mesmo. O segundo: o guard lia o mapa do repositório da sessão, não o do arquivo escrito, e uma escrita em outro repositório passava sem guarda. As decisões G-201, G-202 e G-203 (todas A) fecham os três: agendar um ato de autoridade é bloqueado; um prompt com envelope do host ou com o hash de um texto agendado vira `injected_turn` e não conta como atenção; cada escrita obedece ao mapa do repositório dono do arquivo.
+2. **Respostas em texto livre não viraram decisão (uso errado pelo agente).** O `decide` só grava `by: human` quando a resposta vem como `/devanity decide <id> <opção>`, e o vocabulário do plugin manda o agente imprimir essa linha pronta para colar. O agente escreveu as perguntas dentro de blocos de código, com ids `D1`…`D5` em vez de `G-###`, e não imprimiu as linhas. O plugin não tinha o que ler. Na rodada seguinte, com a gramática certa, as quatro respostas foram registradas.
+3. **Sem contrato declarado, `cost` e `scope coverage` ficaram vazios (uso errado pelo agente).** O agente descreveu os contratos no texto do PR e nunca emitiu o bloco `devanity-contract:` que o plugin lê.
+
+Nenhum dos três muda as contagens acima, que foram tiradas à mão do ledger, do git e das respostas. Com o defeito 1 corrigido e a gramática seguida, a próxima medição pode sair do `stats`, que é o que A0.5 prometia.
 
 ## O que esta linha de base não afirma
 

@@ -314,7 +314,8 @@ describe('manifests', () => {
   test('hooks.json wires the events to existing scripts, shell-neutrally, with a timeout and status message', () => {
     const cfg = JSON.parse(readFileSync(join(hooksDir, 'hooks.json'), 'utf8')).hooks;
     assert.deepEqual(Object.keys(cfg).sort(), ['PreToolUse', 'SessionStart', 'Stop', 'SubagentStart', 'SubagentStop', 'UserPromptSubmit']);
-    assert.equal(cfg.PreToolUse[0].matcher, 'Edit|Write|MultiEdit|NotebookEdit|Bash');
+    // the file tools and Bash, then the scheduling tools (G-201: guard.test.mjs asserts each one is matched)
+    assert.equal(cfg.PreToolUse[0].matcher, 'Edit|Write|MultiEdit|NotebookEdit|Bash|CronCreate|ScheduleWakeup|RemoteTrigger|SendMessage|mcp__.+__(send_later|create_trigger|update_trigger|fire_trigger|send_message)');
     for (const s of ['startup', 'resume', 'clear', 'compact']) assert.ok(cfg.SessionStart[0].matcher.split('|').includes(s), `SessionStart matcher lacks ${s}`);
     for (const [event, groups] of Object.entries(cfg)) {
       for (const group of groups) for (const h of group.hooks) {

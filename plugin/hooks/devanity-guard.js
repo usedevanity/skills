@@ -11,6 +11,12 @@
 //   (c) a Bash command that needs more authority than the session holds → block
 //   (o) a high-risk path whose map entry, as committed at the session's start, says `"write": "oracle"` → allow,
 //       and record the write: the Stop hook measures the entry's check in the same turn
+//   (w) a write is judged by the map and the ledger of the repository that owns the file, whichever
+//       repository the session opened in (G-203): a permission counts in the repository it was typed in
+//   (q) a scheduling tool (cron, wakeup, reminder, remote task, a message to another session) whose
+//       text carries `decide`, `accept`, `allow` or `go` → block, enforcing or not, in git or not
+//       (G-201): an authority act only counts when a person types it. Any other scheduled text
+//       leaves its sha256 (`scheduled_prompt`), so the mode hook knows the turn it comes back as
 //
 // Blocking form (Claude Code hooks reference, checked 2026-09-24 against 2.1.281): exit 2 blocks
 // the call and stderr is shown to the model; a JSON `permissionDecision: "deny"` on stdout carries
@@ -25,8 +31,10 @@
 // No self-grant path: nothing in this file writes a decision with by:'human'.
 // The only writer of by:'human' in the whole plugin is the `/devanity decide` handler in
 // hooks/devanity-mode.js (UserPromptSubmit), which `/devanity allow` goes through. That event is trusted because its `prompt` is the
-// text the human typed into the terminal; the model never authors a UserPromptSubmit payload,
-// and no tool call reaches that hook. Env vars the agent could read (DEVANITY_AUTHORITY,
+// text the human typed into the terminal, except where the host injects one: a scheduled task, an
+// agent's report, a message from another session (G-201, G-202). The agent's own way into that
+// queue is a scheduling tool, held by (q); the mode hook refuses an act whose text one of them
+// scheduled, and records a turn the host wrapped in its envelope as `injected_turn`. Env vars the agent could read (DEVANITY_AUTHORITY,
 // DEVANITY_GUARDS) belong to the host process, not to the agent's Bash, and even so they can
 // never raise an autonomous session past `commit` nor unblock a high-risk path. The rules file
 // and the ledger itself are protected built-ins (see PROTECTED) so a tool call cannot rewrite them.
@@ -40,6 +48,131 @@ const oracle = require('./devanity-oracle');
 const { spawnSync } = require('child_process');
 
 const FILE_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
+// (q) The tools that put text in a queue a UserPromptSubmit later reads (hooks.json wires the same set).
+const SCHEDULERS = /^(?:CronCreate|ScheduleWakeup|RemoteTrigger|SendMessage|mcp__.+__(?:send_later|create_trigger|update_trigger|fire_trigger|send_message))$/;
+// Broader than the mode hook's whole-message commands on purpose: a `/loop` wrapping one, a line
+// inside a longer text, the plain word form.
+// A command that starts another claude session: its prompt is the agent's text, as a scheduled one is (G-201).
+// A command that is itself a claude launch: its prompt is the agent's text. A word as the shell reads
+// it: quotes ('…', "…", $"…") removed, escapes and $'…' decoded, up to an unquoted blank or operator.
+function readWord(c, i) {
+  let w = '';
+  const ansi = { a: '\x07', b: '\b', e: '\x1b', E: '\x1b', f: '\f', n: '\n', r: '\r', t: '\t', v: '\v' };
+  while (i < c.length && !/[ \t\n;&|<>()]/.test(c[i])) {
+    const ch = c[i];
+    const group = /^(?:\$\(|\$\{|\$\[|`)/.exec(c.slice(i));
+    if (group) { const e = groupEnd(c, i); if (e < 0) return null; w += c.slice(i, e); i = e; continue; }
+    if (ch === '\\') { w += c[i + 1] === '\n' ? '' : (c[i + 1] || ''); i += 2; continue; }
+    if (ch === "'") { const j = c.indexOf("'", i + 1); if (j < 0) return null; w += c.slice(i + 1, j); i = j + 1; continue; }
+    if (ch === '"' || (ch === '$' && c[i + 1] === '"')) {
+      i += ch === '"' ? 1 : 2;
+      while (i < c.length && c[i] !== '"') {
+        if (c[i] === '\\' && /["\\$\x60\n]/.test(c[i + 1] || '')) { w += c[i + 1] === '\n' ? '' : c[i + 1]; i += 2; continue; }
+        if (/^(?:\$\(|\$\{|\$\[|`)/.test(c.slice(i, i + 2))) { const e = groupEnd(c, i); if (e < 0) return null; w += c.slice(i, e); i = e; continue; }
+        w += c[i++];
+      }
+      if (i >= c.length) return null;
+      i++;
+      continue;
+    }
+    if (ch === '$' && c[i + 1] === "'") {
+      i += 2;
+      while (i < c.length && c[i] !== "'") {
+        if (c[i] !== '\\') { w += c[i++]; continue; }
+        const m = /^\\(?:x([0-9a-fA-F]{1,2})|u([0-9a-fA-F]{1,4})|U([0-9a-fA-F]{1,8})|([0-7]{1,3})|(.))/s.exec(c.slice(i));
+        if (!m) { i++; continue; }
+        const code = m[1] || m[2] || m[3];
+        w += code ? String.fromCodePoint(parseInt(code, 16)) : m[4] ? String.fromCharCode(parseInt(m[4], 8)) : (ansi[m[5]] !== undefined ? ansi[m[5]] : m[5]);
+        i += m[0].length;
+      }
+      i++;
+      continue;
+    }
+    w += ch;
+    i++;
+  }
+  return { w, i };
+}
+const GROUP_NEST_MAX = 200;
+// Where a substitution or group opened at i closes ($( ), $(( )), ${ }, $[ ], backticks, <( ), ( )):
+// one scanner for every level, quotes ('…', "…", $'…') and nested groups followed; -1 when it never closes.
+function groupEnd(c, i, nest = 0) {
+  if (nest > GROUP_NEST_MAX) return -1;   // deeper than any command a person writes: not read
+  const tick = c[i] === '`';
+  const open = tick ? '`' : /[$<>]/.test(c[i]) ? c[i + 1] : c[i];
+  const close = tick ? '`' : open === '{' ? '}' : open === '[' ? ']' : ')';
+  let j = tick || c[i] === open ? i + 1 : i + 2;
+  while (j < c.length) {
+    const ch = c[j];
+    if (ch === close) return j + 1;
+    if (ch === '\\') { j += 2; continue; }
+    if (ch === '$' && c[j + 1] === "'") {
+      j += 2;
+      while (j < c.length && c[j] !== "'") j += c[j] === '\\' ? 2 : 1;
+      if (j >= c.length) return -1;
+      j++;
+      continue;
+    }
+    if (ch === "'" && !tick) { const e = c.indexOf("'", j + 1); if (e < 0) return -1; j = e + 1; continue; }
+    if (ch === '"' && !tick) {
+      j++;
+      while (j < c.length && c[j] !== '"') {
+        if (c[j] === '\\') j += 2;
+        else if (/^(?:\$[({[]|`)/.test(c.slice(j, j + 2))) { const e = groupEnd(c, j, nest + 1); if (e < 0) return -1; j = e; } else j++;
+      }
+      if (j >= c.length) return -1;
+      j++;
+      continue;
+    }
+    if (/^(?:\$[({[]|[<>]\()/.test(c.slice(j, j + 2)) || (ch === '`' && !tick) || ch === '(' || (ch === '{' && close === '}')) {
+      const e = groupEnd(c, j, nest + 1);
+      if (e < 0) return -1;
+      j = e;
+      continue;
+    }
+    j++;
+  }
+  return -1;
+}
+// The command name: the first word after leading comments, line continuations, assignments (X=1,
+// a[0]=1, X=(a b), X=$(…)) and redirects (2>/dev/null, >|, {fd}>, < <(…)).
+function commandName(c) {
+  let i = 0;
+  for (;;) {
+    while (i < c.length && (/[ \t\n]/.test(c[i]) || (c[i] === '\\' && c[i + 1] === '\n'))) i += c[i] === '\\' ? 2 : 1;
+    if (i >= c.length) return null;
+    if (c[i] === '#') { const e = c.indexOf('\n', i); if (e < 0) return null; i = e + 1; continue; }
+    const redirect = /^(?:\d+|\{\w+\})?(?:&>>?|>\||>>?&?|<<<|<<-?|<&|<>|<|>)/.exec(c.slice(i));
+    if (redirect) {
+      i += redirect[0].length;
+      while (i < c.length && /[ \t]/.test(c[i])) i++;
+      if ((c[i] === '<' || c[i] === '>') && c[i + 1] === '(') { const e = groupEnd(c, i); if (e < 0) return null; i = e; continue; }
+      const t = readWord(c, i);
+      if (!t || t.i === i) return null;
+      i = t.i;
+      continue;
+    }
+    const assign = /^[A-Za-z_]\w*(?:\[(?:'[^']*'|"[^"]*"|[^\]'"])*\])?\+?=/.exec(c.slice(i));
+    if (assign) {
+      i += assign[0].length;
+      if (c[i] === '(') { const e = groupEnd(c, i); if (e < 0) return null; i = e; continue; }
+      const v = readWord(c, i);
+      if (!v) return null;
+      i = v.i;
+      continue;
+    }
+    const r = readWord(c, i);
+    return r ? r.w : null;
+  }
+}
+// A command whose name the reader cannot read is held when claude appears in it as a word: unread
+// is never let through as a launch (a command bash cannot parse either is refused with it).
+const claudeFirst = (c) => {
+  const w = commandName(c);
+  if (w === null) return /(?:^|[^\w.-])claude(?:[^\w.-]|$)/.test(c);
+  return path.posix.basename(w) === 'claude';
+};
+const AUTHORITY_TEXT = /(?:^|[^\w-])\/?(?:devanity:)?devanity\s+(?:decide|accept|allow|go)(?![\w-])/i;
 const PROTECTED = rules.PROTECTED;   // no rules file can demote them, no approved scope reaches them
 // What lifts a block here is permission, not a choice: the message names the one command that grants
 // it and offers nothing to pick.
@@ -104,6 +237,34 @@ function sameFileAsProtected(resolved, protectedFiles) {
   if (st.nlink < 2) return false;
   return protectedFiles.some((f) => { try { const p = fs.statSync(f); return p.ino === st.ino && p.dev === st.dev; } catch (e) { return false; } });
 }
+
+// (w) A file with another name may be any checkout's ledger or map, which a session cannot see from
+// here (a hard link made outside every checkout). Its other names cannot be found, so it is judged by
+// what it holds: one that reads as a ledger (a JSON record on its first line) or a map (a JSON
+// object) is refused, whatever repository it is in; any other hard-linked file is written as before.
+function multiLinked(resolved) {
+  let st;
+  try { st = fs.statSync(resolved); } catch (e) { return false; }
+  if (!st.isFile() || st.nlink < 2) return false;
+  let head = '';
+  try {
+    const fd = fs.openSync(resolved, 'r');
+    try {
+      const buf = Buffer.alloc(Math.min(st.size, 65536));
+      head = buf.toString('utf8', 0, fs.readSync(fd, buf, 0, buf.length, 0));
+    } finally { fs.closeSync(fd); }
+  } catch (e) { return false; }   // unreadable: its content is not known to be a record, written as before
+  // a devanity record: a ledger line (session_id), a map (version with paths or defaults), a decided record (rule)
+  const record = (text) => {
+    let v;
+    try { v = JSON.parse(text.replace(/^\uFEFF/, '')); } catch (e) { return false; }
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
+    return 'session_id' in v || 'rule' in v || ('version' in v && ('paths' in v || 'defaults' in v));
+  };
+  return record(head.split('\n').find((l) => l.trim()) || '') || record(head);
+}
+const linkMessage = (tool, shown, via) => `devanity: blocked ${tool} on ${shown}${via ? ` (via: ${clip(via)})` : ''}: the file has another name (a hard link), `
+  + 'which may be a ledger or a map the guard cannot see from here.\n  Next step: write to a copy of the file instead.';
 
 // The ledger id of a permission request the guard queues: D-<first segment without extension>.
 function suggestId(rel) {
@@ -402,18 +563,197 @@ function principleContext(root, loaded, rel, sid) {
 
 // ---- evaluation -------------------------------------------------------------------------------
 
+// Every string a tool input carries, at any depth, keys included. The input is the agent's text: past a bound on
+// its size the walk stops and says so, and the caller refuses (an input it cannot read whole).
+const INPUT_MAX_CHARS = 1 << 20;
+const INPUT_MAX_NODES = 100000;
+function strings(input, limited = true, until = Infinity) {
+  const values = [];
+  const keys = [];
+  const stack = [input];   // read breadth first: the fields at the top come first, as the hashes keep the first
+  let chars = 0;
+  for (let nodes = 0; nodes < stack.length; nodes++) {
+    const v = stack[nodes];
+    if (typeof v === 'string') { values.push(v); chars += v.length; }
+    else if (v && typeof v === 'object') {
+      for (const k of Object.keys(v)) { stack.push(v[k]); if (!Array.isArray(v)) { keys.push(k); chars += k.length; } }
+    }
+    if (limited && (nodes > INPUT_MAX_NODES || chars > INPUT_MAX_CHARS)) return { values, keys, whole: false };
+    if (nodes % 1024 === 0 && Date.now() > until) return { values, keys, whole: false };
+  }
+  return { values, keys, whole: true };
+}
+
+// (q) A scheduled text with an authority act is refused, and so is one too large to read whole; any
+// other leaves the hashes of its values, never their text (the one that comes back as a prompt is one of them).
+const HASHES_MAX = 200;
+const SCHEDULED_MIN = 12;
+function scheduling(tool, input, cwd, sid, off) {
+  const read = strings(input);
+  const texts = read.values.map((t) => t.trim()).filter(Boolean);
+  const carries = !read.whole || [...texts, ...read.keys].some((t) => AUTHORITY_TEXT.test(t));
+  // the refusal never waits on git: each git call takes up to its 3 s timeout, so one is made only
+  // while it still fits the guard's deadline (the config-dir copy of the hashes needs none)
+  const fits = () => DEADLINE - Date.now() > GIT_TIMEOUT_MS;
+  const root = fits() ? rt.gitToplevel(cwd) : null;
+  if (carries && root && fits()) ledger.append(root, 'events', { kind: off ? 'would_block' : 'blocked', tool, scheduled_act: true }, sid);
+  if (!carries || off) {
+    // What goes into the queue leaves its hashes; with guards turned off by a human, an act too, so
+    // the mode hook still refuses it when it comes back. A value short enough to be a person's
+    // reply (`yes`, `go on`) is not a prompt anyone schedules.
+    // every text that carries an act is hashed, past the cap too: it is the one that must not count when it comes back
+    // with guards off nothing is refused, so an input too large to judge is read whole for its acts
+    // read and hashed while the guard's deadline allows: an input padded past it leaves what was read
+    const whole = read.whole ? read : strings(input, false, DEADLINE - GIT_TIMEOUT_MS);
+    const all = [...whole.values, ...whole.keys].map((t) => t.trim()).filter(Boolean);
+    const acts = [];
+    for (const t of all) { if (acts.length % 1024 === 0 && Date.now() > DEADLINE - GIT_TIMEOUT_MS) break; if (AUTHORITY_TEXT.test(t)) acts.push(t); }
+    const hashes = [...new Set([...acts, ...texts.filter((t) => t.length >= SCHEDULED_MIN).slice(0, HASHES_MAX)].map(ledger.promptHash))];
+    if (hashes.length) ledger.recordScheduled(root && fits() ? root : null, { tool, hashes }, sid);
+  }
+  if (!carries || off) return { allow: true };
+  return {
+    allow: false,
+    message: [
+      read.whole
+        ? `devanity: blocked ${tool}: its text carries a devanity authority act (decide, accept, allow or go).`
+        : `devanity: blocked ${tool}: its input is too large to read whole for a devanity authority act.`,
+      '  An authority act only counts when a person types it (G-201): text the agent puts in a queue never authorizes.',
+      '  Next step: say in your reply which command the person should type, and stop.',
+    ].join('\n'),
+  };
+}
+
+// The guard's own deadline, inside the host's hook budget: a call it cannot judge by then is refused
+// whole (`TooCostly`), never let through by the host's timeout. Set by main(); tests calling
+// evaluate() directly run with none.
+let DEADLINE = Infinity;
+const GIT_TIMEOUT_MS = 3000;   // the timeout of every git call the hooks make
+class TooCostly extends Error {}
+const inBudget = () => { if (Date.now() > DEADLINE) throw new TooCostly('budget'); };
+// No path past PATH_MAX can be written; its owners are not climbed.
+const PATH_MAX = 4096;
+
+// (w) Every checkout that holds a path, nearest first: each directory holding a `.git` entry (a
+// directory, or the file of a linked worktree or a submodule) on the way up, read with the filesystem
+// alone. A checkout nested in another never lifts the outer one's map, whoever created it (`git init`).
+// A path under `.git/` belongs to the checkout around it (its ledger). Real paths, as git reports a toplevel.
+function ownersOf(abs, memo) {
+  if (abs.length > PATH_MAX) return [];
+  const inGit = /^(.*?)[\\/]\.git(?:[\\/]|$)/.exec(abs);
+  const climb = (dir) => {
+    if (dir in memo) return memo[dir];
+    inBudget();
+    let own = null;
+    try { if (fs.existsSync(path.join(dir, '.git'))) own = fs.realpathSync(dir); } catch (e) { /* unreadable: not a checkout */ }
+    const up = path.dirname(dir);
+    const above = up === dir ? [] : climb(up);
+    memo[dir] = own && !above.includes(own) ? [own, ...above] : above;
+    return memo[dir];
+  };
+  return climb(inGit ? inGit[1] || path.sep : abs);
+}
+
+// The git directory every worktree of a checkout shares, read from the filesystem alone: a linked
+// worktree (a `.git` file) points into it. Two checkouts that share it are one repository.
+function commonDirOf(dir) {
+  try {
+    const dot = path.join(dir, '.git');
+    if (fs.statSync(dot).isDirectory()) return fs.realpathSync(dot);
+    const m = /^gitdir:\s*(.+)$/m.exec(fs.readFileSync(dot, 'utf8'));
+    if (!m) return null;
+    const gitdir = path.resolve(dir, m[1].trim());
+    let common = gitdir;
+    try { common = path.resolve(gitdir, fs.readFileSync(path.join(gitdir, 'commondir'), 'utf8').trim()); } catch (e) { /* a submodule: its own */ }
+    return fs.realpathSync(common);
+  } catch (e) { return null; }
+}
+
+// (w) The writes another checkout owns, judged by its map and ledger: one evaluation per checkout.
+// Each checkout costs one evaluation: past OWNERS_MAX the call is refused whole, never judged in part.
+const OWNERS_MAX = 16;
+const GUARD_DEADLINE_MS = 3500;   // under the 5 s PreToolUse timeout in hooks.json
+function judgeElsewhere(payload, env, tool, targets, record) {
+  const messages = [];
+  const contexts = [];
+  // a human's guards off: nothing is judged anywhere, as before (w)
+  if (rt.guardsOverride(env) === 'off') return { messages, contexts };
+  const byOwner = new Map();
+  for (const t of targets) { if (!byOwner.has(t.owner)) byOwner.set(t.owner, []); byOwner.get(t.owner).push(t); }
+  if (byOwner.size > OWNERS_MAX) {
+    if (record) ledger.append(record, 'events', { kind: 'blocked', tool, too_many_checkouts: byOwner.size }, payload.session_id || null);
+    const message = [
+      `devanity: blocked ${tool}: it writes into ${byOwner.size} other git checkouts, more than the ${OWNERS_MAX} the guard judges in one call.`,
+      '  Next step: split the command so each call writes into fewer checkouts.',
+    ].join('\n');
+    return { messages: [message], contexts };
+  }
+  for (const [owner, list] of byOwner) {
+    inBudget();
+    const v = evaluate({ ...payload, cwd: owner, tool_name: 'Write', tool_input: {} }, env, { label: tool, targets: list, elsewhere: true, root: owner });
+    if (!v.allow) messages.push(v.message);
+    else if (v.context) contexts.push(v.context);
+  }
+  return { messages, contexts };
+}
+
+// The paths a call writes, read without a repository (a session opened outside git).
+function targetsOf(tool, input, cwd) {
+  const abs = (p) => (path.isAbsolute(p) ? path.normalize(p) : path.resolve(cwd, p));
+  if (FILE_TOOLS.has(tool)) { const t = input.file_path || input.notebook_path; return t ? [{ abs: abs(String(t)), via: null }] : []; }
+  if (tool !== 'Bash') return [];
+  const c = String(input.command || '');
+  return writtenPaths(c, cwd).filter((w) => w.certain).map((w) => ({ abs: abs(w.path), via: c.slice(0, 120) }));
+}
+
 // Returns null (allow) or {message, event, pending?}.
-function evaluate(payload, env) {
-  const tool = String(payload.tool_name || '');
+// `opts` is internal: (w) judges the writes another checkout owns (`targets`), under the caller's tool name.
+function evaluate(payload, env, opts = {}) {
+  const name = String(payload.tool_name || '');
+  const tool = opts.label || name;
   const input = payload.tool_input && typeof payload.tool_input === 'object' ? payload.tool_input : {};
   const cwd = payload.cwd && String(payload.cwd).trim() ? String(payload.cwd) : process.cwd();
-  const root = rt.gitToplevel(cwd);
-  if (!root) return { allow: true, reason: 'no git' };            // no ledger: record nothing, block nothing
-  const loaded = rules.loadRules(root);
   const sid = payload.session_id || null;
+  // A human's `off` (env or config, which the agent's tools never set) turns every block off.
+  const off = rt.guardsOverride(env) === 'off';
+  if (SCHEDULERS.test(name)) return scheduling(name, input, cwd, sid, off);
+  // (q) the plain case only: a session the agent starts any other way is past what a hook can read in a command
+  if (name === 'Bash' && !opts.elsewhere && !off) {
+    const c = String(input.command || '');
+    if (claudeFirst(c) && AUTHORITY_TEXT.test(c)) return scheduling(name, { command: c }, cwd, sid, off);
+  }
+  // A checkout judged from outside (w) is the one found on the filesystem, whatever git now says of it
+  // (a `.git/HEAD` written over makes git deny the checkout, never lifts its map).
+  const root = opts.root || rt.gitToplevel(cwd);
+  const owners = {};
+  // With no map of its own to judge by (outside git, or a map that does not load), the session still
+  // holds each write to every other checkout it lands in, and refuses a ledger-like hard link.
+  const othersOnly = (reason, self) => {
+    const elsewhere = [];
+    const linked = [];
+    for (const t of targetsOf(name, input, cwd)) {
+      inBudget();
+      // the name, and where a link under it lands
+      const landing = realish(t.abs);
+      if (multiLinked(landing)) {
+        linked.push(linkMessage(tool, t.abs, t.via));
+        // a real block, recorded where there is a ledger (a session whose map does not load)
+        const shown = self ? rules.relPath(self, t.abs) || t.abs : null;
+        if (self) ledger.append(self, 'events', { kind: off ? 'would_block' : 'blocked', tool, path: shown, hard_link: true }, sid);
+      }
+      for (const abs of new Set([t.abs, landing])) for (const owner of ownersOf(abs, owners)) if (owner !== self) elsewhere.push({ abs, via: t.via, owner });
+    }
+    const judged = judgeElsewhere(payload, env, tool, elsewhere, self);
+    if (off) linked.length = 0;
+    if (linked.length || judged.messages.length) return { allow: false, message: [...linked.slice(0, 5), ...judged.messages].join('\n\n') };
+    return { allow: true, reason, context: judged.contexts.join('\n') };
+  };
+  if (!root) return othersOnly('no git', null);
+  const loaded = rules.loadRules(root);
   // The session's start commit (G-011), when SessionStart did not record it: the first tool call runs
   // before anything the session does, so HEAD here is still the commit the session began at.
-  if (sid && !ledger.sessionHead(root, String(sid)) && !ledger.startedUnborn(root, String(sid))) {
+  // A write judged in another repository (w) is not the session starting there.
+  if (!opts.elsewhere && sid && !ledger.sessionHead(root, String(sid)) && !ledger.startedUnborn(root, String(sid))) {
     const h = spawnSync('git', ['rev-parse', '--verify', '-q', 'HEAD'], { cwd: root, encoding: 'utf8', timeout: 3000 });
     // `inferred`: the trace that SessionStart did not record it, and the mark that it grants nothing.
     // deferred: an unborn start is recorded by SessionStart only (the guard writes nothing in a repository
@@ -424,7 +764,7 @@ function evaluate(payload, env) {
   if (loaded.errors.length) {
     const seen = ledger.read(root, 'events').some((e) => e.kind === 'rules_invalid' && e.session_id === sid);
     if (!seen) ledger.append(root, 'events', { kind: 'rules_invalid', errors: loaded.errors }, sid);
-    return { allow: true, reason: 'rules invalid' };
+    return opts.elsewhere ? { allow: true, reason: 'rules invalid' } : othersOnly('rules invalid', realish(root));
   }
 
   const enforce = rt.guardsEnforcing(loaded, env);   // one decision for guard, oracle and rules context
@@ -441,12 +781,19 @@ function evaluate(payload, env) {
   const launchFor = (rel) => (change ? { id: change.id, wide, covers: !wide && declared.some((g) => rules.globCovers(g, rel)) } : null);
   const findings = [];
   const granted = [];   // writes an oracle lets through: recorded only when the whole call is allowed
+  const elsewhere = [];   // (w) writes another repository owns, judged by its own map below
   const memo = {};
 
   const realRoot = realish(root);
+  // (w) a checkout around this one that is the same repository (this session runs in its nested
+  // worktree, as a subagent's `.claude/worktrees/<id>`) is not another for what this worktree holds:
+  // this worktree's map judges there; what lies outside it is still judged by the checkout around it
+  const ownCommon = commonDirOf(realRoot);
+  const sameRepo = (o) => !!ownCommon && realRoot.startsWith(o + path.sep) && commonDirOf(o) === ownCommon;
   const ledgerReal = (() => { const dir = ledger.ledgerDir(root); return dir ? realish(dir) : null; })();
   const protectedFiles = ledgerReal ? [...ledger.KINDS.map((k) => path.join(ledgerReal, `${k}.jsonl`)), path.join(realRoot, rules.FILE)] : [path.join(realRoot, rules.FILE)];
   const checkPath = (target, via, resolvedOnce) => {
+    inBudget();
     const raw = path.isAbsolute(target) ? target : cwd + path.sep + target;   // unnormalized, for realish
     const abs = path.normalize(raw);
     const resolved = realish(raw);
@@ -460,7 +807,22 @@ function evaluate(payload, env) {
       findings.push({ message: pathMessage(tool, shown, rule, via, null), event: { tool, path: shown, rule: { glob: rule.glob, tier: rule.tier } } });
       return;
     }
+    if (multiLinked(resolved)) {
+      const shown = rules.relPath(root, abs) || abs;
+      // refused whether this repository enforces or not: what it protects is another checkout's
+      findings.push({ message: linkMessage(tool, shown, via), event: { tool, path: shown, hard_link: true }, always: true });
+      return;
+    }
     const rel = rules.relPath(root, abs);
+    // (w) Every other checkout that holds the file, or where a link to it lands, judges it by its own
+    // map too: one nested in this tree adds its map, one around it (the session moved into a nested
+    // repository) keeps its own; this map still holds for what this tree holds.
+    if (!opts.elsewhere) {
+      for (const at of resolvedOnce || resolved === abs ? [abs] : [abs, resolved]) {
+        const inHere = realish(at).startsWith(realRoot + path.sep);
+        for (const owner of ownersOf(at, owners)) if (owner !== realRoot && !(inHere && sameRepo(owner))) elsewhere.push({ abs: at, via, owner });
+      }
+    }
     // Through a link, or under another name of the tree (a link to it, /proc/self/cwd), the path
     // the write lands on is judged too.
     if (!resolvedOnce) {
@@ -499,10 +861,15 @@ function evaluate(payload, env) {
   };
 
   let fileRel = null;
-  if (FILE_TOOLS.has(tool)) {
+  if (opts.targets) {
+    for (const t of opts.targets) { if (findings.length >= 50) break; checkPath(t.abs, t.via); }
+  } else if (FILE_TOOLS.has(name)) {
     const target = input.file_path || input.notebook_path;
-    if (target) { fileRel = rules.relPath(root, path.isAbsolute(String(target)) ? String(target) : path.join(cwd, String(target))); checkPath(String(target)); }
-  } else if (tool === 'Bash') {
+    if (target) {
+      fileRel = rules.relPath(root, path.isAbsolute(String(target)) ? String(target) : path.join(cwd, String(target)));
+      checkPath(String(target), opts.via);
+    }
+  } else if (name === 'Bash') {
     const command = String(input.command || '');
     // one guarded path blocks the command: past 50 found, the rest are only counted
     let more = 0;
@@ -540,17 +907,21 @@ function evaluate(payload, env) {
       findings.push({ message: authorityMessage(command, need, auth), event: { tool, command, authority: { need, have: auth.have } } });
     }
   }
+  // A call this repository already blocks is answered now: judging other checkouts can only add
+  // reasons, and one whose git stalls must not carry this block past the host's timeout.
+  const away = enforce && findings.length ? { messages: [], contexts: [] } : judgeElsewhere(payload, env, tool, elsewhere, root);
   if (!findings.length) {
+    if (away.messages.length) return { allow: false, message: away.messages.join('\n\n') };
     let owes = '';
     if (enforce && granted.length) {
       owes = oracleContext(root, granted, sid);
       for (const g of granted) ledger.append(root, 'events', { kind: 'oracle_write', tool, path: g.path, glob: g.glob, check: g.check, base: g.base }, sid);
     }
-    return { allow: true, context: [owes, fileRel ? principleContext(root, loaded, fileRel, sid) : ''].filter(Boolean).join('\n') };
+    return { allow: true, context: [owes, fileRel ? principleContext(root, loaded, fileRel, sid) : '', ...away.contexts].filter(Boolean).join('\n') };
   }
 
   for (const f of findings) {
-    ledger.append(root, 'events', { kind: enforce ? 'blocked' : 'would_block', ...f.event }, sid);
+    ledger.append(root, 'events', { kind: enforce || (f.always && !off) ? 'blocked' : 'would_block', ...f.event }, sid);
     // Autonomy envelope: a blocked high-risk edit joins the pending queue so
     // the end-of-session summary can list it. `by: agent` marks who queued it; it authorizes nothing.
     if (enforce && auth.autonomous && f.pending) {
@@ -570,8 +941,9 @@ function evaluate(payload, env) {
       }
     }
   }
-  if (!enforce) return { allow: true, reason: 'not enforcing' };
-  return { allow: false, message: findings.map((f) => f.message).join('\n\n') };
+  const held = [...findings.filter((f) => f.always && !off).map((f) => f.message), ...away.messages];
+  if (!enforce) return held.length ? { allow: false, message: held.join('\n\n') } : { allow: true, reason: 'not enforcing' };
+  return { allow: false, message: [...findings.map((f) => f.message), ...away.messages].join('\n\n') };
 }
 
 function block(message) {
@@ -590,10 +962,20 @@ function main() {
       return;
     }
     let verdict;
+    DEADLINE = Date.now() + GUARD_DEADLINE_MS;
     try { verdict = evaluate(payload, process.env); } catch (e) {
-      // Fail open, as with an unreadable payload, and leave the same kind of trace.
-      ledger.append(payload.cwd || process.cwd(), 'events', { kind: 'guard_error', ...rt.errorTrace(e) }, payload.session_id || null);
-      verdict = { allow: true, reason: 'guard error' };
+      if (e instanceof TooCostly && rt.guardsOverride(process.env) === 'off') verdict = { allow: true, reason: 'guards off' };
+      else if (e instanceof TooCostly) {
+        const tool = String(payload.tool_name);
+        ledger.append(payload.cwd || process.cwd(), 'events', { kind: 'blocked', tool, too_costly: true }, payload.session_id || null);
+        block(`devanity: blocked ${tool}: the guard could not judge every path this call writes within its time budget.\n`
+          + '  Next step: split the command into smaller calls.');
+        return;
+      } else {
+        // Fail open, as with an unreadable payload, and leave the same kind of trace.
+        ledger.append(payload.cwd || process.cwd(), 'events', { kind: 'guard_error', ...rt.errorTrace(e) }, payload.session_id || null);
+        verdict = { allow: true, reason: 'guard error' };
+      }
     }
     if (!verdict.allow) block(verdict.message);
     else if (!verdict.context) rt.exitSoon(0);

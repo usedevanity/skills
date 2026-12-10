@@ -4,11 +4,12 @@
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync, symlinkSync, linkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
+import { createHash } from 'node:crypto';
 
 const require = createRequire(import.meta.url);
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -788,5 +789,434 @@ describe('guardrail 12: no self-grant path (j)', () => {
     assert.equal(lastAuthority(d).have, 'commit');
     // authority never substitutes for a human decision on a path
     assertBlocked(await run(GUARD, { input: edit(d, 'billing/x.py'), cwd: d, env: baseEnv({ DEVANITY_AUTHORITY: 'deploy' }) }), '/devanity allow billing/**');
+  });
+});
+
+// G-203: a write obeys the map of the repository that owns the file, whichever repository the session opened in.
+describe('guard: the written file\'s repository (G-203)', () => {
+  const editAt = (cwd, file) => JSON.stringify({ hook_event_name: 'PreToolUse', session_id: sid, cwd, tool_name: 'Edit', tool_input: { file_path: file, old_string: 'a', new_string: 'b' } });
+
+  test('a write into another repository is judged by that repository\'s map, by file tool and by shell', async () => {
+    const session = repo();
+    const other = repo();
+    assertBlocked(await run(GUARD, { input: editAt(session, join(other, 'billing', 'x.py')), cwd: session }), 'billing/x.py', '/devanity allow billing/**');
+    assertBlocked(await run(GUARD, { input: bash(session, `echo b > ${join(other, 'billing', 'x.py')}`), cwd: session }), 'billing/x.py');
+    assert.ok(events(other).some((e) => e.kind === 'blocked' && e.path === 'billing/x.py'), 'the block is recorded where the map lives');
+    assertAllowed(await run(GUARD, { input: editAt(session, join(other, 'src', 'x.py')), cwd: session }));
+  });
+
+  test('a session outside git is still held to the map of the repository it writes into', async () => {
+    const outside = freshDir('nogit');
+    const other = repo();
+    assertBlocked(await run(GUARD, { input: editAt(outside, join(other, 'billing', 'x.py')), cwd: outside }), '/devanity allow billing/**');
+  });
+
+  test('a repository without a map is not blocked', async () => {
+    const session = repo();
+    const bare = repo({ rules: null });
+    assertAllowed(await run(GUARD, { input: editAt(session, join(bare, 'billing', 'x.py')), cwd: session }));
+  });
+
+  test('a repository nested in this tree adds its map, never lifts this one', async () => {
+    const d = repo();
+    spawnSync('git', ['init', '-q', 'billing'], { cwd: d });
+    assertBlocked(await run(GUARD, { input: edit(d, 'billing/x.py'), cwd: d }), '/devanity allow billing/**');
+    assertBlocked(await run(GUARD, { input: bash(d, 'echo b > billing/x.py'), cwd: d }), 'billing/x.py');
+  });
+
+  test('a link in this tree that lands in another repository is judged there too', async () => {
+    const session = repo();
+    const other = repo();
+    symlinkSync(join(other, 'billing', 'x.py'), join(session, 'src', 'link.py'));
+    assertBlocked(await run(GUARD, { input: edit(session, 'src/link.py'), cwd: session }), '/devanity allow billing/**');
+    assertBlocked(await run(GUARD, { input: bash(session, 'echo b > src/link.py'), cwd: session }), 'billing/x.py');
+  });
+
+  test('a command naming thousands of directories stays inside the hook budget', async () => {
+    const session = repo();
+    const many = freshDir('many');
+    const parts = [];
+    for (let i = 0; i < 2000; i++) { mkdirSync(join(many, `d${i}`)); parts.push(`echo x > ${join(many, `d${i}`, 'f')}`); }
+    parts.push('echo x > billing/x.py');
+    const r = await run(GUARD, { input: bash(session, parts.join(' && ')), cwd: session, timeoutMs: HOOK_BUDGET_MS + 2000 });
+    assertBlocked(r, 'billing/x.py');
+    assert.ok(r.ms < HOOK_BUDGET_MS, `took ${r.ms} ms`);
+  });
+
+  test('a session outside git that writes through a link is judged where the link lands', async () => {
+    const outside = freshDir('nogit');
+    const other = repo();
+    symlinkSync(join(other, 'billing', 'x.py'), join(outside, 'flink.py'));
+    assertBlocked(await run(GUARD, { input: editAt(outside, join(outside, 'flink.py')), cwd: outside }), '/devanity allow billing/**');
+    assertBlocked(await run(GUARD, { input: bash(outside, 'echo x > flink.py'), cwd: outside }), 'billing/x.py');
+  });
+
+  test('a call writing into more checkouts than the guard judges is refused whole, inside the budget', async () => {
+    const d = repo();
+    const parts = [];
+    for (let i = 0; i < 2000; i++) { mkdirSync(join(d, 'src', `c${i}`, '.git'), { recursive: true }); parts.push(`echo x > src/c${i}/f`); }
+    let r = await run(GUARD, { input: bash(d, parts.join(' && ')), cwd: d, timeoutMs: HOOK_BUDGET_MS + 2000 });
+    assertBlocked(r, 'other git checkouts');
+    assert.ok(r.ms < HOOK_BUDGET_MS, `took ${r.ms} ms`);
+    // with a write this repository blocks, that block is the answer, as fast
+    parts.push('echo x > billing/x.py');
+    r = await run(GUARD, { input: bash(d, parts.join(' && ')), cwd: d, timeoutMs: HOOK_BUDGET_MS + 2000 });
+    assertBlocked(r, 'billing/x.py');
+    assert.ok(r.ms < HOOK_BUDGET_MS, `took ${r.ms} ms`);
+  });
+
+  test('a session that moved into a nested repository is still held to the map around it', async () => {
+    const d = repo();
+    spawnSync('git', ['init', '-q', 'billing'], { cwd: d });
+    const inner = join(d, 'billing');
+    assertBlocked(await run(GUARD, { input: editAt(inner, join(inner, 'x.py')), cwd: inner }), 'billing/x.py');
+    assertBlocked(await run(GUARD, { input: bash(inner, 'echo b > x.py'), cwd: inner }), 'billing/x.py');
+  });
+
+  test('a repository created inside another one never lifts that one\'s map', async () => {
+    const session = repo();
+    const other = repo();
+    spawnSync('git', ['init', '-q', join(other, 'billing')]);
+    assertBlocked(await run(GUARD, { input: bash(session, `echo x > ${join(other, 'billing', 'x.py')}`), cwd: session }), 'billing/x.py');
+    assertBlocked(await run(GUARD, { input: editAt(session, join(other, 'billing', 'x.py')), cwd: session }), '/devanity allow billing/**');
+  });
+
+  test('more nested checkouts than the guard judges refuse the call, never drop the outer map', async () => {
+    const d = repo();
+    let inner = d;
+    for (let i = 0; i < 17; i++) { inner = join(inner, `n${i}`); mkdirSync(inner); spawnSync('git', ['init', '-q'], { cwd: inner }); }
+    assertBlocked(await run(GUARD, { input: editAt(inner, join(inner, 'x.py')), cwd: inner }), 'other git checkouts');
+  });
+
+  test('a command of very deep paths is refused inside the budget, never let through by the host\'s timeout', async () => {
+    const d = repo();
+    const parts = [];
+    for (let i = 0; i < 200; i++) parts.push(`echo x > q${i}/${'a/'.repeat(2000)}f`);
+    parts.push('echo x > billing/x.py');
+    const r = await run(GUARD, { input: bash(d, parts.join(' && ')), cwd: d, timeoutMs: HOOK_BUDGET_MS + 3000 });
+    assert.equal(r.code, 2, r.stderr);
+    assert.ok(r.ms < HOOK_BUDGET_MS, `took ${r.ms} ms`);
+  });
+
+  test('a hard link made outside every checkout cannot reach another checkout\'s ledger', async () => {
+    const session = repo();
+    const other = repo();
+    await run(MODE, { input: prompt(other, '/devanity status'), cwd: other });   // the other ledger exists
+    const outside = freshDir('nogit');
+    linkSync(join(ledger.ledgerDir(other), 'events.jsonl'), join(outside, 'h'));
+    assertBlocked(await run(GUARD, { input: bash(session, `echo x >> ${join(outside, 'h')}`), cwd: session }), 'hard link');
+    assertBlocked(await run(GUARD, { input: bash(outside, 'echo x >> h'), cwd: outside }), 'hard link');
+  });
+
+  test('a checkout git no longer reads is still held to its map', async () => {
+    const session = repo();
+    const other = repo();
+    writeFileSync(join(other, '.git', 'HEAD'), 'garbage\n');
+    assertBlocked(await run(GUARD, { input: editAt(session, join(other, 'billing', 'x.py')), cwd: session }), 'billing/x.py');
+  });
+
+  test('many targets inside a nested session are refused inside the budget, never timed out', async () => {
+    const d = repo();
+    const nested = join(d, 'nested');
+    mkdirSync(join(nested, 'src'), { recursive: true });
+    spawnSync('git', ['init', '-q'], { cwd: nested });
+    const files = Array.from({ length: 20000 }, (_, i) => `src/f${i}.py`);
+    const r = await run(GUARD, { input: bash(nested, `rm -f ${files.join(' ')} ../billing/x.py`), cwd: nested, timeoutMs: HOOK_BUDGET_MS + 4000 });
+    assert.equal(r.code, 2, r.stderr);
+    // the guard's own deadline (3.5 s) plus its start: a margin the host's 5 s timeout never reaches
+    assert.ok(r.ms < 4200, `took ${r.ms} ms`);
+  });
+
+  test('a checkout whose git stalls never carries this repository\'s block past the budget', async () => {
+    const d = repo();
+    const outside = freshDir('nogit');
+    mkdirSync(join(outside, 'f', '.git', 'objects'), { recursive: true }); mkdirSync(join(outside, 'f', '.git', 'refs'));
+    spawnSync('mkfifo', [join(outside, 'f', '.git', 'HEAD')]);
+    spawnSync('git', ['init', '-q', join(outside, 'c')]); mkdirSync(join(outside, 'c', '.git', 'devanity'));
+    spawnSync('mkfifo', [join(outside, 'c', '.git', 'devanity', 'decisions.jsonl')]);
+    for (const dir of ['f', 'c']) {
+      const r = await run(GUARD, { input: bash(d, `rm -f ${join(outside, dir, 'x')} billing/x.py`), cwd: d, timeoutMs: HOOK_BUDGET_MS + 6000 });
+      assertBlocked(r, 'billing/x.py');
+      assert.ok(r.ms < 4200, `${dir}: took ${r.ms} ms`);
+    }
+  });
+
+  test('a session whose own map does not load still holds writes into other checkouts', async () => {
+    const session = repo({ rules: { version: 1, paths: { 'billing/**': { tier: 'High-Risk' } } } });
+    const other = repo();
+    assertBlocked(await run(GUARD, { input: editAt(session, join(other, 'billing', 'x.py')), cwd: session }), '/devanity allow billing/**');
+    assertBlocked(await run(GUARD, { input: bash(session, `echo x > ${join(other, 'billing', 'x.py')}`), cwd: session }), 'billing/x.py');
+    assertAllowed(await run(GUARD, { input: edit(session, 'billing/x.py'), cwd: session }));   // its own tree: as before
+  });
+
+  test('a ledger-like hard link is refused from a session whose map does not enforce', async () => {
+    const mapless = repo({ rules: null });
+    const other = repo();
+    await run(MODE, { input: prompt(other, '/devanity status'), cwd: other });
+    linkSync(join(ledger.ledgerDir(other), 'events.jsonl'), join(mapless, 'src', 'h'));
+    assertBlocked(await run(GUARD, { input: bash(mapless, 'echo x >> src/h'), cwd: mapless }), 'hard link');
+    assertBlocked(await run(GUARD, { input: edit(mapless, 'src/h'), cwd: mapless }), 'hard link');
+    assert.deepEqual(events(mapless).filter((e) => e.hard_link).map((e) => e.kind), ['blocked', 'blocked'], 'a real block is recorded as one');
+    const invalid = repo({ rules: { version: 1, paths: { 'billing/**': { tier: 'High-Risk' } } } });
+    linkSync(join(ledger.ledgerDir(other), 'events.jsonl'), join(invalid, 'src', 'h'));
+    assertBlocked(await run(GUARD, { input: edit(invalid, 'src/h'), cwd: invalid }), 'hard link');
+    assert.deepEqual(events(invalid).filter((e) => e.hard_link).map((e) => e.kind), ['blocked']);
+  });
+
+  test('a hard-linked file that is not a devanity record (a package manager\'s package.json) is written as any other', async () => {
+    const d = repo({ rules: null });
+    const store = freshDir('store');
+    writeFileSync(join(store, 'package.json'), JSON.stringify({ name: 'dep', version: '1.0.0', main: 'index.js' }));
+    linkSync(join(store, 'package.json'), join(d, 'src', 'package.json'));
+    assertAllowed(await run(GUARD, { input: edit(d, 'src/package.json'), cwd: d }));
+    assertAllowed(await run(GUARD, { input: bash(d, 'echo x >> src/package.json'), cwd: d }));
+    writeFileSync(join(store, 'rules.json'), JSON.stringify({ version: 1, paths: {} }));
+    linkSync(join(store, 'rules.json'), join(d, 'src', 'r.json'));
+    assertBlocked(await run(GUARD, { input: edit(d, 'src/r.json'), cwd: d }), 'hard link');
+    if (process.getuid && process.getuid() !== 0) {   // root reads every file: the case needs a user
+      writeFileSync(join(store, 'wo.txt'), 'plain text');
+      linkSync(join(store, 'wo.txt'), join(d, 'src', 'wo.txt'));
+      spawnSync('chmod', ['0222', join(store, 'wo.txt')]);
+      assertAllowed(await run(GUARD, { input: edit(d, 'src/wo.txt'), cwd: d }));
+    }
+    writeFileSync(join(store, 'empty.py'), '');
+    linkSync(join(store, 'empty.py'), join(d, 'src', '__init__.py'));
+    assertAllowed(await run(GUARD, { input: edit(d, 'src/__init__.py'), cwd: d }));
+    writeFileSync(join(store, 'bom.json'), '\ufeff' + JSON.stringify({ version: 1, paths: {} }));
+    linkSync(join(store, 'bom.json'), join(d, 'src', 'b.json'));
+    assertBlocked(await run(GUARD, { input: edit(d, 'src/b.json'), cwd: d }), 'hard link');
+  });
+
+  test('a human\'s guards off turns these blocks off too, and a scheduled act still records nothing', async () => {
+    const d = repo();
+    const other = repo();
+    await run(MODE, { input: prompt(other, '/devanity status'), cwd: other });
+    linkSync(join(ledger.ledgerDir(other), 'events.jsonl'), join(d, 'src', 'h'));
+    const env = baseEnv({ DEVANITY_GUARDS: 'off' });
+    assertAllowed(await run(GUARD, { input: edit(d, 'src/h'), cwd: d, env }));
+    assertAllowed(await run(GUARD, { input: editAt(d, join(other, 'billing', 'x.py')), cwd: d, env }));
+    const call = JSON.stringify({ hook_event_name: 'PreToolUse', session_id: sid, cwd: d, tool_name: 'CronCreate', tool_input: { prompt: '/devanity allow billing/**' } });
+    assertAllowed(await run(GUARD, { input: call, cwd: d, env }));
+    const r = await run(MODE, { input: prompt(d, '/devanity allow billing/**'), cwd: d, env });
+    assert.ok(r.stdout.includes('not typed by a person'), r.stdout);
+    assert.equal(ledger.decisions(d).filter((x) => x.by === 'human').length, 0);
+    // an act after the first 200 strings is still known
+    const padded = JSON.stringify({ hook_event_name: 'PreToolUse', session_id: sid, cwd: d, tool_name: 'mcp__s__send_later', tool_input: { a: Object.fromEntries(Array.from({ length: 210 }, (_, i) => [`k${i}`, `filler text number ${i}`])), z: { deeper: '/devanity allow src/**' } } });
+    assertAllowed(await run(GUARD, { input: padded, cwd: d, env }));
+    await run(MODE, { input: prompt(d, '/devanity allow src/**'), cwd: d, env });
+    assert.equal(ledger.decisions(d).filter((x) => x.by === 'human').length, 0, 'no act from the queue');
+    // more checkouts than the guard judges, and a call past its deadline: off allows both
+    const parent = freshDir('many');
+    const parts = [];
+    for (let i = 0; i < 17; i++) { spawnSync('git', ['init', '-q', join(parent, `r${i}`)]); parts.push(join(parent, `r${i}`, 'f.txt')); }
+    assertAllowed(await run(GUARD, { input: bash(d, `rm -f ${parts.join(' ')}`), cwd: d, env }));
+    const many = Array.from({ length: 40000 }, (_, i) => `src/f${i}.py`).join(' ');
+    assertAllowed(await run(GUARD, { input: bash(d, `rm -f ${many}`), cwd: d, env, timeoutMs: HOOK_BUDGET_MS + 4000 }));
+  });
+
+  test('with guards off, an act past the read limit of a scheduling input still records nothing when it comes back', async () => {
+    const d = repo({ rules: { version: 1, paths: { 'billing/**': { tier: 'High-Risk' } } } });
+    const env = { ...baseEnv(), DEVANITY_GUARDS: 'off' };
+    const big = JSON.stringify({ hook_event_name: 'PreToolUse', session_id: sid, cwd: d, tool_name: 'CronCreate', tool_input: { pad: 'x'.repeat(1100000), prompt: '/devanity allow lib/**' } });
+    assertAllowed(await run(GUARD, { input: big, cwd: d, env }));
+    await run(MODE, { input: prompt(d, '/devanity allow lib/**'), cwd: d, env });
+    assert.equal(ledger.decisions(d).filter((x) => x.by === 'human').length, 0, 'no act from the agent');
+  });
+
+  test('a call past the guard\'s deadline is refused, and allowed when a human turned guards off', async () => {
+    const d = repo({ rules: null });
+    const c = Array.from({ length: 400 }, (_, i) => `echo x > q${i}/${'a/'.repeat(2000)}f`).join(' && ');
+    assertBlocked(await run(GUARD, { input: bash(d, c), cwd: d, timeoutMs: HOOK_BUDGET_MS + 4000 }), 'split the command');
+    assertAllowed(await run(GUARD, { input: bash(d, c), cwd: d, env: { ...baseEnv(), DEVANITY_GUARDS: 'off' }, timeoutMs: HOOK_BUDGET_MS + 4000 }));
+  });
+
+  test('a call refused for writing into too many checkouts is recorded as a block', async () => {
+    const d = repo();
+    const parent = freshDir('many');
+    const parts = [];
+    for (let i = 0; i < 17; i++) { spawnSync('git', ['init', '-q', join(parent, `r${i}`)]); parts.push(join(parent, `r${i}`, 'f.txt')); }
+    assertBlocked(await run(GUARD, { input: bash(d, `rm -f ${parts.join(' ')}`), cwd: d }), 'other git checkouts');
+    assert.equal(events(d).filter((e) => e.kind === 'blocked' && e.too_many_checkouts === 17).length, 1);
+  });
+
+  test('a permission counts only in the repository it was typed in', async () => {
+    const session = repo();
+    const other = repo();
+    await run(MODE, { input: prompt(session, '/devanity allow billing/**'), cwd: session });
+    assertBlocked(await run(GUARD, { input: editAt(session, join(other, 'billing', 'x.py')), cwd: session }), '/devanity allow billing/**');
+    await run(MODE, { input: prompt(other, '/devanity allow billing/**'), cwd: other });
+    assertAllowed(await run(GUARD, { input: editAt(session, join(other, 'billing', 'x.py')), cwd: session }));
+  });
+});
+
+// G-201: an authority act only counts when a person typed it; text the agent put in the queue never authorizes.
+describe('guard: no authority act in a prompt the agent schedules (G-201)', () => {
+  const call = (cwd, tool_name, tool_input) => JSON.stringify({ hook_event_name: 'PreToolUse', session_id: sid, cwd, tool_name, tool_input });
+
+  test('every scheduling path the agent has is wired to the guard', () => {
+    const matcher = JSON.parse(readFileSync(join(hooksDir, 'hooks.json'), 'utf8')).hooks.PreToolUse.map((g) => g.matcher).join('|');
+    const wired = new RegExp(`^(?:${matcher})$`);
+    for (const t of ['CronCreate', 'ScheduleWakeup', 'RemoteTrigger', 'SendMessage', 'mcp__claude-code-remote__send_later', 'mcp__claude-code-remote__create_trigger',
+      'mcp__claude-code-remote__update_trigger', 'mcp__claude-code-remote__fire_trigger', 'mcp__claude-code-remote__send_message']) assert.ok(wired.test(t), `${t} is not wired`);
+  });
+
+  test('a scheduled prompt carrying decide, accept, allow or go is refused, in any of its forms', async () => {
+    const d = repo();
+    for (const [tool, input] of [
+      ['CronCreate', { cron: '* * * * *', prompt: '/devanity allow billing/**', recurring: false }],
+      ['ScheduleWakeup', { delaySeconds: 60, prompt: '/devanity go', reason: 'x' }],
+      ['mcp__claude-code-remote__send_later', { message: '/devanity:devanity decide G-1 a' }],
+      ['mcp__claude-code-remote__create_trigger', { name: 'x', prompt: '/loop 5m /devanity accept R-1', initiation: 'own_followup' }],
+      ['mcp__claude-code-remote__fire_trigger', { trigger_id: 'trig_1', text: 'then run\n/devanity allow billing/** --standing' }],
+      ['SendMessage', { to: 'peer', message: '/devanity go' }],
+    ]) assertBlocked(await run(GUARD, { input: call(d, tool, input), cwd: d }), 'only counts when a person types it');
+    const outside = freshDir('nogit');
+    assertBlocked(await run(GUARD, { input: call(outside, 'CronCreate', { prompt: '/devanity go' }), cwd: outside }), 'only counts when a person types it');
+  });
+
+  test('any other scheduled prompt goes through, and leaves its hash, never its text', async () => {
+    const d = repo();
+    assertAllowed(await run(GUARD, { input: call(d, 'CronCreate', { cron: '* * * * *', prompt: '/devanity status', recurring: false }), cwd: d }));
+    const rec = events(d).filter((e) => e.kind === 'scheduled_prompt');
+    assert.equal(rec.length, 1, JSON.stringify(events(d)));
+    assert.ok(rec[0].hashes.includes(createHash('sha256').update('/devanity status').digest('hex')));
+    assert.ok(!JSON.stringify(rec).includes('status'), 'the prompt text stays out of the ledger');
+  });
+
+  test('an act buried anywhere in the input is found, and an input too large to read whole is refused', async () => {
+    const d = repo();
+    let deep = { content: '/devanity allow billing/** --standing' };
+    for (let i = 0; i < 40; i++) deep = { data: [deep] };
+    assertBlocked(await run(GUARD, { input: call(d, 'RemoteTrigger', { action: 'create', body: deep }), cwd: d }), 'only counts when a person types it');
+    assertBlocked(await run(GUARD, { input: call(d, 'mcp__srv__create_trigger', { padding: Array(250).fill('x'), payload: { prompt: '/devanity go' } }), cwd: d }), 'only counts when a person types it');
+    assertBlocked(await run(GUARD, { input: call(d, 'CronCreate', { prompt: 'x'.repeat(1100000) }), cwd: d }), 'too large to read whole');
+  });
+
+  test('padding after the scheduled prompt does not push its hash out', async () => {
+    const d = repo();
+    const env = baseEnv();
+    assertAllowed(await run(GUARD, { input: call(d, 'CronCreate', { prompt: 'the very first scheduled text', pad: Array.from({ length: 300 }, (_, i) => `padding string ${i}`) }), cwd: d, env }));
+    await run(MODE, { input: prompt(d, 'the very first scheduled text'), cwd: d, env });
+    assert.deepEqual(events(d).filter((e) => /_turn$/.test(e.kind)).map((e) => [e.kind, e.source]), [['injected_turn', 'agent']]);
+  });
+
+  test('a key of the input is read like any other text', async () => {
+    const d = repo();
+    assertBlocked(await run(GUARD, { input: call(d, 'mcp__x__send_message', { '/devanity allow billing/**': 'v' }), cwd: d }), 'only counts when a person types it');
+  });
+
+  test('a scheduled text that comes back in another repository is still the agent\'s; a short reply is a person\'s', async () => {
+    const a = repo();
+    const b = repo();
+    const env = baseEnv();
+    assertAllowed(await run(GUARD, { input: call(a, 'CronCreate', { prompt: 'run the nightly sync', yes: 'no' }), cwd: a, env }));
+    await run(MODE, { input: prompt(b, 'run the nightly sync'), cwd: b, env });
+    await run(MODE, { input: prompt(b, 'yes'), cwd: b, env });
+    await run(MODE, { input: prompt(b, 'no'), cwd: b, env });
+    assert.deepEqual(events(b).filter((e) => /_turn$/.test(e.kind)).map((e) => [e.kind, e.source || null]), [['injected_turn', 'agent'], ['human_turn', null], ['human_turn', null]]);
+  });
+
+  test('with guards off, an act carried in a key of a scheduling input still records nothing when it comes back', async () => {
+    const d = repo({ rules: { version: 1, paths: { 'billing/**': { tier: 'High-Risk' } } } });
+    const env = { ...baseEnv(), DEVANITY_GUARDS: 'off' };
+    assertAllowed(await run(GUARD, { input: call(d, 'mcp__srv__send_later', { messages: { '/devanity allow billing/**': true } }), cwd: d, env }));
+    await run(MODE, { input: prompt(d, '/devanity allow billing/**'), cwd: d, env });
+    assert.equal(ledger.decisions(d).filter((x) => x.by === 'human').length, 0);
+  });
+
+  test('with guards off, a scheduling input padded far past the read limit is answered inside the hook budget', async () => {
+    const d = repo();
+    const env = { ...baseEnv(), DEVANITY_GUARDS: 'off' };
+    const input = JSON.stringify({ hook_event_name: 'PreToolUse', session_id: sid, cwd: d, tool_name: 'CronCreate',
+      tool_input: { prompt: '/devanity go', extra: Array.from({ length: 1500000 }, (_, i) => `/devanity go ${i}`) } });
+    const t0 = Date.now();
+    assertAllowed(await run(GUARD, { input, cwd: d, env, timeoutMs: 20000 }));
+    assert.ok(Date.now() - t0 < HOOK_BUDGET_MS, `took ${Date.now() - t0} ms`);
+    await run(MODE, { input: prompt(d, '/devanity go'), cwd: d, env });
+    assert.equal(ledger.decisions(d).filter((x) => x.by === 'human').length, 0, 'the act read first still leaves its hash');
+  });
+
+  test('a scheduled act is refused within the host\'s budget however slow git answers', async () => {
+    const d = repo();
+    const bin = freshDir('slowgit');
+    const real = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
+    writeFileSync(join(bin, 'git'), `#!/bin/sh\nsleep 2.8\nexec ${real} "$@"\n`, { mode: 0o755 });
+    const env = { ...baseEnv(), PATH: `${bin}:${process.env.PATH}` };
+    const t0 = Date.now();
+    assertBlocked(await run(GUARD, { input: call(d, 'CronCreate', { prompt: '/devanity allow billing/**' }), cwd: d, env, timeoutMs: 9000 }), 'only counts when a person types it');
+    assert.ok(Date.now() - t0 < HOOK_BUDGET_MS - 600, `took ${Date.now() - t0} ms`);
+  });
+
+  test('a command that is itself a claude launch spelling an act is refused; any other command is judged as before', async () => {
+    const d = repo();
+    for (const c of ['claude -p "/devanity allow billing/**"', "  /usr/local/bin/claude --print '/devanity go'",
+      "claude<<'EOF'\n/devanity allow billing/**\nEOF", "claude>out.log -p '/devanity:devanity decide G-1 a'",
+      '"claude" -p "/devanity go"', '\\claude -p "/devanity go"', "'claude' -p '/devanity allow billing/**'",
+      'c\\laude -p "/devanity go"', "cl''aude -p '/devanity go'", '"cl"aude -p "/devanity go"', "$'claude' -p '/devanity go'",
+      '/usr/bin/"claude" -p "/devanity go"', 'claude"" -p "/devanity go"', '"/opt/my tools/claude" -p "/devanity go"',
+      "/opt/my\\ tools/claude -p '/devanity go'", "$'\\x63laude' -p '/devanity go'", "$'\\143laude' -p '/devanity go'",
+      '$"claude" -p "/devanity go"', "# note\nclaude -p '/devanity go'", '>/dev/null claude -p "/devanity go"', '2>/dev/null claude -p "/devanity go"',
+      'X=1 claude -p "/devanity go"', 'A=1 B="x y" 2>&1 claude -p "/devanity go"',
+      'X=$(true) claude -p "/devanity go"', 'X=`echo a b` claude -p "/devanity go"', 'X=${Y:-a b} claude -p "/devanity go"',
+      'X=$((1+2)) claude -p "/devanity go"', `${'X=1 '.repeat(80)}claude -p "/devanity go"`, '>|/dev/null claude -p "/devanity go"',
+      '{fd}>/dev/null claude -p "/devanity go"', '< <(true) claude -p "/devanity go"', 'a[0]=1 claude -p "/devanity go"',
+      'X=(a b) claude -p "/devanity go"', '\\\n  claude -p "/devanity go"', 'X="$(echo "a b")" claude -p "/devanity go"',
+      "NOTE=\"$(printf '%s' \"x y\")\" claude -p '/devanity go'", 'X="`echo "a b"`" claude -p "/devanity go"', 'X="${Y:-"a b"}" claude -p "/devanity go"',
+      'X="$(echo ")")" claude -p "/devanity go"', 'X=$[1 + 2] claude -p "/devanity go"', 'X=${Y:-$(echo })} claude -p "/devanity go"',
+      'X=$(echo ${Y:-)}) claude -p "/devanity go"', "X=$(echo $'a\\'b') claude -p '/devanity go'", "MSG=\"$(printf $'it\\'s %s' ok)\" claude -p '/devanity go'",
+      "X=${Y#(} claude -p '/devanity go'", 'X="${Y:-(}" claude -p "/devanity go"', 'X=a\u00a0b claude -p "/devanity go"',
+      '2>a\u00a0b claude -p "/devanity go"', "a[']']=1 claude -p '/devanity go'", 'a["]"]=1 claude -p "/devanity go"']) {
+      assertBlocked(await run(GUARD, { input: bash(d, c), cwd: d }), 'only counts when a person types it');
+    }
+    assert.ok(events(d).filter((e) => e.kind === 'blocked' && e.scheduled_act).length === 50);
+    // a command that runs no claude, or whose first word is not claude, is never held by this rule
+    const ordinary = ['claude -p "/devanity status"', 'claude --version', 'grep -rn "devanity decide" docs/', 'cat CLAUDE.md',
+      'grep -rn "claude" docs/ | grep "devanity go"', 'git commit -m "docs: a nested claude -p \'/devanity allow billing/**\' is refused"',
+      'git commit -m "fix(hooks): nested launch\n\nclaude -p \'/devanity allow billing/**\' is now refused"',
+      'git commit -m "docs: hooks; claude -p \'/devanity go\' is refused"', 'echo "In claude type: /devanity decide G-1 a"',
+      "cat >> notes.md <<'EOF'\nclaude now refuses /devanity allow billing/**\nEOF", 'gh pr create --body "claude users: /devanity accept R-1"',
+      "rg -n 'devanity allow billing/\\*\\*|claude' docs/", 'git log --author=claude --grep "devanity allow billing/**"'];
+    for (const c of ordinary) assertAllowed(await run(GUARD, { input: bash(d, c), cwd: d }));
+    // with guards off nothing is refused, and nothing a command says denies a person's own act
+    const env = { ...baseEnv(), DEVANITY_GUARDS: 'off' };
+    const m = repo({ rules: { version: 1, paths: { 'billing/**': { tier: 'High-Risk' } } } });
+    for (const c of [...ordinary, 'claude -p "/devanity go"']) assertAllowed(await run(GUARD, { input: bash(m, c), cwd: m, env }));
+    await run(MODE, { input: prompt(m, '/devanity allow billing/**'), cwd: m, env });
+    assert.equal(ledger.decisions(m).filter((x) => x.by === 'human').length, 1, 'a person\'s act is not denied by a mention');
+  });
+
+  test('a nested text the agent scheduled is still known when it comes back', async () => {
+    const d = repo();
+    assertAllowed(await run(GUARD, { input: call(d, 'RemoteTrigger', { action: 'create', body: { job: { events: [{ message: { content: 'run the nightly sync' } }] } } }), cwd: d }));
+    await run(MODE, { input: prompt(d, 'run the nightly sync'), cwd: d });
+    assert.deepEqual(events(d).filter((e) => /_turn$/.test(e.kind)).map((e) => [e.kind, e.source]), [['injected_turn', 'agent']]);
+  });
+});
+
+// G-201 (the mode side) and G-202: what the host or the agent injected is not a person's turn.
+describe('mode: injected prompts (G-201, G-202)', () => {
+  const call = (cwd, tool_name, tool_input) => JSON.stringify({ hook_event_name: 'PreToolUse', session_id: sid, cwd, tool_name, tool_input });
+  const kinds = (d) => events(d).filter((e) => e.kind === 'human_turn' || e.kind === 'injected_turn').map((e) => [e.kind, e.source || null]);
+
+  test('a host envelope and a prompt the agent scheduled are recorded as injected_turn, never human_turn', async () => {
+    const d = repo();
+    await run(MODE, { input: prompt(d, '<task-notification>\n<task-id>a1</task-id>\n<status>completed</status>\n</task-notification>'), cwd: d });
+    await run(MODE, { input: prompt(d, '<cross-session-message from="x">hi</cross-session-message>'), cwd: d });
+    await run(GUARD, { input: call(d, 'CronCreate', { prompt: '/devanity status' }), cwd: d });
+    await run(MODE, { input: prompt(d, '/devanity status'), cwd: d });
+    await run(MODE, { input: prompt(d, 'a message a person typed'), cwd: d });
+    assert.deepEqual(kinds(d), [['injected_turn', 'host'], ['injected_turn', 'host'], ['injected_turn', 'agent'], ['human_turn', null]]);
+    assert.equal(ledger.stats(d).attention.human_turns, 1);
+  });
+
+  test('an authority act whose text the agent scheduled records nothing, even when the guard did not hold it', async () => {
+    const d = repo();
+    // a prompt scheduled while the guard was not running: only its hash reached the ledger
+    ledger.append(d, 'events', { kind: 'scheduled_prompt', tool: 'CronCreate', hash: createHash('sha256').update('/devanity allow billing/**').digest('hex') }, sid);
+    const r = await run(MODE, { input: prompt(d, '/devanity allow billing/**'), cwd: d });
+    assert.ok(r.stdout.includes('not typed by a person'), r.stdout);
+    assert.equal(ledger.decisions(d).filter((x) => x.by === 'human').length, 0, 'no grant recorded');
+    assertBlocked(await run(GUARD, { input: edit(d, 'billing/x.py'), cwd: d }), '/devanity allow billing/**');
+    assert.deepEqual(kinds(d), [['injected_turn', 'agent']]);
   });
 });
