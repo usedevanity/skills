@@ -53,20 +53,17 @@ const SCHEDULERS = /^(?:CronCreate|ScheduleWakeup|RemoteTrigger|SendMessage|mcp_
 // Broader than the mode hook's whole-message commands on purpose: a `/loop` wrapping one, a line
 // inside a longer text, the plain word form.
 // A command that starts another claude session: its prompt is the agent's text, as a scheduled one is (G-201).
-// A command that is itself a claude launch (its first word, by any path): its prompt is the agent's text.
-// The first word as the shell reads it: quotes removed, escapes and $'…' decoded, up to an
-// unquoted blank or operator. A claude launch is that word naming claude, by any path.
-function firstWord(c) {
-  let i = 0;
+// A command that is itself a claude launch: its prompt is the agent's text. A word as the shell reads
+// it: quotes ('…', "…", $"…") removed, escapes and $'…' decoded, up to an unquoted blank or operator.
+function readWord(c, i) {
   let w = '';
-  while (i < c.length && /\s/.test(c[i])) i++;
   const ansi = { a: '\x07', b: '\b', e: '\x1b', E: '\x1b', f: '\f', n: '\n', r: '\r', t: '\t', v: '\v' };
   while (i < c.length && !/[\s;&|<>()]/.test(c[i])) {
     const ch = c[i];
     if (ch === '\\') { w += c[i + 1] === '\n' ? '' : (c[i + 1] || ''); i += 2; continue; }
     if (ch === "'") { const j = c.indexOf("'", i + 1); if (j < 0) return null; w += c.slice(i + 1, j); i = j + 1; continue; }
-    if (ch === '"') {
-      i++;
+    if (ch === '"' || (ch === '$' && c[i + 1] === '"')) {
+      i += ch === '"' ? 1 : 2;
       while (i < c.length && c[i] !== '"') {
         if (c[i] === '\\' && /["\\$\x60\n]/.test(c[i + 1] || '')) { w += c[i + 1] === '\n' ? '' : c[i + 1]; i += 2; } else w += c[i++];
       }
@@ -90,9 +87,31 @@ function firstWord(c) {
     w += ch;
     i++;
   }
-  return w;
+  return { w, i };
 }
-const claudeFirst = (c) => { const w = firstWord(c); return !!w && path.posix.basename(w) === 'claude'; };
+// The command name: the first word after leading comments, assignments (X=1) and redirects (2>/dev/null).
+function commandName(c) {
+  let i = 0;
+  for (let n = 0; n < 64; n++) {
+    while (i < c.length && /\s/.test(c[i])) i++;
+    if (c[i] === '#') { const e = c.indexOf('\n', i); if (e < 0) return null; i = e + 1; continue; }
+    const redirect = /^\d*(?:&>>?|>>?&?|<<?<?-?|<&|<>)/.exec(c.slice(i));
+    if (redirect) {
+      i += redirect[0].length;
+      while (i < c.length && /[ \t]/.test(c[i])) i++;
+      const t = readWord(c, i);
+      if (!t) return null;
+      i = t.i;
+      continue;
+    }
+    const r = readWord(c, i);
+    if (!r) return null;
+    if (/^[A-Za-z_]\w*\+?=/.test(c.slice(i))) { i = r.i; continue; }
+    return r.w;
+  }
+  return null;
+}
+const claudeFirst = (c) => { const w = commandName(c); return !!w && path.posix.basename(w) === 'claude'; };
 const AUTHORITY_TEXT = /(?:^|[^\w-])\/?(?:devanity:)?devanity\s+(?:decide|accept|allow|go)(?![\w-])/i;
 const PROTECTED = rules.PROTECTED;   // no rules file can demote them, no approved scope reaches them
 // What lifts a block here is permission, not a choice: the message names the one command that grants
@@ -167,7 +186,6 @@ function multiLinked(resolved) {
   let st;
   try { st = fs.statSync(resolved); } catch (e) { return false; }
   if (!st.isFile() || st.nlink < 2) return false;
-  if (st.size === 0) return true;
   let head = '';
   try {
     const fd = fs.openSync(resolved, 'r');

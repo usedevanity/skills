@@ -973,6 +973,9 @@ describe('guard: the written file\'s repository (G-203)', () => {
     writeFileSync(join(store, 'rules.json'), JSON.stringify({ version: 1, paths: {} }));
     linkSync(join(store, 'rules.json'), join(d, 'src', 'r.json'));
     assertBlocked(await run(GUARD, { input: edit(d, 'src/r.json'), cwd: d }), 'hard link');
+    writeFileSync(join(store, 'empty.py'), '');
+    linkSync(join(store, 'empty.py'), join(d, 'src', '__init__.py'));
+    assertAllowed(await run(GUARD, { input: edit(d, 'src/__init__.py'), cwd: d }));
     writeFileSync(join(store, 'bom.json'), '\ufeff' + JSON.stringify({ version: 1, paths: {} }));
     linkSync(join(store, 'bom.json'), join(d, 'src', 'b.json'));
     assertBlocked(await run(GUARD, { input: edit(d, 'src/b.json'), cwd: d }), 'hard link');
@@ -1133,10 +1136,12 @@ describe('guard: no authority act in a prompt the agent schedules (G-201)', () =
       '"claude" -p "/devanity go"', '\\claude -p "/devanity go"', "'claude' -p '/devanity allow billing/**'",
       'c\\laude -p "/devanity go"', "cl''aude -p '/devanity go'", '"cl"aude -p "/devanity go"', "$'claude' -p '/devanity go'",
       '/usr/bin/"claude" -p "/devanity go"', 'claude"" -p "/devanity go"', '"/opt/my tools/claude" -p "/devanity go"',
-      "/opt/my\\ tools/claude -p '/devanity go'", "$'\\x63laude' -p '/devanity go'", "$'\\143laude' -p '/devanity go'"]) {
+      "/opt/my\\ tools/claude -p '/devanity go'", "$'\\x63laude' -p '/devanity go'", "$'\\143laude' -p '/devanity go'",
+      '$"claude" -p "/devanity go"', "# note\nclaude -p '/devanity go'", '>/dev/null claude -p "/devanity go"', '2>/dev/null claude -p "/devanity go"',
+      'X=1 claude -p "/devanity go"', 'A=1 B="x y" 2>&1 claude -p "/devanity go"']) {
       assertBlocked(await run(GUARD, { input: bash(d, c), cwd: d }), 'only counts when a person types it');
     }
-    assert.ok(events(d).filter((e) => e.kind === 'blocked' && e.scheduled_act).length === 17);
+    assert.ok(events(d).filter((e) => e.kind === 'blocked' && e.scheduled_act).length === 23);
     // a command that runs no claude, or whose first word is not claude, is never held by this rule
     const ordinary = ['claude -p "/devanity status"', 'claude --version', 'grep -rn "devanity decide" docs/', 'cat CLAUDE.md',
       'grep -rn "claude" docs/ | grep "devanity go"', 'git commit -m "docs: a nested claude -p \'/devanity allow billing/**\' is refused"',
