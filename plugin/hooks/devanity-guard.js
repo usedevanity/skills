@@ -562,8 +562,9 @@ function evaluate(payload, env, opts = {}) {
   // (a `.git/HEAD` written over makes git deny the checkout, never lifts its map).
   const root = opts.root || rt.gitToplevel(cwd);
   const owners = {};
-  if (!root) {
-    // no ledger of its own: record nothing here, and hold each write to the repository it lands in
+  // With no map of its own to judge by (outside git, or a map that does not load), the session still
+  // holds each write to every other checkout it lands in, and refuses a ledger-like hard link.
+  const othersOnly = (reason, self) => {
     const elsewhere = [];
     const linked = [];
     for (const t of targetsOf(name, input, cwd)) {
@@ -571,12 +572,13 @@ function evaluate(payload, env, opts = {}) {
       // the name, and where a link under it lands
       const landing = realish(t.abs);
       if (multiLinked(landing)) linked.push(linkMessage(tool, t.abs, t.via));
-      for (const abs of new Set([t.abs, landing])) for (const owner of ownersOf(abs, owners)) elsewhere.push({ abs, via: t.via, owner });
+      for (const abs of new Set([t.abs, landing])) for (const owner of ownersOf(abs, owners)) if (owner !== self) elsewhere.push({ abs, via: t.via, owner });
     }
     const judged = judgeElsewhere(payload, env, tool, elsewhere);
     if (linked.length || judged.messages.length) return { allow: false, message: [...linked.slice(0, 5), ...judged.messages].join('\n\n') };
-    return { allow: true, reason: 'no git', context: judged.contexts.join('\n') };
-  }
+    return { allow: true, reason, context: judged.contexts.join('\n') };
+  };
+  if (!root) return othersOnly('no git', null);
   const loaded = rules.loadRules(root);
   // The session's start commit (G-011), when SessionStart did not record it: the first tool call runs
   // before anything the session does, so HEAD here is still the commit the session began at.
@@ -592,7 +594,7 @@ function evaluate(payload, env, opts = {}) {
   if (loaded.errors.length) {
     const seen = ledger.read(root, 'events').some((e) => e.kind === 'rules_invalid' && e.session_id === sid);
     if (!seen) ledger.append(root, 'events', { kind: 'rules_invalid', errors: loaded.errors }, sid);
-    return { allow: true, reason: 'rules invalid' };
+    return opts.elsewhere ? { allow: true, reason: 'rules invalid' } : othersOnly('rules invalid', realish(root));
   }
 
   const enforce = rt.guardsEnforcing(loaded, env);   // one decision for guard, oracle and rules context
@@ -632,7 +634,8 @@ function evaluate(payload, env, opts = {}) {
     }
     if (multiLinked(resolved)) {
       const shown = rules.relPath(root, abs) || abs;
-      findings.push({ message: linkMessage(tool, shown, via), event: { tool, path: shown, hard_link: true } });
+      // refused whether this repository enforces or not: what it protects is another checkout's
+      findings.push({ message: linkMessage(tool, shown, via), event: { tool, path: shown, hard_link: true }, always: true });
       return;
     }
     const rel = rules.relPath(root, abs);
@@ -762,7 +765,8 @@ function evaluate(payload, env, opts = {}) {
       }
     }
   }
-  if (!enforce) return away.messages.length ? { allow: false, message: away.messages.join('\n\n') } : { allow: true, reason: 'not enforcing' };
+  const held = [...findings.filter((f) => f.always).map((f) => f.message), ...away.messages];
+  if (!enforce) return held.length ? { allow: false, message: held.join('\n\n') } : { allow: true, reason: 'not enforcing' };
   return { allow: false, message: [...findings.map((f) => f.message), ...away.messages].join('\n\n') };
 }
 

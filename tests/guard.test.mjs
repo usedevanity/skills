@@ -941,6 +941,23 @@ describe('guard: the written file\'s repository (G-203)', () => {
     }
   });
 
+  test('a session whose own map does not load still holds writes into other checkouts', async () => {
+    const session = repo({ rules: { version: 1, paths: { 'billing/**': { tier: 'High-Risk' } } } });
+    const other = repo();
+    assertBlocked(await run(GUARD, { input: editAt(session, join(other, 'billing', 'x.py')), cwd: session }), '/devanity allow billing/**');
+    assertBlocked(await run(GUARD, { input: bash(session, `echo x > ${join(other, 'billing', 'x.py')}`), cwd: session }), 'billing/x.py');
+    assertAllowed(await run(GUARD, { input: edit(session, 'billing/x.py'), cwd: session }));   // its own tree: as before
+  });
+
+  test('a ledger-like hard link is refused from a session whose map does not enforce', async () => {
+    const mapless = repo({ rules: null });
+    const other = repo();
+    await run(MODE, { input: prompt(other, '/devanity status'), cwd: other });
+    linkSync(join(ledger.ledgerDir(other), 'events.jsonl'), join(mapless, 'src', 'h'));
+    assertBlocked(await run(GUARD, { input: bash(mapless, 'echo x >> src/h'), cwd: mapless }), 'hard link');
+    assertBlocked(await run(GUARD, { input: edit(mapless, 'src/h'), cwd: mapless }), 'hard link');
+  });
+
   test('a permission counts only in the repository it was typed in', async () => {
     const session = repo();
     const other = repo();
