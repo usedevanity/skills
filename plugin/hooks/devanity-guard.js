@@ -415,7 +415,7 @@ function principleContext(root, loaded, rel, sid) {
 
 // ---- evaluation -------------------------------------------------------------------------------
 
-// Every string a tool input carries, at any depth. The input is the agent's text: past a bound on
+// Every string a tool input carries, at any depth, keys included. The input is the agent's text: past a bound on
 // its size the walk stops and says so, and the caller refuses (an input it cannot read whole).
 const INPUT_MAX_CHARS = 1 << 20;
 const INPUT_MAX_NODES = 100000;
@@ -426,7 +426,7 @@ function strings(input) {
   for (let nodes = 0; stack.length; nodes++) {
     const v = stack.pop();
     if (typeof v === 'string') { out.push(v); chars += v.length; }
-    else if (v && typeof v === 'object') for (const k of Object.keys(v)) { stack.push(v[k]); chars += k.length; }
+    else if (v && typeof v === 'object') for (const k of Object.keys(v)) { stack.push(v[k]); if (!Array.isArray(v)) stack.push(k); }
     if (nodes > INPUT_MAX_NODES || chars > INPUT_MAX_CHARS) return { out, whole: false };
   }
   return { out, whole: true };
@@ -485,11 +485,21 @@ function ownerOf(abs, memo) {
 }
 
 // (w) The writes another checkout owns, judged by its map and ledger: one evaluation per checkout.
+// Each checkout costs one evaluation: past OWNERS_MAX the call is refused whole, never judged in
+// part, so a command cannot outrun the hook budget (the host lets a timed-out call through).
+const OWNERS_MAX = 16;
 function judgeElsewhere(payload, env, tool, targets) {
   const messages = [];
   const contexts = [];
   const byOwner = new Map();
   for (const t of targets) { if (!byOwner.has(t.owner)) byOwner.set(t.owner, []); byOwner.get(t.owner).push(t); }
+  if (byOwner.size > OWNERS_MAX) {
+    const message = [
+      `devanity: blocked ${tool}: it writes into ${byOwner.size} other git checkouts, more than the ${OWNERS_MAX} the guard judges in one call.`,
+      '  Next step: split the command so each call writes into fewer checkouts.',
+    ].join('\n');
+    return { messages: [message], contexts };
+  }
   for (const [owner, list] of byOwner) {
     const v = evaluate({ ...payload, cwd: owner, tool_name: 'Write', tool_input: {} }, env, { label: tool, targets: list, elsewhere: true });
     if (!v.allow) messages.push(v.message);
@@ -520,7 +530,14 @@ function evaluate(payload, env, opts = {}) {
   const owners = {};
   if (!root) {
     // no ledger of its own: record nothing here, and hold each write to the repository it lands in
-    const elsewhere = targetsOf(name, input, cwd).map((t) => ({ ...t, owner: ownerOf(t.abs, owners) })).filter((t) => t.owner);
+    const elsewhere = [];
+    for (const t of targetsOf(name, input, cwd)) {
+      // the name, and where a link under it lands
+      for (const abs of new Set([t.abs, realish(t.abs)])) {
+        const owner = ownerOf(abs, owners);
+        if (owner) elsewhere.push({ abs, via: t.via, owner });
+      }
+    }
     const judged = judgeElsewhere(payload, env, tool, elsewhere);
     if (judged.messages.length) return { allow: false, message: judged.messages.join('\n\n') };
     return { allow: true, reason: 'no git', context: judged.contexts.join('\n') };
@@ -561,6 +578,11 @@ function evaluate(payload, env, opts = {}) {
   const memo = {};
 
   const realRoot = realish(root);
+  // (w) The checkouts around this one (the session moved into a nested repository): their maps still hold.
+  const enclosing = [];
+  if (!opts.elsewhere) {
+    for (let o = ownerOf(path.dirname(realRoot), owners); o && enclosing.length < OWNERS_MAX; o = ownerOf(path.dirname(o), owners)) enclosing.push(o);
+  }
   const ledgerReal = (() => { const dir = ledger.ledgerDir(root); return dir ? realish(dir) : null; })();
   const protectedFiles = ledgerReal ? [...ledger.KINDS.map((k) => path.join(ledgerReal, `${k}.jsonl`)), path.join(realRoot, rules.FILE)] : [path.join(realRoot, rules.FILE)];
   const checkPath = (target, via, resolvedOnce) => {
@@ -581,6 +603,7 @@ function evaluate(payload, env, opts = {}) {
     // (w) Another checkout owns the file: judged by its map too. Inside this tree (a nested repository,
     // one an agent can create with `git init`), this map still holds as well: no checkout lifts it.
     if (!opts.elsewhere) {
+      if (rel) for (const o of enclosing) elsewhere.push({ abs, via, owner: o });
       const owner = ownerOf(abs, owners);
       if (owner && owner !== realRoot) elsewhere.push({ abs, via, owner });
       // a link inside this tree that lands in another checkout
