@@ -571,7 +571,11 @@ function evaluate(payload, env, opts = {}) {
       inBudget();
       // the name, and where a link under it lands
       const landing = realish(t.abs);
-      if (multiLinked(landing)) linked.push(linkMessage(tool, t.abs, t.via));
+      if (multiLinked(landing)) {
+        linked.push(linkMessage(tool, t.abs, t.via));
+        // a real block, recorded where there is a ledger (a session whose map does not load)
+        if (self) ledger.append(self, 'events', { kind: 'blocked', tool, path: rules.relPath(self, t.abs) || t.abs, hard_link: true }, sid);
+      }
       for (const abs of new Set([t.abs, landing])) for (const owner of ownersOf(abs, owners)) if (owner !== self) elsewhere.push({ abs, via: t.via, owner });
     }
     const judged = judgeElsewhere(payload, env, tool, elsewhere);
@@ -745,7 +749,7 @@ function evaluate(payload, env, opts = {}) {
   }
 
   for (const f of findings) {
-    ledger.append(root, 'events', { kind: enforce ? 'blocked' : 'would_block', ...f.event }, sid);
+    ledger.append(root, 'events', { kind: enforce || f.always ? 'blocked' : 'would_block', ...f.event }, sid);
     // Autonomy envelope: a blocked high-risk edit joins the pending queue so
     // the end-of-session summary can list it. `by: agent` marks who queued it; it authorizes nothing.
     if (enforce && auth.autonomous && f.pending) {

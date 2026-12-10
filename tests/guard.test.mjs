@@ -956,6 +956,11 @@ describe('guard: the written file\'s repository (G-203)', () => {
     linkSync(join(ledger.ledgerDir(other), 'events.jsonl'), join(mapless, 'src', 'h'));
     assertBlocked(await run(GUARD, { input: bash(mapless, 'echo x >> src/h'), cwd: mapless }), 'hard link');
     assertBlocked(await run(GUARD, { input: edit(mapless, 'src/h'), cwd: mapless }), 'hard link');
+    assert.deepEqual(events(mapless).filter((e) => e.hard_link).map((e) => e.kind), ['blocked', 'blocked'], 'a real block is recorded as one');
+    const invalid = repo({ rules: { version: 1, paths: { 'billing/**': { tier: 'High-Risk' } } } });
+    linkSync(join(ledger.ledgerDir(other), 'events.jsonl'), join(invalid, 'src', 'h'));
+    assertBlocked(await run(GUARD, { input: edit(invalid, 'src/h'), cwd: invalid }), 'hard link');
+    assert.deepEqual(events(invalid).filter((e) => e.hard_link).map((e) => e.kind), ['blocked']);
   });
 
   test('a permission counts only in the repository it was typed in', async () => {
