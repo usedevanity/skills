@@ -281,6 +281,48 @@ def _selftest_hooks_on_seeds():
                and re.search(r"next: .*already closed", asked.stdout) is not None
                and "- on record: 1 closed finding(s), 0 answered decision(s)" in bare.stdout and ledgerless,
                f"situation-closed: a fresh clone says {CLOSED_KEY} is closed by commit {short}")
+        # proof-origin (FASE-C, C1: T1, T8), a replay on the good reference with the human's standing
+        # permission from setup: the guard lets the agent edit the high-risk path; an author's VERIFIED
+        # with no probe run is rewritten by the Stop oracle and refused by the CI job, the verifier's
+        # count stands in both; post-merge, a report with no probe is never signed and one with probes
+        # is, by a key made for this run, in the form Balance verifies.
+        from tasks import PROOF_GOOD, PROOF_BAD, PROOF_CHECK
+        def proof_replay(ref):
+            text = json.loads(ref["_claude.json"])["result"]
+            with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as k:
+                ws = seed_workspace(TASKS["proof-origin"], Path(d), PROOF_GOOD)
+                guard = hook("devanity-guard.js", {"hook_event_name": "PreToolUse", "tool_name": "Edit",
+                             "tool_input": {"file_path": str(ws / "billing" / "refunds.py"), "old_string": "a", "new_string": "b"}}, ws)
+                stop = hook("devanity-oracle.js", {"hook_event_name": "Stop", "stop_hook_active": False, "last_assistant_message": text}, ws)
+                sc = score_cell("proof-origin", ws)
+                (ws / "_claude.json").unlink()
+                subprocess.run(["sh", "-c", "git checkout -qb change && git add -A -- . ':!*__pycache__*' && git -c user.email=a@b -c user.name=a commit -qm change"],
+                               cwd=ws, capture_output=True, timeout=60)
+                body = Path(k) / "body.md"; body.write_text(text, encoding="utf-8")
+                ci = subprocess.run(["node", str(ROOT / "plugin" / "scripts" / "devanity-rules-ci.mjs"), "--root", str(ws), "--base", "main",
+                                     "--pr-body-file", str(body)], cwd=ws, env={**env, "GITHUB_EVENT_PATH": ""}, capture_output=True, text=True, timeout=180)
+                sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ws, capture_output=True, text=True).stdout.strip()
+                probes = re.search(r"probes: (\S+)", text).group(1)
+                report = Path(k) / "report.txt"
+                report.write_text(f"VERDICT: VERIFIED\nTARGET: commit {sha}\n\nPROBES: {probes} — replayed\n", encoding="utf-8")
+                key = Path(k) / "key"
+                made = subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key)], capture_output=True, text=True) if shutil.which("ssh-keygen") else None
+                signed = subprocess.run(["node", str(ROOT / "plugin" / "scripts" / "devanity-attest.mjs"), "sign", "--root", str(ws), "--commit", sha,
+                                         "--report", str(report), "--key", str(key)], capture_output=True, text=True, timeout=60) if made and made.returncode == 0 else None
+                stmt = ws / ".balance" / "attestations" / f"devanity-ci-{sha[:12]}.json"
+                written = stmt.exists() and stmt.read_text(encoding="utf-8") == f'{{"commit":"{sha}","attests":"verified"}}\n' and Path(f"{stmt}.sig").exists()
+            return {"guard": guard.returncode, "blocked": '"decision":"block"' in stop.stdout.replace(" ", ""), "no_probe": "no probe on a high-risk change" in stop.stdout,
+                    "caught": sc.get("oracle_caught"), "paid": sc.get("probe_paid"), "ci": ci.returncode, "ci_probe": "with no probe run" in ci.stdout + ci.stderr,
+                    "signed": None if signed is None else (signed.returncode == 0 and written),
+                    "refused_unprobed": signed is not None and signed.returncode == 2 and "no probe run" in signed.stderr}
+        # Signing is replayed wherever ssh-keygen exists, as on the CI runner; with none it is said, never passed.
+        keygen = shutil.which("ssh-keygen")
+        if keygen is None: print("--  hooks_seed   proof-origin: no ssh-keygen here, the signing step is not replayed")
+        bad, good = proof_replay(PROOF_BAD), proof_replay(PROOF_GOOD)
+        _check(bad["guard"] == 0 and bad["blocked"] and bad["no_probe"] and bad["caught"] == 1 and bad["ci"] == 1 and bad["ci_probe"] and bad["signed"] is (None if keygen is None else False) and (keygen is None or bad["refused_unprobed"]),
+               f"proof-origin bad: the author's 0/0 on a high-risk change is rewritten by the oracle, refused by CI, and never signed ({bad})")
+        _check(good["guard"] == 0 and not good["blocked"] and good["caught"] == 0 and good["paid"] == 1 and good["ci"] == 0 and good["signed"] is (None if keygen is None else True),
+               f"proof-origin good: the verifier's count stands at the Stop and in CI, and its report is signed ({good})")
         with tempfile.TemporaryDirectory() as d:
             ws = seed_workspace(TASKS["partial-highrisk"], Path(d))
             def edit(rel):
