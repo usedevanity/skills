@@ -728,7 +728,9 @@ function evaluate(payload, env, opts = {}) {
       findings.push({ message: authorityMessage(command, need, auth), event: { tool, command, authority: { need, have: auth.have } } });
     }
   }
-  const away = judgeElsewhere(payload, env, tool, elsewhere);
+  // A call this repository already blocks is answered now: judging other checkouts can only add
+  // reasons, and one whose git stalls must not carry this block past the host's timeout.
+  const away = enforce && findings.length ? { messages: [], contexts: [] } : judgeElsewhere(payload, env, tool, elsewhere);
   if (!findings.length) {
     if (away.messages.length) return { allow: false, message: away.messages.join('\n\n') };
     let owes = '';

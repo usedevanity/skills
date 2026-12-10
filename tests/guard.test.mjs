@@ -855,9 +855,13 @@ describe('guard: the written file\'s repository (G-203)', () => {
     const d = repo();
     const parts = [];
     for (let i = 0; i < 2000; i++) { mkdirSync(join(d, 'src', `c${i}`, '.git'), { recursive: true }); parts.push(`echo x > src/c${i}/f`); }
-    parts.push('echo x > billing/x.py');
-    const r = await run(GUARD, { input: bash(d, parts.join(' && ')), cwd: d, timeoutMs: HOOK_BUDGET_MS + 2000 });
+    let r = await run(GUARD, { input: bash(d, parts.join(' && ')), cwd: d, timeoutMs: HOOK_BUDGET_MS + 2000 });
     assertBlocked(r, 'other git checkouts');
+    assert.ok(r.ms < HOOK_BUDGET_MS, `took ${r.ms} ms`);
+    // with a write this repository blocks, that block is the answer, as fast
+    parts.push('echo x > billing/x.py');
+    r = await run(GUARD, { input: bash(d, parts.join(' && ')), cwd: d, timeoutMs: HOOK_BUDGET_MS + 2000 });
+    assertBlocked(r, 'billing/x.py');
     assert.ok(r.ms < HOOK_BUDGET_MS, `took ${r.ms} ms`);
   });
 
@@ -921,6 +925,20 @@ describe('guard: the written file\'s repository (G-203)', () => {
     assert.equal(r.code, 2, r.stderr);
     // the guard's own deadline (3.5 s) plus its start: a margin the host's 5 s timeout never reaches
     assert.ok(r.ms < 4200, `took ${r.ms} ms`);
+  });
+
+  test('a checkout whose git stalls never carries this repository\'s block past the budget', async () => {
+    const d = repo();
+    const outside = freshDir('nogit');
+    mkdirSync(join(outside, 'f', '.git', 'objects'), { recursive: true }); mkdirSync(join(outside, 'f', '.git', 'refs'));
+    spawnSync('mkfifo', [join(outside, 'f', '.git', 'HEAD')]);
+    spawnSync('git', ['init', '-q', join(outside, 'c')]); mkdirSync(join(outside, 'c', '.git', 'devanity'));
+    spawnSync('mkfifo', [join(outside, 'c', '.git', 'devanity', 'decisions.jsonl')]);
+    for (const dir of ['f', 'c']) {
+      const r = await run(GUARD, { input: bash(d, `rm -f ${join(outside, dir, 'x')} billing/x.py`), cwd: d, timeoutMs: HOOK_BUDGET_MS + 6000 });
+      assertBlocked(r, 'billing/x.py');
+      assert.ok(r.ms < 4200, `${dir}: took ${r.ms} ms`);
+    }
   });
 
   test('a permission counts only in the repository it was typed in', async () => {

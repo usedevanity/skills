@@ -26,11 +26,12 @@ const CLOSED_PHASES = ['DONE', 'ABANDONED'];
 const CONTRACT_TTL_MS = 24 * 3600000;
 
 // The repository's common git dir for `cwd` (worktrees share it), or null outside git. Found once
-// per directory in a hook's run: a command naming many guarded paths asks for each of them.
+// per directory in a hook's run, an answer of none included: a command naming many guarded paths asks
+// for each of them, and a git that does not answer is waited on once.
 const commonDirs = new Map();
 function gitCommonDir(cwd) {
   const key = cwd || process.cwd();
-  if (!commonDirs.has(key)) { const dir = findCommonDir(key); if (dir) commonDirs.set(key, dir); else return null; }
+  if (!commonDirs.has(key)) commonDirs.set(key, findCommonDir(key));
   return commonDirs.get(key);
 }
 
@@ -75,7 +76,8 @@ function read(cwd, kind) {
   const dir = ledgerDir(cwd);
   if (!dir) return [];
   let text;
-  try { text = fs.readFileSync(fileFor(dir, kind), 'utf8'); } catch (e) { return []; }
+  // a ledger is a regular file: anything else (a fifo, a device) is never waited on
+  try { const f = fileFor(dir, kind); if (!fs.statSync(f).isFile()) return []; text = fs.readFileSync(f, 'utf8'); } catch (e) { return []; }
   const out = [];
   for (const line of text.split('\n')) {
     if (!line.trim()) continue;
