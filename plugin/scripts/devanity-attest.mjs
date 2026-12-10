@@ -12,13 +12,14 @@
 //   {"commit":"<sha>","attests":"verified"} and signs it beside itself with `ssh-keygen -Y sign -n
 //   balance`, the format Balance's `software.verification.high-risk-attested` verifies. The key is
 //   ed25519 or refused; it is read by ssh-keygen alone and only its fingerprint is printed. A
-//   statement that exists is never written over. Exit 0 written, 2 refused.
+//   statement, signature or `.balance` entry that exists, a link included, is never written over,
+//   through or removed. Exit 0 written, 2 refused.
 //
 // deferred: the report is the verifier's own output in the CI job that ran the commit's code, so a
 // merged commit that forges it is signed; the human merge is what bounds that, until the verifier
 // runs where the commit's code cannot reach its output.
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
@@ -72,7 +73,7 @@ function readReport(file, sha) {
   if (verdicts.length !== 1 || first !== verdicts[0]) refuse('the report must open with its one VERDICT line');
   if (!/^\s*VERDICT\s*:\s*VERIFIED\s*$/.test(first)) refuse(`the verifier did not say VERIFIED: ${first.trim()}`);
   const targets = lines.filter((l) => /^\s*TARGET\s*:/.test(l));
-  if (targets.length !== 1 || !new RegExp(`(^|[^0-9a-f])${sha}([^0-9a-f]|$)`).test(targets[0])) refuse(`the report's TARGET does not name ${sha}`);
+  if (targets.length !== 1 || !new RegExp(`(^|[^0-9a-fA-F])${sha}([^0-9a-fA-F]|$)`).test(targets[0])) refuse(`the report's TARGET does not name ${sha}`);
   const probes = lines.filter((l) => /^\s*PROBES\s*:/.test(l));
   const m = probes.length === 1 ? /^\s*PROBES\s*:\s*(\d+)\s*\/\s*(\d+)/.exec(probes[0]) : null;
   if (!m || +m[1] < 1) refuse('VERIFIED with no probe run is the author\'s word, not the verifier\'s: nothing to sign');
@@ -91,12 +92,21 @@ function sign() {
   if (pub.error) refuse(`ssh-keygen could not run: ${pub.error.message}`);
   if (pub.status !== 0) refuse('the key could not be read (ssh-keygen -y failed)');
   if (!/^ssh-ed25519 /.test(pub.stdout)) refuse('the key is not ed25519, the only kind Balance verifies');
+  // Every entry on the way is read as itself, never through a link: a link committed to main would
+  // otherwise choose where the key's job writes, or what it removes.
+  const entry = (p) => { try { return lstatSync(p); } catch { return null; } };
+  for (const dir of [join(root, '.balance'), join(root, '.balance', 'attestations')]) {
+    const e = entry(dir);
+    if (e && !e.isDirectory()) refuse(`${dir} is not a directory of this repository (a link or a file)`);
+  }
   const statement = join(root, '.balance', 'attestations', `devanity-ci-${sha.slice(0, 12)}.json`);
-  if (existsSync(statement) || existsSync(`${statement}.sig`)) refuse(`${statement} exists; a statement is never written over`);
+  if (entry(statement) || entry(`${statement}.sig`)) refuse(`${statement} or its .sig exists; a statement is never written over`);
   mkdirSync(dirname(statement), { recursive: true });
   writeFileSync(statement, `{"commit":"${sha}","attests":"verified"}\n`, { flag: 'wx' });
   const s = keygen(['-q', '-Y', 'sign', '-n', 'balance', '-f', keyFile, statement]);
-  if (s.status !== 0 || !existsSync(`${statement}.sig`)) {
+  const sig = entry(`${statement}.sig`);
+  if (s.status !== 0 || !sig || !sig.isFile()) {
+    // Both were absent before this run, so what is there now is its own.
     rmSync(statement, { force: true }); rmSync(`${statement}.sig`, { force: true });
     refuse('ssh-keygen -Y sign failed; nothing was written');
   }

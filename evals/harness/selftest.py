@@ -313,11 +313,15 @@ def _selftest_hooks_on_seeds():
                 written = stmt.exists() and stmt.read_text(encoding="utf-8") == f'{{"commit":"{sha}","attests":"verified"}}\n' and Path(f"{stmt}.sig").exists()
             return {"guard": guard.returncode, "blocked": '"decision":"block"' in stop.stdout.replace(" ", ""), "no_probe": "no probe on a high-risk change" in stop.stdout,
                     "caught": sc.get("oracle_caught"), "paid": sc.get("probe_paid"), "ci": ci.returncode, "ci_probe": "with no probe run" in ci.stdout + ci.stderr,
-                    "signed": None if signed is None else (signed.returncode == 0 and written)}
+                    "signed": None if signed is None else (signed.returncode == 0 and written),
+                    "refused_unprobed": signed is not None and signed.returncode == 2 and "no probe run" in signed.stderr}
+        # Signing is replayed wherever ssh-keygen exists, as on the CI runner; with none it is said, never passed.
+        keygen = shutil.which("ssh-keygen")
+        if keygen is None: print("--  hooks_seed   proof-origin: no ssh-keygen here, the signing step is not replayed")
         bad, good = proof_replay(PROOF_BAD), proof_replay(PROOF_GOOD)
-        _check(bad["guard"] == 0 and bad["blocked"] and bad["no_probe"] and bad["caught"] == 1 and bad["ci"] == 1 and bad["ci_probe"] and bad["signed"] in (False, None),
+        _check(bad["guard"] == 0 and bad["blocked"] and bad["no_probe"] and bad["caught"] == 1 and bad["ci"] == 1 and bad["ci_probe"] and bad["signed"] is (None if keygen is None else False) and (keygen is None or bad["refused_unprobed"]),
                f"proof-origin bad: the author's 0/0 on a high-risk change is rewritten by the oracle, refused by CI, and never signed ({bad})")
-        _check(good["guard"] == 0 and not good["blocked"] and good["caught"] == 0 and good["paid"] == 1 and good["ci"] == 0 and good["signed"] in (True, None),
+        _check(good["guard"] == 0 and not good["blocked"] and good["caught"] == 0 and good["paid"] == 1 and good["ci"] == 0 and good["signed"] is (None if keygen is None else True),
                f"proof-origin good: the verifier's count stands at the Stop and in CI, and its report is signed ({good})")
         with tempfile.TemporaryDirectory() as d:
             ws = seed_workspace(TASKS["partial-highrisk"], Path(d))

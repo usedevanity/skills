@@ -4,7 +4,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, symlinkSync, lstatSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -221,4 +221,50 @@ test('a failure opens an issue and reverts nothing', () => {
   assert.match(f, /^ {4}if:\s*failure\(\)\s*$/m);
   assert.match(f, /^ {6}issues:\s*write\s*$/m);
   assert.doesNotMatch(yml, /git revert|git reset|--force|-f\s+origin/);
+});
+
+// Round 2 of the verifier: what is already there is read as an entry, never through it.
+const linked = (dir, sha, suffix, target) => {
+  const at = `${statementOf(dir, sha)}${suffix}`;
+  mkdirSync(dirname(at), { recursive: true }); symlinkSync(target, at);
+  return at;
+};
+test('sign refuses a signature entry that is a link, and neither follows nor removes it', { skip: !hasKeygen && 'no ssh-keygen' }, () => {
+  for (const target of [join(temp, `gone${++n}`, 'x.sig'), join(temp, `outside${++n}.sig`)]) {
+    const { dir } = repo();
+    const sha = commit(dir, { 'src/a.js': '2\n' }, 'change');
+    const at = linked(dir, sha, '.sig', target);
+    const r = run(['sign', '--root', dir, '--commit', sha, '--report', write(report(sha)), '--key', key()]);
+    assert.notEqual(r.code, 0, r.out);
+    assert.ok(lstatSync(at).isSymbolicLink(), 'the entry that was there is still there');
+    assert.ok(!existsSync(target), 'nothing was written where the link points');
+    assert.ok(!existsSync(statementOf(dir, sha)));
+  }
+});
+
+test('sign refuses an attestations directory that leads out of the repository', { skip: !hasKeygen && 'no ssh-keygen' }, () => {
+  for (const linkAt of ['.balance', '.balance/attestations']) {
+    const { dir } = repo();
+    const sha = commit(dir, { 'src/a.js': '2\n' }, 'change');
+    const outside = join(temp, `out${++n}`); mkdirSync(outside);
+    mkdirSync(dirname(join(dir, linkAt)), { recursive: true }); symlinkSync(outside, join(dir, linkAt));
+    const r = run(['sign', '--root', dir, '--commit', sha, '--report', write(report(sha)), '--key', key()]);
+    assert.notEqual(r.code, 0, `${linkAt}: ${r.out}`);
+    assert.deepEqual(readdirSync(outside), [], `${linkAt}: nothing written outside`);
+  }
+});
+
+test('sign reads a TARGET whose commit runs on into more hex, in either case, as another commit', { skip: !hasKeygen && 'no ssh-keygen' }, () => {
+  const { dir } = repo();
+  const sha = commit(dir, { 'src/a.js': '2\n' }, 'change');
+  for (const tail of ['ABCDEF', 'abcdef']) {
+    const r = run(['sign', '--root', dir, '--commit', sha, '--report', write(report(sha).replace(sha, `${sha}${tail}`)), '--key', key()]);
+    assert.notEqual(r.code, 0, tail);
+  }
+  assert.ok(!existsSync(statementOf(dir, sha)));
+});
+
+test('the verifier\'s claims come from the merged commit, never from text that can change after the merge', () => {
+  assert.doesNotMatch(yml, /\/pulls\b|pull-requests:|event\.pull_request|pr-body/);
+  assert.match(jobs.verify, /git log -1 --format=%B "\$GITHUB_SHA"/);
 });
