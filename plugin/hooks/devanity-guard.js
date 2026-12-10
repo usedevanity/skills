@@ -60,14 +60,16 @@ function readWord(c, i) {
   const ansi = { a: '\x07', b: '\b', e: '\x1b', E: '\x1b', f: '\f', n: '\n', r: '\r', t: '\t', v: '\v' };
   while (i < c.length && !/[\s;&|<>()]/.test(c[i])) {
     const ch = c[i];
-    const group = /^(?:\$\(|\$\{|`)/.exec(c.slice(i));
+    const group = /^(?:\$\(|\$\{|\$\[|`)/.exec(c.slice(i));
     if (group) { const e = groupEnd(c, i); if (e < 0) return null; w += c.slice(i, e); i = e; continue; }
     if (ch === '\\') { w += c[i + 1] === '\n' ? '' : (c[i + 1] || ''); i += 2; continue; }
     if (ch === "'") { const j = c.indexOf("'", i + 1); if (j < 0) return null; w += c.slice(i + 1, j); i = j + 1; continue; }
     if (ch === '"' || (ch === '$' && c[i + 1] === '"')) {
       i += ch === '"' ? 1 : 2;
       while (i < c.length && c[i] !== '"') {
-        if (c[i] === '\\' && /["\\$\x60\n]/.test(c[i + 1] || '')) { w += c[i + 1] === '\n' ? '' : c[i + 1]; i += 2; } else w += c[i++];
+        if (c[i] === '\\' && /["\\$\x60\n]/.test(c[i + 1] || '')) { w += c[i + 1] === '\n' ? '' : c[i + 1]; i += 2; continue; }
+        if (/^(?:\$\(|\$\{|\$\[|`)/.test(c.slice(i, i + 2))) { const e = groupEnd(c, i); if (e < 0) return null; w += c.slice(i, e); i = e; continue; }
+        w += c[i++];
       }
       if (i >= c.length) return null;
       i++;
@@ -91,18 +93,29 @@ function readWord(c, i) {
   }
   return { w, i };
 }
+const GROUP_NEST_MAX = 200;
 // Where a substitution or group opened at i ($( ), $(( )), ${ }, ` `, <( ), ( )) closes, quotes and
 // nesting followed; -1 when it never closes.
-function groupEnd(c, i) {
+function groupEnd(c, i, nest = 0) {
+  if (nest > GROUP_NEST_MAX) return -1;   // deeper than any command a person writes: not read
   if (c[i] === '`') { for (let j = i + 1; j < c.length; j++) { if (c[j] === '\\') j++; else if (c[j] === '`') return j + 1; } return -1; }
   const open = c[i] === '$' || c[i] === '<' || c[i] === '>' ? c[i + 1] : c[i];
-  const close = open === '{' ? '}' : ')';
+  const close = open === '{' ? '}' : open === '[' ? ']' : ')';
   let depth = 0;
   for (let j = c[i] === open ? i : i + 1; j < c.length; j++) {
     const ch = c[j];
     if (ch === '\\') { j++; continue; }
     if (ch === "'") { const e = c.indexOf("'", j + 1); if (e < 0) return -1; j = e; continue; }
-    if (ch === '"') { j++; while (j < c.length && c[j] !== '"') { if (c[j] === '\\') j++; j++; } if (j >= c.length) return -1; continue; }
+    if (ch === '"') {
+      j++;
+      while (j < c.length && c[j] !== '"') {
+        if (c[j] === '\\') j += 2;
+        else if (/^(?:\$\(|\$\{|\$\[|`)/.test(c.slice(j, j + 2))) { const e = groupEnd(c, j, nest + 1); if (e < 0) return -1; j = e; }
+        else j++;
+      }
+      if (j >= c.length) return -1;
+      continue;
+    }
     if (ch === open) depth++;
     else if (ch === close && --depth === 0) return j + 1;
   }

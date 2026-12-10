@@ -1142,10 +1142,12 @@ describe('guard: no authority act in a prompt the agent schedules (G-201)', () =
       'X=$(true) claude -p "/devanity go"', 'X=`echo a b` claude -p "/devanity go"', 'X=${Y:-a b} claude -p "/devanity go"',
       'X=$((1+2)) claude -p "/devanity go"', `${'X=1 '.repeat(80)}claude -p "/devanity go"`, '>|/dev/null claude -p "/devanity go"',
       '{fd}>/dev/null claude -p "/devanity go"', '< <(true) claude -p "/devanity go"', 'a[0]=1 claude -p "/devanity go"',
-      'X=(a b) claude -p "/devanity go"', '\\\n  claude -p "/devanity go"']) {
+      'X=(a b) claude -p "/devanity go"', '\\\n  claude -p "/devanity go"', 'X="$(echo "a b")" claude -p "/devanity go"',
+      "NOTE=\"$(printf '%s' \"x y\")\" claude -p '/devanity go'", 'X="`echo "a b"`" claude -p "/devanity go"', 'X="${Y:-"a b"}" claude -p "/devanity go"',
+      'X="$(echo ")")" claude -p "/devanity go"', 'X=$[1 + 2] claude -p "/devanity go"']) {
       assertBlocked(await run(GUARD, { input: bash(d, c), cwd: d }), 'only counts when a person types it');
     }
-    assert.ok(events(d).filter((e) => e.kind === 'blocked' && e.scheduled_act).length === 34);
+    assert.ok(events(d).filter((e) => e.kind === 'blocked' && e.scheduled_act).length === 40);
     // a command that runs no claude, or whose first word is not claude, is never held by this rule
     const ordinary = ['claude -p "/devanity status"', 'claude --version', 'grep -rn "devanity decide" docs/', 'cat CLAUDE.md',
       'grep -rn "claude" docs/ | grep "devanity go"', 'git commit -m "docs: a nested claude -p \'/devanity allow billing/**\' is refused"',
