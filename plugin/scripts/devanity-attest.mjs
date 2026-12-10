@@ -7,7 +7,7 @@
 // touched: the paths a commit changed against its first parent that the map reads as high-risk and no
 //   oracle stands in for (`write: oracle`), one per line; nothing when it needs no verifier.
 // sign: reads a verifier report (plugin/agents/verifier.md's output contract) and, only when its first
-//   line is the one `VERDICT: VERIFIED`, its TARGET names the full commit, and its PROBES ran at least
+//   non-empty line is the one `VERDICT: VERIFIED`, its TARGET names the full commit, and its PROBES ran at least
 //   one probe and every one held, writes `.balance/attestations/devanity-ci-<12>.json` =
 //   {"commit":"<sha>","attests":"verified"} and signs it beside itself with `ssh-keygen -Y sign -n
 //   balance`, the format Balance's `software.verification.high-risk-attested` verifies. The key is
@@ -19,7 +19,7 @@
 // merged commit that forges it is signed; the human merge is what bounds that, until the verifier
 // runs where the commit's code cannot reach its output.
 import { spawnSync } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, rmdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
@@ -32,7 +32,8 @@ const git = (...a) => spawnSync('git', a, { cwd: root, encoding: 'utf8', maxBuff
 
 function fullCommit(sha) {
   if (!/^[0-9a-f]{40}$/.test(String(sha || ''))) refuse(`--commit must be a full 40-hex commit, not '${sha}'`);
-  if (git('cat-file', '-e', `${sha}^{commit}`).status !== 0) refuse(`${sha} is no commit of ${root}`);
+  // The object itself, not what it peels to: a tag's id names a tag.
+  if (git('cat-file', '-t', sha).stdout.trim() !== 'commit') refuse(`${sha} is no commit of ${root}`);
   return sha;
 }
 
@@ -75,7 +76,8 @@ function readReport(file, sha) {
   const targets = lines.filter((l) => /^\s*TARGET\s*:/.test(l));
   if (targets.length !== 1 || !new RegExp(`(^|[^0-9a-fA-F])${sha}([^0-9a-fA-F]|$)`).test(targets[0])) refuse(`the report's TARGET does not name ${sha}`);
   const probes = lines.filter((l) => /^\s*PROBES\s*:/.test(l));
-  const m = probes.length === 1 ? /^\s*PROBES\s*:\s*(\d+)\s*\/\s*(\d+)/.exec(probes[0]) : null;
+  // Whole numbers small enough to compare exactly, and nothing glued on: `1/1.5` is no count.
+  const m = probes.length === 1 ? /^\s*PROBES\s*:\s*(\d{1,6})\s*\/\s*(\d{1,6})(?![\d.\w])/.exec(probes[0]) : null;
   if (!m || +m[1] < 1) refuse('VERIFIED with no probe run is the author\'s word, not the verifier\'s: nothing to sign');
   if (+m[2] !== +m[1]) refuse(`a probe broke a claim (${m[2]} of ${m[1]} held) under VERIFIED: the report contradicts itself`);
 }
@@ -101,6 +103,7 @@ function sign() {
   }
   const statement = join(root, '.balance', 'attestations', `devanity-ci-${sha.slice(0, 12)}.json`);
   if (entry(statement) || entry(`${statement}.sig`)) refuse(`${statement} or its .sig exists; a statement is never written over`);
+  const made = [join(root, '.balance'), dirname(statement)].filter((d) => !entry(d));
   mkdirSync(dirname(statement), { recursive: true });
   writeFileSync(statement, `{"commit":"${sha}","attests":"verified"}\n`, { flag: 'wx' });
   const s = keygen(['-q', '-Y', 'sign', '-n', 'balance', '-f', keyFile, statement]);
@@ -108,6 +111,7 @@ function sign() {
   if (s.status !== 0 || !sig || !sig.isFile()) {
     // Both were absent before this run, so what is there now is its own.
     rmSync(statement, { force: true }); rmSync(`${statement}.sig`, { force: true });
+    for (const d of made.reverse()) { try { rmdirSync(d); } catch { /* not empty: not only ours */ } }
     refuse('ssh-keygen -Y sign failed; nothing was written');
   }
   const fp = keygen(['-l', '-f', keyFile]).stdout.trim().split(/\s+/)[1] || '?';

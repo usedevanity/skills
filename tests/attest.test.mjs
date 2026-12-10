@@ -268,3 +268,38 @@ test('the verifier\'s claims come from the merged commit, never from text that c
   assert.doesNotMatch(yml, /\/pulls\b|pull-requests:|event\.pull_request|pr-body/);
   assert.match(jobs.verify, /git log -1 --format=%B "\$GITHUB_SHA"/);
 });
+
+// Round 3 of the verifier.
+test('a tag that points at a commit is not the commit: touched and sign refuse its id', { skip: !hasKeygen && 'no ssh-keygen' }, () => {
+  const { dir } = repo();
+  const sha = commit(dir, { 'src/a.js': '2\n' }, 'change');
+  git(dir, '-c', 'user.email=a@b', '-c', 'user.name=a', 'tag', '-a', 'v1', '-m', 'v1');
+  const tag = git(dir, 'rev-parse', 'v1').stdout.trim();
+  assert.notEqual(tag, sha);
+  assert.notEqual(run(['touched', '--root', dir, '--commit', tag]).code, 0);
+  assert.notEqual(run(['sign', '--root', dir, '--commit', tag, '--report', write(report(tag)), '--key', key()]).code, 0);
+  assert.ok(!existsSync(join(dir, '.balance')));
+});
+
+test('a PROBES count that is not a plain whole number, or too large to compare exactly, is refused', { skip: !hasKeygen && 'no ssh-keygen' }, () => {
+  for (const probes of ['9007199254740993/9007199254740992', '1/1.5', '1.5/1', '3/3x']) {
+    const { dir } = repo();
+    const sha = commit(dir, { 'src/a.js': '2\n' }, 'change');
+    const r = run(['sign', '--root', dir, '--commit', sha, '--report', write(report(sha, { probes })), '--key', key()]);
+    assert.notEqual(r.code, 0, probes);
+    assert.ok(!existsSync(join(dir, '.balance')), probes);
+  }
+});
+
+test('a sign that fails leaves no directory it made behind', { skip: !hasKeygen && 'no ssh-keygen' }, () => {
+  const { dir } = repo();
+  const sha = commit(dir, { 'src/a.js': '2\n' }, 'change');
+  const k = key();
+  // An ssh-keygen that reads keys as the real one does and fails only to sign.
+  const real = spawnSync('sh', ['-c', 'command -v ssh-keygen'], { encoding: 'utf8' }).stdout.trim();
+  const bin = join(temp, `bin${++n}`); mkdirSync(bin);
+  writeFileSync(join(bin, 'ssh-keygen'), `#!/bin/sh\ncase " $* " in *" -Y "*) exit 1;; esac\nexec "${real}" "$@"\n`, { mode: 0o755 });
+  const r = run(['sign', '--root', dir, '--commit', sha, '--report', write(report(sha)), '--key', k], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } });
+  assert.notEqual(r.code, 0);
+  assert.ok(!existsSync(join(dir, '.balance')));
+});
