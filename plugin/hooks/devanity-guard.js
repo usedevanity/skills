@@ -54,8 +54,45 @@ const SCHEDULERS = /^(?:CronCreate|ScheduleWakeup|RemoteTrigger|SendMessage|mcp_
 // inside a longer text, the plain word form.
 // A command that starts another claude session: its prompt is the agent's text, as a scheduled one is (G-201).
 // A command that is itself a claude launch (its first word, by any path): its prompt is the agent's text.
-// The first word as the shell reads it (quotes and escapes removed), by any path.
-const claudeFirst = (c) => /^(?:\S*\/)?claude$/.test(((/^\s*([^\s;&|<>]+)/.exec(c) || [])[1] || '').replace(/\$'/g, '').replace(/['"\\]/g, ''));
+// The first word as the shell reads it: quotes removed, escapes and $'…' decoded, up to an
+// unquoted blank or operator. A claude launch is that word naming claude, by any path.
+function firstWord(c) {
+  let i = 0;
+  let w = '';
+  while (i < c.length && /\s/.test(c[i])) i++;
+  const ansi = { a: '\x07', b: '\b', e: '\x1b', E: '\x1b', f: '\f', n: '\n', r: '\r', t: '\t', v: '\v' };
+  while (i < c.length && !/[\s;&|<>()]/.test(c[i])) {
+    const ch = c[i];
+    if (ch === '\\') { w += c[i + 1] === '\n' ? '' : (c[i + 1] || ''); i += 2; continue; }
+    if (ch === "'") { const j = c.indexOf("'", i + 1); if (j < 0) return null; w += c.slice(i + 1, j); i = j + 1; continue; }
+    if (ch === '"') {
+      i++;
+      while (i < c.length && c[i] !== '"') {
+        if (c[i] === '\\' && /["\\$\x60\n]/.test(c[i + 1] || '')) { w += c[i + 1] === '\n' ? '' : c[i + 1]; i += 2; } else w += c[i++];
+      }
+      if (i >= c.length) return null;
+      i++;
+      continue;
+    }
+    if (ch === '$' && c[i + 1] === "'") {
+      i += 2;
+      while (i < c.length && c[i] !== "'") {
+        if (c[i] !== '\\') { w += c[i++]; continue; }
+        const m = /^\\(?:x([0-9a-fA-F]{1,2})|u([0-9a-fA-F]{1,4})|U([0-9a-fA-F]{1,8})|([0-7]{1,3})|(.))/s.exec(c.slice(i));
+        if (!m) { i++; continue; }
+        const code = m[1] || m[2] || m[3];
+        w += code ? String.fromCodePoint(parseInt(code, 16)) : m[4] ? String.fromCharCode(parseInt(m[4], 8)) : (ansi[m[5]] !== undefined ? ansi[m[5]] : m[5]);
+        i += m[0].length;
+      }
+      i++;
+      continue;
+    }
+    w += ch;
+    i++;
+  }
+  return w;
+}
+const claudeFirst = (c) => { const w = firstWord(c); return !!w && path.posix.basename(w) === 'claude'; };
 const AUTHORITY_TEXT = /(?:^|[^\w-])\/?(?:devanity:)?devanity\s+(?:decide|accept|allow|go)(?![\w-])/i;
 const PROTECTED = rules.PROTECTED;   // no rules file can demote them, no approved scope reaches them
 // What lifts a block here is permission, not a choice: the message names the one command that grants
@@ -668,7 +705,8 @@ function evaluate(payload, env, opts = {}) {
 
   const realRoot = realish(root);
   // (w) a checkout around this one that is the same repository (this session runs in its nested
-  // worktree, as a subagent's `.claude/worktrees/<id>`) is not another: this worktree's map judges here
+  // worktree, as a subagent's `.claude/worktrees/<id>`) is not another for what this worktree holds:
+  // this worktree's map judges there; what lies outside it is still judged by the checkout around it
   const ownCommon = commonDirOf(realRoot);
   const sameRepo = (o) => !!ownCommon && realRoot.startsWith(o + path.sep) && commonDirOf(o) === ownCommon;
   const ledgerReal = (() => { const dir = ledger.ledgerDir(root); return dir ? realish(dir) : null; })();
@@ -700,7 +738,8 @@ function evaluate(payload, env, opts = {}) {
     // repository) keeps its own; this map still holds for what this tree holds.
     if (!opts.elsewhere) {
       for (const at of resolvedOnce || resolved === abs ? [abs] : [abs, resolved]) {
-        for (const owner of ownersOf(at, owners)) if (owner !== realRoot && !sameRepo(owner)) elsewhere.push({ abs: at, via, owner });
+        const inHere = realish(at).startsWith(realRoot + path.sep);
+        for (const owner of ownersOf(at, owners)) if (owner !== realRoot && !(inHere && sameRepo(owner))) elsewhere.push({ abs: at, via, owner });
       }
     }
     // Through a link, or under another name of the tree (a link to it, /proc/self/cwd), the path

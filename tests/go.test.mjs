@@ -75,9 +75,12 @@ describe('go: one typed word approves the declared scope of the open change (P-0
     const w = join(m, '.claude', 'worktrees', 'agent-1');
     spawnSync('git', ['worktree', 'add', '-q', '--detach', w], { cwd: m });
     change(w, 'src/**, billing/**');
+    // the checkout around it still judges what lies outside the worktree, by its own map
+    await blocked(w, '../../../billing/x.py');
     assert.match(await say(w, '/devanity go'), /^DEVANITY GO: change C-1 approved/);
     for (const rel of ['src/x.py', 'billing/x.py']) await free(w, rel);
-    await blocked(w, 'ops/scripts/x.py');
+    await blocked(w, 'ops/scripts/x.py');    await blocked(w, '../../../ops/scripts/x.py');
+    await blocked(w, '../../../devanity.rules.json');
   });
 
   test('three high-risk areas: blocked before `go`, free after it inside the scope, blocked outside it, and over with the change', async () => {
