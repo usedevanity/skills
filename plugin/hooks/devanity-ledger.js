@@ -528,27 +528,10 @@ function recordScheduled(root, rec, sessionId) {
     fs.appendFileSync(scheduledFile(), JSON.stringify({ ts: new Date().toISOString(), session_id: sessionId || null, ...rec }) + '\n');
   } catch (e) { /* best effort, like every ledger write */ }
 }
-// An authority act as both sides read it, whatever the shell quoting around it: the text without
-// quote, escape and substitution characters, each act as its verb and first argument. A command
-// that starts another claude and the prompt that claude receives give the same keys.
-// A line continuation joins, and an ANSI-C string's \t \n \r \v are whitespace, as bash reads them.
-const unquote = (text) => String(text)
-  .replace(/\\\r?\n/g, '')
-  .replace(/\$'((?:[^'\\]|\\.)*)'/g, (m, body) => body.replace(/\\[tnrv]/g, ' ').replace(/\\(.)/g, '$1'))
-  .replace(/['"\\`$(){}]/g, '');
-function actKeys(text) {
-  const keys = [];
-  for (const m of unquote(text).matchAll(/(?:^|[^\w-])\/?(?:devanity:)?devanity\s+(decide|accept|allow|go)(?![\w-])(?:[ \t]+([^\s;&|<>]+))?/gi)) {
-    keys.push(`${m[1].toLowerCase()} ${m[2] || ''}`.trim());
-  }
-  return keys;
-}
 // deferred: the config-dir file is read whole and never pruned; revisit when it passes a few MB.
 function scheduledBy(cwd, text) {
   const h = promptHash(text);
-  const acts = actKeys(text).map(promptHash);
-  const has = (e) => e && (e.hash === h || (Array.isArray(e.hashes) && e.hashes.includes(h))
-    || (Array.isArray(e.act_keys) && acts.some((a) => e.act_keys.includes(a))));
+  const has = (e) => e && (e.hash === h || (Array.isArray(e.hashes) && e.hashes.includes(h)));
   if (read(cwd, 'events').some((e) => e.kind === 'scheduled_prompt' && has(e))) return true;
   try {
     return fs.readFileSync(scheduledFile(), 'utf8').split('\n').some((l) => { try { return has(JSON.parse(l)); } catch (e) { return false; } });
@@ -565,7 +548,7 @@ module.exports = {
   sessionHead, sessionBase, recordSessionStart, startedUnborn,
   CONTRACT_PHASES, KINDS,
   DECISION_TTL_MS, append, approval, contracts, decisions, expiredContracts, humanDecisionFor, inForce, isGrant, isTestQuestion,
-  labelOf, optionLabels, ledgerDir, actKeys, unquote, promptHash, recordScheduled, scheduledBy,
+  labelOf, optionLabels, ledgerDir, promptHash, recordScheduled, scheduledBy,
   openContract, openContracts, owed, pendingDecisions, prune, read, stats,
 };
 

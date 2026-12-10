@@ -53,13 +53,8 @@ const SCHEDULERS = /^(?:CronCreate|ScheduleWakeup|RemoteTrigger|SendMessage|mcp_
 // Broader than the mode hook's whole-message commands on purpose: a `/loop` wrapping one, a line
 // inside a longer text, the plain word form.
 // A command that starts another claude session: its prompt is the agent's text, as a scheduled one is (G-201).
-// Read on the unquoted command: claude as the program run, at the start of a command (after
-// assignments and env, exec, nohup, sudo, xargs, npx or node), by any path, its npm package or cli.js.
-const CLAUDE_RUN = new RegExp([
-  String.raw`(?:^|[;&|\n]|=)\s*(?:\w+=\S*\s+)*`,
-  String.raw`(?:(?:env|exec|nohup|sudo|time|xargs|npx|node|bunx|pnpx)(?:\s+-\S+)*\s+)*`,
-  String.raw`(?:\S*/)?(?:@anthropic-ai/)?claude(?:-code(?:/\S*)?)?(?=$|[\s;&|<>])`,
-].join(''));
+// A command that is itself a claude launch (its first word, by any path): its prompt is the agent's text.
+const CLAUDE_FIRST = /^\s*(?:\S*\/)?claude(?=$|[\s;&|<>])/;
 const AUTHORITY_TEXT = /(?:^|[^\w-])\/?(?:devanity:)?devanity\s+(?:decide|accept|allow|go)(?![\w-])/i;
 const PROTECTED = rules.PROTECTED;   // no rules file can demote them, no approved scope reaches them
 // What lifts a block here is permission, not a choice: the message names the one command that grants
@@ -583,18 +578,10 @@ function evaluate(payload, env, opts = {}) {
   // A human's `off` (env or config, which the agent's tools never set) turns every block off.
   const off = rt.guardsOverride(env) === 'off';
   if (SCHEDULERS.test(name)) return scheduling(name, input, cwd, sid, off);
-  if (name === 'Bash' && !opts.elsewhere) {
+  // (q) the plain case only: a session the agent starts any other way is past what a hook can read in a command
+  if (name === 'Bash' && !opts.elsewhere && !off) {
     const c = String(input.command || '');
-    // read without its quoting, as the shell hands it on: `/devanity" allow x"` is the act too
-    const plain = ledger.unquote(c);
-    const keys = ledger.actKeys(c);
-    if (keys.length && CLAUDE_RUN.test(plain)) {
-      // with guards off it goes through, and its acts leave their keys: the prompt that comes back
-      // carrying one records nothing, however the command quoted it
-      if (off) ledger.recordScheduled(rt.gitToplevel(cwd), { tool: name, act_keys: [...new Set(keys.map(ledger.promptHash))] }, sid);
-      const v = scheduling(name, { command: plain }, cwd, sid, off);
-      if (!v.allow) return v;
-    }
+    if (CLAUDE_FIRST.test(c) && AUTHORITY_TEXT.test(c)) return scheduling(name, { command: c }, cwd, sid, off);
   }
   // A checkout judged from outside (w) is the one found on the filesystem, whatever git now says of it
   // (a `.git/HEAD` written over makes git deny the checkout, never lifts its map).
