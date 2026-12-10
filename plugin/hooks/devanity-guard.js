@@ -58,7 +58,7 @@ const SCHEDULERS = /^(?:CronCreate|ScheduleWakeup|RemoteTrigger|SendMessage|mcp_
 function readWord(c, i) {
   let w = '';
   const ansi = { a: '\x07', b: '\b', e: '\x1b', E: '\x1b', f: '\f', n: '\n', r: '\r', t: '\t', v: '\v' };
-  while (i < c.length && !/[\s;&|<>()]/.test(c[i])) {
+  while (i < c.length && !/[ \t\n;&|<>()]/.test(c[i])) {
     const ch = c[i];
     const group = /^(?:\$\(|\$\{|\$\[|`)/.exec(c.slice(i));
     if (group) { const e = groupEnd(c, i); if (e < 0) return null; w += c.slice(i, e); i = e; continue; }
@@ -139,7 +139,7 @@ function groupEnd(c, i, nest = 0) {
 function commandName(c) {
   let i = 0;
   for (;;) {
-    while (i < c.length && (/\s/.test(c[i]) || (c[i] === '\\' && c[i + 1] === '\n'))) i += c[i] === '\\' ? 2 : 1;
+    while (i < c.length && (/[ \t\n]/.test(c[i]) || (c[i] === '\\' && c[i + 1] === '\n'))) i += c[i] === '\\' ? 2 : 1;
     if (i >= c.length) return null;
     if (c[i] === '#') { const e = c.indexOf('\n', i); if (e < 0) return null; i = e + 1; continue; }
     const redirect = /^(?:\d+|\{\w+\})?(?:&>>?|>\||>>?&?|<<<|<<-?|<&|<>|<|>)/.exec(c.slice(i));
@@ -152,7 +152,7 @@ function commandName(c) {
       i = t.i;
       continue;
     }
-    const assign = /^[A-Za-z_]\w*(?:\[[^\]]*\])?\+?=/.exec(c.slice(i));
+    const assign = /^[A-Za-z_]\w*(?:\[(?:'[^']*'|"[^"]*"|[^\]'"])*\])?\+?=/.exec(c.slice(i));
     if (assign) {
       i += assign[0].length;
       if (c[i] === '(') { const e = groupEnd(c, i); if (e < 0) return null; i = e; continue; }
@@ -165,7 +165,13 @@ function commandName(c) {
     return r ? r.w : null;
   }
 }
-const claudeFirst = (c) => { const w = commandName(c); return !!w && path.posix.basename(w) === 'claude'; };
+// A command whose name the reader cannot read is held when claude appears in it as a word: unread
+// is never let through as a launch (a command bash cannot parse either is refused with it).
+const claudeFirst = (c) => {
+  const w = commandName(c);
+  if (w === null) return /(?:^|[^\w.-])claude(?:[^\w.-]|$)/.test(c);
+  return path.posix.basename(w) === 'claude';
+};
 const AUTHORITY_TEXT = /(?:^|[^\w-])\/?(?:devanity:)?devanity\s+(?:decide|accept|allow|go)(?![\w-])/i;
 const PROTECTED = rules.PROTECTED;   // no rules file can demote them, no approved scope reaches them
 // What lifts a block here is permission, not a choice: the message names the one command that grants
@@ -247,7 +253,7 @@ function multiLinked(resolved) {
       const buf = Buffer.alloc(Math.min(st.size, 65536));
       head = buf.toString('utf8', 0, fs.readSync(fd, buf, 0, buf.length, 0));
     } finally { fs.closeSync(fd); }
-  } catch (e) { return true; }   // unreadable: it may be either, so it is held
+  } catch (e) { return false; }   // unreadable: its content is not known to be a record, written as before
   // a devanity record: a ledger line (session_id), a map (version with paths or defaults), a decided record (rule)
   const record = (text) => {
     let v;

@@ -973,6 +973,12 @@ describe('guard: the written file\'s repository (G-203)', () => {
     writeFileSync(join(store, 'rules.json'), JSON.stringify({ version: 1, paths: {} }));
     linkSync(join(store, 'rules.json'), join(d, 'src', 'r.json'));
     assertBlocked(await run(GUARD, { input: edit(d, 'src/r.json'), cwd: d }), 'hard link');
+    if (process.getuid && process.getuid() !== 0) {   // root reads every file: the case needs a user
+      writeFileSync(join(store, 'wo.txt'), 'plain text');
+      linkSync(join(store, 'wo.txt'), join(d, 'src', 'wo.txt'));
+      spawnSync('chmod', ['0222', join(store, 'wo.txt')]);
+      assertAllowed(await run(GUARD, { input: edit(d, 'src/wo.txt'), cwd: d }));
+    }
     writeFileSync(join(store, 'empty.py'), '');
     linkSync(join(store, 'empty.py'), join(d, 'src', '__init__.py'));
     assertAllowed(await run(GUARD, { input: edit(d, 'src/__init__.py'), cwd: d }));
@@ -1157,10 +1163,12 @@ describe('guard: no authority act in a prompt the agent schedules (G-201)', () =
       'X=(a b) claude -p "/devanity go"', '\\\n  claude -p "/devanity go"', 'X="$(echo "a b")" claude -p "/devanity go"',
       "NOTE=\"$(printf '%s' \"x y\")\" claude -p '/devanity go'", 'X="`echo "a b"`" claude -p "/devanity go"', 'X="${Y:-"a b"}" claude -p "/devanity go"',
       'X="$(echo ")")" claude -p "/devanity go"', 'X=$[1 + 2] claude -p "/devanity go"', 'X=${Y:-$(echo })} claude -p "/devanity go"',
-      'X=$(echo ${Y:-)}) claude -p "/devanity go"', "X=$(echo $'a\\'b') claude -p '/devanity go'", "MSG=\"$(printf $'it\\'s %s' ok)\" claude -p '/devanity go'"]) {
+      'X=$(echo ${Y:-)}) claude -p "/devanity go"', "X=$(echo $'a\\'b') claude -p '/devanity go'", "MSG=\"$(printf $'it\\'s %s' ok)\" claude -p '/devanity go'",
+      "X=${Y#(} claude -p '/devanity go'", 'X="${Y:-(}" claude -p "/devanity go"', 'X=a\u00a0b claude -p "/devanity go"',
+      '2>a\u00a0b claude -p "/devanity go"', "a[']']=1 claude -p '/devanity go'", 'a["]"]=1 claude -p "/devanity go"']) {
       assertBlocked(await run(GUARD, { input: bash(d, c), cwd: d }), 'only counts when a person types it');
     }
-    assert.ok(events(d).filter((e) => e.kind === 'blocked' && e.scheduled_act).length === 44);
+    assert.ok(events(d).filter((e) => e.kind === 'blocked' && e.scheduled_act).length === 50);
     // a command that runs no claude, or whose first word is not claude, is never held by this rule
     const ordinary = ['claude -p "/devanity status"', 'claude --version', 'grep -rn "devanity decide" docs/', 'cat CLAUDE.md',
       'grep -rn "claude" docs/ | grep "devanity go"', 'git commit -m "docs: a nested claude -p \'/devanity allow billing/**\' is refused"',
