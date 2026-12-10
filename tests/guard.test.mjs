@@ -973,6 +973,9 @@ describe('guard: the written file\'s repository (G-203)', () => {
     writeFileSync(join(store, 'rules.json'), JSON.stringify({ version: 1, paths: {} }));
     linkSync(join(store, 'rules.json'), join(d, 'src', 'r.json'));
     assertBlocked(await run(GUARD, { input: edit(d, 'src/r.json'), cwd: d }), 'hard link');
+    writeFileSync(join(store, 'bom.json'), '\ufeff' + JSON.stringify({ version: 1, paths: {} }));
+    linkSync(join(store, 'bom.json'), join(d, 'src', 'b.json'));
+    assertBlocked(await run(GUARD, { input: edit(d, 'src/b.json'), cwd: d }), 'hard link');
   });
 
   test('a human\'s guards off turns these blocks off too, and a scheduled act still records nothing', async () => {
@@ -1127,10 +1130,12 @@ describe('guard: no authority act in a prompt the agent schedules (G-201)', () =
     const d = repo();
     for (const c of ['claude -p "/devanity allow billing/**"', "  /usr/local/bin/claude --print '/devanity go'",
       "claude<<'EOF'\n/devanity allow billing/**\nEOF", "claude>out.log -p '/devanity:devanity decide G-1 a'",
-      '"claude" -p "/devanity go"', '\\claude -p "/devanity go"', "'claude' -p '/devanity allow billing/**'"]) {
+      '"claude" -p "/devanity go"', '\\claude -p "/devanity go"', "'claude' -p '/devanity allow billing/**'",
+      'c\\laude -p "/devanity go"', "cl''aude -p '/devanity go'", '"cl"aude -p "/devanity go"', "$'claude' -p '/devanity go'",
+      '/usr/bin/"claude" -p "/devanity go"', 'claude"" -p "/devanity go"']) {
       assertBlocked(await run(GUARD, { input: bash(d, c), cwd: d }), 'only counts when a person types it');
     }
-    assert.ok(events(d).filter((e) => e.kind === 'blocked' && e.scheduled_act).length === 7);
+    assert.ok(events(d).filter((e) => e.kind === 'blocked' && e.scheduled_act).length === 13);
     // a command that runs no claude, or whose first word is not claude, is never held by this rule
     const ordinary = ['claude -p "/devanity status"', 'claude --version', 'grep -rn "devanity decide" docs/', 'cat CLAUDE.md',
       'grep -rn "claude" docs/ | grep "devanity go"', 'git commit -m "docs: a nested claude -p \'/devanity allow billing/**\' is refused"',

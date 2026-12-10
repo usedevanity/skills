@@ -54,7 +54,8 @@ const SCHEDULERS = /^(?:CronCreate|ScheduleWakeup|RemoteTrigger|SendMessage|mcp_
 // inside a longer text, the plain word form.
 // A command that starts another claude session: its prompt is the agent's text, as a scheduled one is (G-201).
 // A command that is itself a claude launch (its first word, by any path): its prompt is the agent's text.
-const CLAUDE_FIRST = /^\s*\\?(['"]?)(?:\S*\/)?claude\1(?=$|[\s;&|<>])/;
+// The first word as the shell reads it (quotes and escapes removed), by any path.
+const claudeFirst = (c) => /^(?:\S*\/)?claude$/.test(((/^\s*([^\s;&|<>]+)/.exec(c) || [])[1] || '').replace(/\$'/g, '').replace(/['"\\]/g, ''));
 const AUTHORITY_TEXT = /(?:^|[^\w-])\/?(?:devanity:)?devanity\s+(?:decide|accept|allow|go)(?![\w-])/i;
 const PROTECTED = rules.PROTECTED;   // no rules file can demote them, no approved scope reaches them
 // What lifts a block here is permission, not a choice: the message names the one command that grants
@@ -141,7 +142,7 @@ function multiLinked(resolved) {
   // a devanity record: a ledger line (session_id), a map (version with paths or defaults), a decided record (rule)
   const record = (text) => {
     let v;
-    try { v = JSON.parse(text); } catch (e) { return false; }
+    try { v = JSON.parse(text.replace(/^\uFEFF/, '')); } catch (e) { return false; }
     if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
     return 'session_id' in v || 'rule' in v || ('version' in v && ('paths' in v || 'defaults' in v));
   };
@@ -535,6 +536,21 @@ function ownersOf(abs, memo) {
   return climb(inGit ? inGit[1] || path.sep : abs);
 }
 
+// The git directory every worktree of a checkout shares, read from the filesystem alone: a linked
+// worktree (a `.git` file) points into it. Two checkouts that share it are one repository.
+function commonDirOf(dir) {
+  try {
+    const dot = path.join(dir, '.git');
+    if (fs.statSync(dot).isDirectory()) return fs.realpathSync(dot);
+    const m = /^gitdir:\s*(.+)$/m.exec(fs.readFileSync(dot, 'utf8'));
+    if (!m) return null;
+    const gitdir = path.resolve(dir, m[1].trim());
+    let common = gitdir;
+    try { common = path.resolve(gitdir, fs.readFileSync(path.join(gitdir, 'commondir'), 'utf8').trim()); } catch (e) { /* a submodule: its own */ }
+    return fs.realpathSync(common);
+  } catch (e) { return null; }
+}
+
 // (w) The writes another checkout owns, judged by its map and ledger: one evaluation per checkout.
 // Each checkout costs one evaluation: past OWNERS_MAX the call is refused whole, never judged in part.
 const OWNERS_MAX = 16;
@@ -586,7 +602,7 @@ function evaluate(payload, env, opts = {}) {
   // (q) the plain case only: a session the agent starts any other way is past what a hook can read in a command
   if (name === 'Bash' && !opts.elsewhere && !off) {
     const c = String(input.command || '');
-    if (CLAUDE_FIRST.test(c) && AUTHORITY_TEXT.test(c)) return scheduling(name, { command: c }, cwd, sid, off);
+    if (claudeFirst(c) && AUTHORITY_TEXT.test(c)) return scheduling(name, { command: c }, cwd, sid, off);
   }
   // A checkout judged from outside (w) is the one found on the filesystem, whatever git now says of it
   // (a `.git/HEAD` written over makes git deny the checkout, never lifts its map).
@@ -651,6 +667,10 @@ function evaluate(payload, env, opts = {}) {
   const memo = {};
 
   const realRoot = realish(root);
+  // (w) a checkout around this one that is the same repository (this session runs in its nested
+  // worktree, as a subagent's `.claude/worktrees/<id>`) is not another: this worktree's map judges here
+  const ownCommon = commonDirOf(realRoot);
+  const sameRepo = (o) => !!ownCommon && realRoot.startsWith(o + path.sep) && commonDirOf(o) === ownCommon;
   const ledgerReal = (() => { const dir = ledger.ledgerDir(root); return dir ? realish(dir) : null; })();
   const protectedFiles = ledgerReal ? [...ledger.KINDS.map((k) => path.join(ledgerReal, `${k}.jsonl`)), path.join(realRoot, rules.FILE)] : [path.join(realRoot, rules.FILE)];
   const checkPath = (target, via, resolvedOnce) => {
@@ -680,7 +700,7 @@ function evaluate(payload, env, opts = {}) {
     // repository) keeps its own; this map still holds for what this tree holds.
     if (!opts.elsewhere) {
       for (const at of resolvedOnce || resolved === abs ? [abs] : [abs, resolved]) {
-        for (const owner of ownersOf(at, owners)) if (owner !== realRoot) elsewhere.push({ abs: at, via, owner });
+        for (const owner of ownersOf(at, owners)) if (owner !== realRoot && !sameRepo(owner)) elsewhere.push({ abs: at, via, owner });
       }
     }
     // Through a link, or under another name of the tree (a link to it, /proc/self/cwd), the path

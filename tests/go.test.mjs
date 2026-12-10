@@ -70,6 +70,16 @@ const change = (d, scope, id = 'C-1', extra = {}) => ledger.append(d, 'contracts
 const humans = (d) => ledger.decisions(d).filter((x) => x.by === 'human');
 
 describe('go: one typed word approves the declared scope of the open change (P-001)', () => {
+  test('a subagent worktree nested in the checkout (.claude/worktrees) writes its approved scope as the checkout does', async () => {
+    const m = repo();
+    const w = join(m, '.claude', 'worktrees', 'agent-1');
+    spawnSync('git', ['worktree', 'add', '-q', '--detach', w], { cwd: m });
+    change(w, 'src/**, billing/**');
+    assert.match(await say(w, '/devanity go'), /^DEVANITY GO: change C-1 approved/);
+    for (const rel of ['src/x.py', 'billing/x.py']) await free(w, rel);
+    await blocked(w, 'ops/scripts/x.py');
+  });
+
   test('three high-risk areas: blocked before `go`, free after it inside the scope, blocked outside it, and over with the change', async () => {
     const d = repo();
     change(d, 'billing/**, ops/hooks/**, src/**');
