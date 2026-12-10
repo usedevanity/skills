@@ -52,6 +52,8 @@ const FILE_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
 const SCHEDULERS = /^(?:CronCreate|ScheduleWakeup|RemoteTrigger|SendMessage|mcp__.+__(?:send_later|create_trigger|update_trigger|fire_trigger|send_message))$/;
 // Broader than the mode hook's whole-message commands on purpose: a `/loop` wrapping one, a line
 // inside a longer text, the plain word form.
+// A command that starts another claude session: its prompt is the agent's text, as a scheduled one is (G-201).
+const CLAUDE_RUN = /(?:^|[\s;&|(`'"=/])claude(?:-code)?(?=$|[\s;&|)`'"])/;
 const AUTHORITY_TEXT = /(?:^|[^\w-])\/?(?:devanity:)?devanity\s+(?:decide|accept|allow|go)(?![\w-])/i;
 const PROTECTED = rules.PROTECTED;   // no rules file can demote them, no approved scope reaches them
 // What lifts a block here is permission, not a choice: the message names the one command that grants
@@ -135,7 +137,13 @@ function multiLinked(resolved) {
       head = buf.toString('utf8', 0, fs.readSync(fd, buf, 0, buf.length, 0));
     } finally { fs.closeSync(fd); }
   } catch (e) { return true; }   // unreadable: it may be either, so it is held
-  const record = (text) => { try { const v = JSON.parse(text); return !!v && typeof v === 'object' && !Array.isArray(v); } catch (e) { return false; } };
+  // a devanity record: a ledger line (session_id), a map (version with paths or defaults), a decided record (rule)
+  const record = (text) => {
+    let v;
+    try { v = JSON.parse(text); } catch (e) { return false; }
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
+    return 'session_id' in v || 'rule' in v || ('version' in v && ('paths' in v || 'defaults' in v));
+  };
   return record(head.split('\n').find((l) => l.trim()) || '') || record(head);
 }
 const linkMessage = (tool, shown, via) => `devanity: blocked ${tool} on ${shown}${via ? ` (via: ${clip(via)})` : ''}: the file has another name (a hard link), `
@@ -472,7 +480,9 @@ function scheduling(tool, input, cwd, sid, off) {
     // What goes into the queue leaves its hashes; with guards turned off by a human, an act too, so
     // the mode hook still refuses it when it comes back. A value short enough to be a person's
     // reply (`yes`, `go on`) is not a prompt anyone schedules.
-    const hashes = [...new Set(texts.filter((t) => t.length >= SCHEDULED_MIN).map(ledger.promptHash))].slice(0, HASHES_MAX);
+    // every text that carries an act is hashed, past the cap too: it is the one that must not count when it comes back
+    const acts = texts.filter((t) => AUTHORITY_TEXT.test(t));
+    const hashes = [...new Set([...acts, ...texts.filter((t) => t.length >= SCHEDULED_MIN).slice(0, HASHES_MAX)].map(ledger.promptHash))];
     if (hashes.length) ledger.recordScheduled(root, { tool, hashes }, sid);
   }
   if (!carries || off) return { allow: true };
@@ -521,12 +531,15 @@ function ownersOf(abs, memo) {
 // Each checkout costs one evaluation: past OWNERS_MAX the call is refused whole, never judged in part.
 const OWNERS_MAX = 16;
 const GUARD_DEADLINE_MS = 3500;   // under the 5 s PreToolUse timeout in hooks.json
-function judgeElsewhere(payload, env, tool, targets) {
+function judgeElsewhere(payload, env, tool, targets, record) {
   const messages = [];
   const contexts = [];
+  // a human's guards off: nothing is judged anywhere, as before (w)
+  if (rt.guardsOverride(env) === 'off') return { messages, contexts };
   const byOwner = new Map();
   for (const t of targets) { if (!byOwner.has(t.owner)) byOwner.set(t.owner, []); byOwner.get(t.owner).push(t); }
   if (byOwner.size > OWNERS_MAX) {
+    if (record) ledger.append(record, 'events', { kind: 'blocked', tool, too_many_checkouts: byOwner.size }, payload.session_id || null);
     const message = [
       `devanity: blocked ${tool}: it writes into ${byOwner.size} other git checkouts, more than the ${OWNERS_MAX} the guard judges in one call.`,
       '  Next step: split the command so each call writes into fewer checkouts.',
@@ -562,6 +575,13 @@ function evaluate(payload, env, opts = {}) {
   // A human's `off` (env or config, which the agent's tools never set) turns every block off.
   const off = rt.guardsOverride(env) === 'off';
   if (SCHEDULERS.test(name)) return scheduling(name, input, cwd, sid, off);
+  if (name === 'Bash' && !opts.elsewhere) {
+    const c = String(input.command || '');
+    if (CLAUDE_RUN.test(c) && AUTHORITY_TEXT.test(c)) {
+      const v = scheduling(name, { command: c }, cwd, sid, off);
+      if (!v.allow) return v;
+    }
+  }
   // A checkout judged from outside (w) is the one found on the filesystem, whatever git now says of it
   // (a `.git/HEAD` written over makes git deny the checkout, never lifts its map).
   const root = opts.root || rt.gitToplevel(cwd);
@@ -583,7 +603,7 @@ function evaluate(payload, env, opts = {}) {
       }
       for (const abs of new Set([t.abs, landing])) for (const owner of ownersOf(abs, owners)) if (owner !== self) elsewhere.push({ abs, via: t.via, owner });
     }
-    const judged = judgeElsewhere(payload, env, tool, elsewhere);
+    const judged = judgeElsewhere(payload, env, tool, elsewhere, self);
     if (off) linked.length = 0;
     if (linked.length || judged.messages.length) return { allow: false, message: [...linked.slice(0, 5), ...judged.messages].join('\n\n') };
     return { allow: true, reason, context: judged.contexts.join('\n') };
@@ -743,7 +763,7 @@ function evaluate(payload, env, opts = {}) {
   }
   // A call this repository already blocks is answered now: judging other checkouts can only add
   // reasons, and one whose git stalls must not carry this block past the host's timeout.
-  const away = enforce && findings.length ? { messages: [], contexts: [] } : judgeElsewhere(payload, env, tool, elsewhere);
+  const away = enforce && findings.length ? { messages: [], contexts: [] } : judgeElsewhere(payload, env, tool, elsewhere, root);
   if (!findings.length) {
     if (away.messages.length) return { allow: false, message: away.messages.join('\n\n') };
     let owes = '';
@@ -798,16 +818,18 @@ function main() {
     let verdict;
     DEADLINE = Date.now() + GUARD_DEADLINE_MS;
     try { verdict = evaluate(payload, process.env); } catch (e) {
-      if (e instanceof TooCostly) {
+      if (e instanceof TooCostly && rt.guardsOverride(process.env) === 'off') verdict = { allow: true, reason: 'guards off' };
+      else if (e instanceof TooCostly) {
         const tool = String(payload.tool_name);
         ledger.append(payload.cwd || process.cwd(), 'events', { kind: 'blocked', tool, too_costly: true }, payload.session_id || null);
         block(`devanity: blocked ${tool}: the guard could not judge every path this call writes within its time budget.\n`
           + '  Next step: split the command into smaller calls.');
         return;
+      } else {
+        // Fail open, as with an unreadable payload, and leave the same kind of trace.
+        ledger.append(payload.cwd || process.cwd(), 'events', { kind: 'guard_error', ...rt.errorTrace(e) }, payload.session_id || null);
+        verdict = { allow: true, reason: 'guard error' };
       }
-      // Fail open, as with an unreadable payload, and leave the same kind of trace.
-      ledger.append(payload.cwd || process.cwd(), 'events', { kind: 'guard_error', ...rt.errorTrace(e) }, payload.session_id || null);
-      verdict = { allow: true, reason: 'guard error' };
     }
     if (!verdict.allow) block(verdict.message);
     else if (!verdict.context) rt.exitSoon(0);
