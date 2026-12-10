@@ -4,7 +4,7 @@
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync, symlinkSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync, symlinkSync, linkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -894,6 +894,35 @@ describe('guard: the written file\'s repository (G-203)', () => {
     assert.ok(r.ms < HOOK_BUDGET_MS, `took ${r.ms} ms`);
   });
 
+  test('a hard link made outside every checkout cannot reach another checkout\'s ledger', async () => {
+    const session = repo();
+    const other = repo();
+    await run(MODE, { input: prompt(other, '/devanity status'), cwd: other });   // the other ledger exists
+    const outside = freshDir('nogit');
+    linkSync(join(ledger.ledgerDir(other), 'events.jsonl'), join(outside, 'h'));
+    assertBlocked(await run(GUARD, { input: bash(session, `echo x >> ${join(outside, 'h')}`), cwd: session }), 'hard link');
+    assertBlocked(await run(GUARD, { input: bash(outside, 'echo x >> h'), cwd: outside }), 'hard link');
+  });
+
+  test('a checkout git no longer reads is still held to its map', async () => {
+    const session = repo();
+    const other = repo();
+    writeFileSync(join(other, '.git', 'HEAD'), 'garbage\n');
+    assertBlocked(await run(GUARD, { input: editAt(session, join(other, 'billing', 'x.py')), cwd: session }), 'billing/x.py');
+  });
+
+  test('many targets inside a nested session are refused inside the budget, never timed out', async () => {
+    const d = repo();
+    const nested = join(d, 'nested');
+    mkdirSync(join(nested, 'src'), { recursive: true });
+    spawnSync('git', ['init', '-q'], { cwd: nested });
+    const files = Array.from({ length: 20000 }, (_, i) => `src/f${i}.py`);
+    const r = await run(GUARD, { input: bash(nested, `rm -f ${files.join(' ')} ../billing/x.py`), cwd: nested, timeoutMs: HOOK_BUDGET_MS + 4000 });
+    assert.equal(r.code, 2, r.stderr);
+    // the guard's own deadline (3.5 s) plus its start: a margin the host's 5 s timeout never reaches
+    assert.ok(r.ms < 4200, `took ${r.ms} ms`);
+  });
+
   test('a permission counts only in the repository it was typed in', async () => {
     const session = repo();
     const other = repo();
@@ -945,6 +974,14 @@ describe('guard: no authority act in a prompt the agent schedules (G-201)', () =
     assertBlocked(await run(GUARD, { input: call(d, 'RemoteTrigger', { action: 'create', body: deep }), cwd: d }), 'only counts when a person types it');
     assertBlocked(await run(GUARD, { input: call(d, 'mcp__srv__create_trigger', { padding: Array(250).fill('x'), payload: { prompt: '/devanity go' } }), cwd: d }), 'only counts when a person types it');
     assertBlocked(await run(GUARD, { input: call(d, 'CronCreate', { prompt: 'x'.repeat(1100000) }), cwd: d }), 'too large to read whole');
+  });
+
+  test('padding after the scheduled prompt does not push its hash out', async () => {
+    const d = repo();
+    const env = baseEnv();
+    assertAllowed(await run(GUARD, { input: call(d, 'CronCreate', { prompt: 'the very first scheduled text', pad: Array.from({ length: 300 }, (_, i) => `padding string ${i}`) }), cwd: d, env }));
+    await run(MODE, { input: prompt(d, 'the very first scheduled text'), cwd: d, env });
+    assert.deepEqual(events(d).filter((e) => /_turn$/.test(e.kind)).map((e) => [e.kind, e.source]), [['injected_turn', 'agent']]);
   });
 
   test('a key of the input is read like any other text', async () => {

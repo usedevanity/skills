@@ -118,6 +118,29 @@ function sameFileAsProtected(resolved, protectedFiles) {
   return protectedFiles.some((f) => { try { const p = fs.statSync(f); return p.ino === st.ino && p.dev === st.dev; } catch (e) { return false; } });
 }
 
+// (w) A file with another name may be any checkout's ledger or map, which a session cannot see from
+// here (a hard link made outside every checkout). Its other names cannot be found, so it is judged by
+// what it holds: one that reads as a ledger (empty, or a JSON record on its first line) or a map (a JSON
+// object) is refused, whatever repository it is in; any other hard-linked file is written as before.
+function multiLinked(resolved) {
+  let st;
+  try { st = fs.statSync(resolved); } catch (e) { return false; }
+  if (!st.isFile() || st.nlink < 2) return false;
+  if (st.size === 0) return true;
+  let head = '';
+  try {
+    const fd = fs.openSync(resolved, 'r');
+    try {
+      const buf = Buffer.alloc(Math.min(st.size, 65536));
+      head = buf.toString('utf8', 0, fs.readSync(fd, buf, 0, buf.length, 0));
+    } finally { fs.closeSync(fd); }
+  } catch (e) { return true; }   // unreadable: it may be either, so it is held
+  const record = (text) => { try { const v = JSON.parse(text); return !!v && typeof v === 'object' && !Array.isArray(v); } catch (e) { return false; } };
+  return record(head.split('\n').find((l) => l.trim()) || '') || record(head);
+}
+const linkMessage = (tool, shown, via) => `devanity: blocked ${tool} on ${shown}${via ? ` (via: ${clip(via)})` : ''}: the file has another name (a hard link), `
+  + 'which may be a ledger or a map the guard cannot see from here.\n  Next step: write to a copy of the file instead.';
+
 // The ledger id of a permission request the guard queues: D-<first segment without extension>.
 function suggestId(rel) {
   const seg = rel.split('/')[0].replace(/\.[^.]+$/, '').replace(/[^A-Za-z0-9_-]+/g, '-') || 'path';
@@ -422,10 +445,10 @@ const INPUT_MAX_NODES = 100000;
 function strings(input) {
   const values = [];
   const keys = [];
-  const stack = [input];
+  const stack = [input];   // read breadth first: the fields at the top come first, as the hashes keep the first
   let chars = 0;
-  for (let nodes = 0; stack.length; nodes++) {
-    const v = stack.pop();
+  for (let nodes = 0; nodes < stack.length; nodes++) {
+    const v = stack[nodes];
     if (typeof v === 'string') { values.push(v); chars += v.length; }
     else if (v && typeof v === 'object') {
       for (const k of Object.keys(v)) { stack.push(v[k]); if (!Array.isArray(v)) { keys.push(k); chars += k.length; } }
@@ -510,7 +533,7 @@ function judgeElsewhere(payload, env, tool, targets) {
   }
   for (const [owner, list] of byOwner) {
     inBudget();
-    const v = evaluate({ ...payload, cwd: owner, tool_name: 'Write', tool_input: {} }, env, { label: tool, targets: list, elsewhere: true });
+    const v = evaluate({ ...payload, cwd: owner, tool_name: 'Write', tool_input: {} }, env, { label: tool, targets: list, elsewhere: true, root: owner });
     if (!v.allow) messages.push(v.message);
     else if (v.context) contexts.push(v.context);
   }
@@ -535,17 +558,23 @@ function evaluate(payload, env, opts = {}) {
   const cwd = payload.cwd && String(payload.cwd).trim() ? String(payload.cwd) : process.cwd();
   const sid = payload.session_id || null;
   if (SCHEDULERS.test(name)) return scheduling(name, input, cwd, sid);
-  const root = rt.gitToplevel(cwd);
+  // A checkout judged from outside (w) is the one found on the filesystem, whatever git now says of it
+  // (a `.git/HEAD` written over makes git deny the checkout, never lifts its map).
+  const root = opts.root || rt.gitToplevel(cwd);
   const owners = {};
   if (!root) {
     // no ledger of its own: record nothing here, and hold each write to the repository it lands in
     const elsewhere = [];
+    const linked = [];
     for (const t of targetsOf(name, input, cwd)) {
+      inBudget();
       // the name, and where a link under it lands
-      for (const abs of new Set([t.abs, realish(t.abs)])) for (const owner of ownersOf(abs, owners)) elsewhere.push({ abs, via: t.via, owner });
+      const landing = realish(t.abs);
+      if (multiLinked(landing)) linked.push(linkMessage(tool, t.abs, t.via));
+      for (const abs of new Set([t.abs, landing])) for (const owner of ownersOf(abs, owners)) elsewhere.push({ abs, via: t.via, owner });
     }
     const judged = judgeElsewhere(payload, env, tool, elsewhere);
-    if (judged.messages.length) return { allow: false, message: judged.messages.join('\n\n') };
+    if (linked.length || judged.messages.length) return { allow: false, message: [...linked.slice(0, 5), ...judged.messages].join('\n\n') };
     return { allow: true, reason: 'no git', context: judged.contexts.join('\n') };
   }
   const loaded = rules.loadRules(root);
@@ -587,6 +616,7 @@ function evaluate(payload, env, opts = {}) {
   const ledgerReal = (() => { const dir = ledger.ledgerDir(root); return dir ? realish(dir) : null; })();
   const protectedFiles = ledgerReal ? [...ledger.KINDS.map((k) => path.join(ledgerReal, `${k}.jsonl`)), path.join(realRoot, rules.FILE)] : [path.join(realRoot, rules.FILE)];
   const checkPath = (target, via, resolvedOnce) => {
+    inBudget();
     const raw = path.isAbsolute(target) ? target : cwd + path.sep + target;   // unnormalized, for realish
     const abs = path.normalize(raw);
     const resolved = realish(raw);
@@ -598,6 +628,11 @@ function evaluate(payload, env, opts = {}) {
       const rule = { tier: 'high-risk', glob: '.git/devanity/**', builtin: true };
       const shown = rules.relPath(root, abs) || abs;
       findings.push({ message: pathMessage(tool, shown, rule, via, null), event: { tool, path: shown, rule: { glob: rule.glob, tier: rule.tier } } });
+      return;
+    }
+    if (multiLinked(resolved)) {
+      const shown = rules.relPath(root, abs) || abs;
+      findings.push({ message: linkMessage(tool, shown, via), event: { tool, path: shown, hard_link: true } });
       return;
     }
     const rel = rules.relPath(root, abs);
