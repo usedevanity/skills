@@ -770,12 +770,22 @@ function bandView(cwd, sid) {
   }
 }
 
-// Every human prompt is one attention event (A0.1): its type, its size and the change it lands in.
+// A prompt nobody typed (G-202): the host's envelope around a task report, a message from another
+// session or a webhook, or a text the agent scheduled through a tool the guard saw (its hash).
+const ENVELOPE = /^<(?:task-notification|cross-session-message|webhook-payload|child-session-event|wake)[\s>]/;
+function injectedBy(cwd, raw) {
+  if (ENVELOPE.test(raw)) return 'host';
+  try { return ledger.scheduledBy(cwd, raw) ? 'agent' : null; } catch (e) { return null; }
+}
+
+// Every human prompt is one attention event (A0.1): its type, its size and the change it lands in;
+// an injected one is `injected_turn` with its source and never counts as attention (G-202).
 // The text itself never enters the ledger. Best effort, like every ledger write.
-function recordTurn(cwd, raw, type, sessionId, decisionId, act, actPath) {
+function recordTurn(cwd, raw, type, sessionId, decisionId, act, actPath, source) {
   try {
     const c = ledger.openContract(cwd);
-    const rec = { kind: 'human_turn', type, chars: raw.length, contract: c ? c.id : null, phase: c ? c.phase : null };
+    const rec = { kind: source ? 'injected_turn' : 'human_turn', type, chars: raw.length, contract: c ? c.id : null, phase: c ? c.phase : null };
+    if (source) rec.source = source;
     if (decisionId) rec.decision = decisionId;
     if (act) rec.act = act;            // decide · accept · allow · go: what `stats` counts per change
     if (actPath) rec.path = actPath;   // the glob a permission names, never the prompt's text
@@ -796,8 +806,15 @@ function main() {
       const intent = intentOf(raw);
       const act = d ? 'decide' : a ? 'accept' : w ? 'allow' : intent === 'go' ? 'go' : null;
       const actPath = w ? (String(w[1] || '').trim().split(/\s+/).find((t) => t && !t.startsWith('--')) || null) : null;
-      if (raw) recordTurn(cwd, raw, d || a ? 'decide' : raw.startsWith('/') ? 'command' : 'message', payload.session_id, d ? String(d[1] || '').trim().split(/\s+/)[0] : null, act, actPath);
-      if (d) out = decideAll(d[1], cwd, payload.session_id);
+      const source = raw ? injectedBy(cwd, raw) : null;
+      if (raw) recordTurn(cwd, raw, d || a ? 'decide' : raw.startsWith('/') ? 'command' : 'message', payload.session_id, d ? String(d[1] || '').trim().split(/\s+/)[0] : null, act, actPath, source);
+      // G-201: an authority act only counts when a person typed it; one the agent scheduled records nothing.
+      if (act && source) {
+        const by = source === 'agent' ? 'agent scheduled' : 'host injected';
+        out = `devanity: \`${act}\` not recorded: this prompt was not typed by a person (it matches a text the ${by}). `
+          + 'An authority act only counts when a person types it as a whole message.';
+      }
+      else if (d) out = decideAll(d[1], cwd, payload.session_id);
       else if (a) out = accept(a[1], cwd, payload.session_id);
       else if (w) out = allow(w[1], cwd, payload.session_id);
       else if (intent === 'go') out = launchAct(cwd, payload.session_id);

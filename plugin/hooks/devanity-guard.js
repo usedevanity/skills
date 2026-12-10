@@ -11,6 +11,12 @@
 //   (c) a Bash command that needs more authority than the session holds → block
 //   (o) a high-risk path whose map entry, as committed at the session's start, says `"write": "oracle"` → allow,
 //       and record the write: the Stop hook measures the entry's check in the same turn
+//   (w) a write is judged by the map and the ledger of the repository that owns the file, whichever
+//       repository the session opened in (G-203): a permission counts in the repository it was typed in
+//   (q) a scheduling tool (cron, wakeup, reminder, remote task, a message to another session) whose
+//       text carries `decide`, `accept`, `allow` or `go` → block, enforcing or not, in git or not
+//       (G-201): an authority act only counts when a person types it. Any other scheduled text
+//       leaves its sha256 (`scheduled_prompt`), so the mode hook knows the turn it comes back as
 //
 // Blocking form (Claude Code hooks reference, checked 2026-09-24 against 2.1.281): exit 2 blocks
 // the call and stderr is shown to the model; a JSON `permissionDecision: "deny"` on stdout carries
@@ -25,8 +31,10 @@
 // No self-grant path: nothing in this file writes a decision with by:'human'.
 // The only writer of by:'human' in the whole plugin is the `/devanity decide` handler in
 // hooks/devanity-mode.js (UserPromptSubmit), which `/devanity allow` goes through. That event is trusted because its `prompt` is the
-// text the human typed into the terminal; the model never authors a UserPromptSubmit payload,
-// and no tool call reaches that hook. Env vars the agent could read (DEVANITY_AUTHORITY,
+// text the human typed into the terminal, except where the host injects one: a scheduled task, an
+// agent's report, a message from another session (G-201, G-202). The agent's own way into that
+// queue is a scheduling tool, held by (q); the mode hook refuses an act whose text one of them
+// scheduled, and records a turn the host wrapped in its envelope as `injected_turn`. Env vars the agent could read (DEVANITY_AUTHORITY,
 // DEVANITY_GUARDS) belong to the host process, not to the agent's Bash, and even so they can
 // never raise an autonomous session past `commit` nor unblock a high-risk path. The rules file
 // and the ledger itself are protected built-ins (see PROTECTED) so a tool call cannot rewrite them.
@@ -40,6 +48,11 @@ const oracle = require('./devanity-oracle');
 const { spawnSync } = require('child_process');
 
 const FILE_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
+// (q) The tools that put text in a queue a UserPromptSubmit later reads (hooks.json wires the same set).
+const SCHEDULERS = /^(?:CronCreate|ScheduleWakeup|RemoteTrigger|SendMessage|mcp__.+__(?:send_later|create_trigger|update_trigger|fire_trigger|send_message))$/;
+// Broader than the mode hook's whole-message commands on purpose: a `/loop` wrapping one, a line
+// inside a longer text, the plain word form.
+const AUTHORITY_TEXT = /(?:^|[^\w-])\/?(?:devanity:)?devanity\s+(?:decide|accept|allow|go)(?![\w-])/i;
 const PROTECTED = rules.PROTECTED;   // no rules file can demote them, no approved scope reaches them
 // What lifts a block here is permission, not a choice: the message names the one command that grants
 // it and offers nothing to pick.
@@ -402,18 +415,94 @@ function principleContext(root, loaded, rel, sid) {
 
 // ---- evaluation -------------------------------------------------------------------------------
 
+// Every string a tool input carries, however nested (a bounded walk: the input is the agent's text).
+function strings(value, out = [], depth = 0) {
+  if (typeof value === 'string') out.push(value);
+  else if (value && typeof value === 'object' && depth < 6 && out.length < 200) for (const v of Object.values(value)) strings(v, out, depth + 1);
+  return out;
+}
+
+// (q) A scheduled text with an authority act is refused; any other leaves its hash, never its text.
+function scheduling(tool, input, cwd, sid) {
+  const texts = strings(input).map((t) => t.trim()).filter(Boolean);
+  const root = rt.gitToplevel(cwd);
+  const carries = texts.some((t) => AUTHORITY_TEXT.test(rt.clip(t, 20000)));
+  if (root) {
+    if (carries) ledger.append(root, 'events', { kind: 'blocked', tool, scheduled_act: true }, sid);
+    // the text that comes back as a prompt: the field each of these tools names for it
+    else {
+      for (const k of ['prompt', 'message', 'text']) {
+        if (typeof input[k] !== 'string' || !input[k].trim()) continue;
+        ledger.append(root, 'events', { kind: 'scheduled_prompt', tool, hash: ledger.promptHash(input[k]) }, sid);
+      }
+    }
+  }
+  if (!carries) return { allow: true };
+  return {
+    allow: false,
+    message: [
+      `devanity: blocked ${tool}: its text carries a devanity authority act (decide, accept, allow or go).`,
+      '  An authority act only counts when a person types it (G-201): text the agent puts in a queue never authorizes.',
+      '  Next step: say in your reply which command the person should type, and stop.',
+    ].join('\n'),
+  };
+}
+
+// (w) The repository that owns a path: the nearest directory that exists, read from outside any
+// `.git` directory (a ledger is owned by the checkout that holds it).
+function ownerOf(abs, memo) {
+  let dir = abs;
+  while (!(fs.existsSync(dir) && fs.statSync(dir).isDirectory())) { const up = path.dirname(dir); if (up === dir) return null; dir = up; }
+  const inGit = /^(.*?)[\\/]\.git(?:[\\/]|$)/.exec(dir);
+  if (inGit) dir = inGit[1] || path.sep;
+  if (!(dir in memo)) memo[dir] = rt.gitToplevel(dir);
+  return memo[dir];
+}
+
+// (w) Each write outside the session's repository, judged where it lands, one repository at a time.
+function judgeElsewhere(payload, env, tool, targets) {
+  const messages = [];
+  const contexts = [];
+  for (const { abs, via, owner } of targets) {
+    const v = evaluate({ ...payload, cwd: owner, tool_name: 'Write', tool_input: { file_path: abs } }, env, { label: tool, via, elsewhere: true });
+    if (!v.allow) messages.push(v.message);
+    else if (v.context) contexts.push(v.context);
+  }
+  return { messages, contexts };
+}
+
+// The paths a call writes, read without a repository (a session opened outside git).
+function targetsOf(tool, input, cwd) {
+  const abs = (p) => (path.isAbsolute(p) ? path.normalize(p) : path.resolve(cwd, p));
+  if (FILE_TOOLS.has(tool)) { const t = input.file_path || input.notebook_path; return t ? [{ abs: abs(String(t)), via: null }] : []; }
+  if (tool !== 'Bash') return [];
+  const c = String(input.command || '');
+  return writtenPaths(c, cwd).filter((w) => w.certain).map((w) => ({ abs: abs(w.path), via: c.slice(0, 120) }));
+}
+
 // Returns null (allow) or {message, event, pending?}.
-function evaluate(payload, env) {
-  const tool = String(payload.tool_name || '');
+// `opts` is internal: (w) judges one write in another repository as a Write, under the caller's tool name.
+function evaluate(payload, env, opts = {}) {
+  const name = String(payload.tool_name || '');
+  const tool = opts.label || name;
   const input = payload.tool_input && typeof payload.tool_input === 'object' ? payload.tool_input : {};
   const cwd = payload.cwd && String(payload.cwd).trim() ? String(payload.cwd) : process.cwd();
-  const root = rt.gitToplevel(cwd);
-  if (!root) return { allow: true, reason: 'no git' };            // no ledger: record nothing, block nothing
-  const loaded = rules.loadRules(root);
   const sid = payload.session_id || null;
+  if (SCHEDULERS.test(name)) return scheduling(name, input, cwd, sid);
+  const root = rt.gitToplevel(cwd);
+  const owners = {};
+  if (!root) {
+    // no ledger of its own: record nothing here, and hold each write to the repository it lands in
+    const elsewhere = targetsOf(name, input, cwd).map((t) => ({ ...t, owner: ownerOf(t.abs, owners) })).filter((t) => t.owner);
+    const judged = judgeElsewhere(payload, env, tool, elsewhere);
+    if (judged.messages.length) return { allow: false, message: judged.messages.join('\n\n') };
+    return { allow: true, reason: 'no git', context: judged.contexts.join('\n') };
+  }
+  const loaded = rules.loadRules(root);
   // The session's start commit (G-011), when SessionStart did not record it: the first tool call runs
   // before anything the session does, so HEAD here is still the commit the session began at.
-  if (sid && !ledger.sessionHead(root, String(sid)) && !ledger.startedUnborn(root, String(sid))) {
+  // A write judged in another repository (w) is not the session starting there.
+  if (!opts.elsewhere && sid && !ledger.sessionHead(root, String(sid)) && !ledger.startedUnborn(root, String(sid))) {
     const h = spawnSync('git', ['rev-parse', '--verify', '-q', 'HEAD'], { cwd: root, encoding: 'utf8', timeout: 3000 });
     // `inferred`: the trace that SessionStart did not record it, and the mark that it grants nothing.
     // deferred: an unborn start is recorded by SessionStart only (the guard writes nothing in a repository
@@ -441,6 +530,7 @@ function evaluate(payload, env) {
   const launchFor = (rel) => (change ? { id: change.id, wide, covers: !wide && declared.some((g) => rules.globCovers(g, rel)) } : null);
   const findings = [];
   const granted = [];   // writes an oracle lets through: recorded only when the whole call is allowed
+  const elsewhere = [];   // (w) writes another repository owns, judged by its own map below
   const memo = {};
 
   const realRoot = realish(root);
@@ -460,6 +550,8 @@ function evaluate(payload, env) {
       findings.push({ message: pathMessage(tool, shown, rule, via, null), event: { tool, path: shown, rule: { glob: rule.glob, tier: rule.tier } } });
       return;
     }
+    const owner = ownerOf(abs, owners);
+    if (owner && owner !== root) { if (!opts.elsewhere) elsewhere.push({ abs, via, owner }); return; }
     const rel = rules.relPath(root, abs);
     // Through a link, or under another name of the tree (a link to it, /proc/self/cwd), the path
     // the write lands on is judged too.
@@ -499,10 +591,13 @@ function evaluate(payload, env) {
   };
 
   let fileRel = null;
-  if (FILE_TOOLS.has(tool)) {
+  if (FILE_TOOLS.has(name)) {
     const target = input.file_path || input.notebook_path;
-    if (target) { fileRel = rules.relPath(root, path.isAbsolute(String(target)) ? String(target) : path.join(cwd, String(target))); checkPath(String(target)); }
-  } else if (tool === 'Bash') {
+    if (target) {
+      fileRel = rules.relPath(root, path.isAbsolute(String(target)) ? String(target) : path.join(cwd, String(target)));
+      checkPath(String(target), opts.via);
+    }
+  } else if (name === 'Bash') {
     const command = String(input.command || '');
     // one guarded path blocks the command: past 50 found, the rest are only counted
     let more = 0;
@@ -540,13 +635,15 @@ function evaluate(payload, env) {
       findings.push({ message: authorityMessage(command, need, auth), event: { tool, command, authority: { need, have: auth.have } } });
     }
   }
+  const away = judgeElsewhere(payload, env, tool, elsewhere);
   if (!findings.length) {
+    if (away.messages.length) return { allow: false, message: away.messages.join('\n\n') };
     let owes = '';
     if (enforce && granted.length) {
       owes = oracleContext(root, granted, sid);
       for (const g of granted) ledger.append(root, 'events', { kind: 'oracle_write', tool, path: g.path, glob: g.glob, check: g.check, base: g.base }, sid);
     }
-    return { allow: true, context: [owes, fileRel ? principleContext(root, loaded, fileRel, sid) : ''].filter(Boolean).join('\n') };
+    return { allow: true, context: [owes, fileRel ? principleContext(root, loaded, fileRel, sid) : '', ...away.contexts].filter(Boolean).join('\n') };
   }
 
   for (const f of findings) {
@@ -570,8 +667,8 @@ function evaluate(payload, env) {
       }
     }
   }
-  if (!enforce) return { allow: true, reason: 'not enforcing' };
-  return { allow: false, message: findings.map((f) => f.message).join('\n\n') };
+  if (!enforce) return away.messages.length ? { allow: false, message: away.messages.join('\n\n') } : { allow: true, reason: 'not enforcing' };
+  return { allow: false, message: [...findings.map((f) => f.message), ...away.messages].join('\n\n') };
 }
 
 function block(message) {

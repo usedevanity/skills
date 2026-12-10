@@ -513,6 +513,14 @@ function sessionBase(cwd, sid) {
   const e = read(cwd, 'events').find((x) => x && x.kind === 'session_start' && x.session_id === sid && typeof x.head === 'string' && x.head);
   return e && e.inferred !== true && typeof e.base === 'string' && e.base ? e.base : null;
 }
+// G-201, G-202: the fingerprint of a text the agent scheduled, compared with a later prompt; the
+// text itself never enters the ledger. Trimmed, as the mode hook reads a prompt.
+const promptHash = (text) => require('crypto').createHash('sha256').update(String(text).trim()).digest('hex');
+function scheduledBy(cwd, text) {
+  const h = promptHash(text);
+  return read(cwd, 'events').some((e) => e.kind === 'scheduled_prompt' && e.hash === h);
+}
+
 function recordSessionStart(cwd, sid, head, extra = {}) {
   if (!sid || (!head && head !== null) || sessionHead(cwd, sid) || startedUnborn(cwd, sid)) return false;
   return append(cwd, 'events', { kind: 'session_start', head, ...extra }, sid);
@@ -523,7 +531,7 @@ module.exports = {
   sessionHead, sessionBase, recordSessionStart, startedUnborn,
   CONTRACT_PHASES, KINDS,
   DECISION_TTL_MS, append, approval, contracts, decisions, expiredContracts, humanDecisionFor, inForce, isGrant, isTestQuestion,
-  labelOf, optionLabels, ledgerDir,
+  labelOf, optionLabels, ledgerDir, promptHash, scheduledBy,
   openContract, openContracts, owed, pendingDecisions, prune, read, stats,
 };
 

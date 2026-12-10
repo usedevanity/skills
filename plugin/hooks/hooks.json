@@ -39,7 +39,7 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash",
+        "matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash|CronCreate|ScheduleWakeup|RemoteTrigger|SendMessage|mcp__.+__(send_later|create_trigger|update_trigger|fire_trigger|send_message)",
         "hooks": [
           {
             "type": "command",
