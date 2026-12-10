@@ -420,32 +420,35 @@ function principleContext(root, loaded, rel, sid) {
 const INPUT_MAX_CHARS = 1 << 20;
 const INPUT_MAX_NODES = 100000;
 function strings(input) {
-  const out = [];
+  const values = [];
+  const keys = [];
   const stack = [input];
   let chars = 0;
   for (let nodes = 0; stack.length; nodes++) {
     const v = stack.pop();
-    if (typeof v === 'string') { out.push(v); chars += v.length; }
-    else if (v && typeof v === 'object') for (const k of Object.keys(v)) { stack.push(v[k]); if (!Array.isArray(v)) stack.push(k); }
-    if (nodes > INPUT_MAX_NODES || chars > INPUT_MAX_CHARS) return { out, whole: false };
+    if (typeof v === 'string') { values.push(v); chars += v.length; }
+    else if (v && typeof v === 'object') {
+      for (const k of Object.keys(v)) { stack.push(v[k]); if (!Array.isArray(v)) { keys.push(k); chars += k.length; } }
+    }
+    if (nodes > INPUT_MAX_NODES || chars > INPUT_MAX_CHARS) return { values, keys, whole: false };
   }
-  return { out, whole: true };
+  return { values, keys, whole: true };
 }
 
 // (q) A scheduled text with an authority act is refused, and so is one too large to read whole; any
-// other leaves the hashes of its strings, never their text (the one that comes back as a prompt is one of them).
+// other leaves the hashes of its values, never their text (the one that comes back as a prompt is one of them).
 const HASHES_MAX = 200;
+const SCHEDULED_MIN = 12;
 function scheduling(tool, input, cwd, sid) {
   const read = strings(input);
-  const texts = read.out.map((t) => t.trim()).filter(Boolean);
-  const carries = !read.whole || texts.some((t) => AUTHORITY_TEXT.test(t));
+  const texts = read.values.map((t) => t.trim()).filter(Boolean);
+  const carries = !read.whole || [...texts, ...read.keys].some((t) => AUTHORITY_TEXT.test(t));
   const root = rt.gitToplevel(cwd);
-  if (root) {
-    if (carries) ledger.append(root, 'events', { kind: 'blocked', tool, scheduled_act: true }, sid);
-    else if (texts.length) {
-      const hashes = [...new Set(texts.map(ledger.promptHash))].slice(0, HASHES_MAX);
-      ledger.append(root, 'events', { kind: 'scheduled_prompt', tool, hashes }, sid);
-    }
+  if (carries) { if (root) ledger.append(root, 'events', { kind: 'blocked', tool, scheduled_act: true }, sid); }
+  else {
+    // a value short enough to be a person's reply (`yes`, `go on`) is not a prompt anyone schedules
+    const hashes = [...new Set(texts.filter((t) => t.length >= SCHEDULED_MIN).map(ledger.promptHash))].slice(0, HASHES_MAX);
+    if (hashes.length) ledger.recordScheduled(root, { tool, hashes }, sid);
   }
   if (!carries) return { allow: true };
   return {
@@ -460,34 +463,39 @@ function scheduling(tool, input, cwd, sid) {
   };
 }
 
-// (w) The checkout that owns a path: the nearest directory holding a `.git` entry (a directory, or the
-// file of a linked worktree or a submodule), read with the filesystem alone so that a command naming
-// thousands of directories stays inside the hook budget. A path under `.git/` belongs to the checkout
-// around it (its ledger). Real paths, as git reports a toplevel.
-function ownerOf(abs, memo) {
-  let dir = abs;
-  const inGit = /^(.*?)[\\/]\.git(?:[\\/]|$)/.exec(dir);
-  if (inGit) dir = inGit[1] || path.sep;
-  const seen = [];
-  let found = null;
-  for (;;) {
-    if (dir in memo) { found = memo[dir]; break; }
-    seen.push(dir);
-    try {
-      if (fs.existsSync(path.join(dir, '.git'))) { found = fs.realpathSync(dir); break; }
-    } catch (e) { /* unreadable: keep climbing */ }
+// The guard's own deadline, inside the host's hook budget: a call it cannot judge by then is refused
+// whole (`TooCostly`), never let through by the host's timeout. Set by main(); tests calling
+// evaluate() directly run with none.
+let DEADLINE = Infinity;
+class TooCostly extends Error {}
+const inBudget = () => { if (Date.now() > DEADLINE) throw new TooCostly('budget'); };
+// No path past PATH_MAX can be written; its owners are not climbed.
+const PATH_MAX = 4096;
+
+// (w) Every checkout that holds a path, nearest first: each directory holding a `.git` entry (a
+// directory, or the file of a linked worktree or a submodule) on the way up, read with the filesystem
+// alone. A checkout nested in another never lifts the outer one's map, whoever created it (`git init`).
+// A path under `.git/` belongs to the checkout around it (its ledger). Real paths, as git reports a toplevel.
+function ownersOf(abs, memo) {
+  if (abs.length > PATH_MAX) return [];
+  const inGit = /^(.*?)[\\/]\.git(?:[\\/]|$)/.exec(abs);
+  const climb = (dir) => {
+    if (dir in memo) return memo[dir];
+    inBudget();
+    let own = null;
+    try { if (fs.existsSync(path.join(dir, '.git'))) own = fs.realpathSync(dir); } catch (e) { /* unreadable: not a checkout */ }
     const up = path.dirname(dir);
-    if (up === dir) break;
-    dir = up;
-  }
-  for (const d of seen) memo[d] = found;
-  return found;
+    const above = up === dir ? [] : climb(up);
+    memo[dir] = own && !above.includes(own) ? [own, ...above] : above;
+    return memo[dir];
+  };
+  return climb(inGit ? inGit[1] || path.sep : abs);
 }
 
 // (w) The writes another checkout owns, judged by its map and ledger: one evaluation per checkout.
-// Each checkout costs one evaluation: past OWNERS_MAX the call is refused whole, never judged in
-// part, so a command cannot outrun the hook budget (the host lets a timed-out call through).
+// Each checkout costs one evaluation: past OWNERS_MAX the call is refused whole, never judged in part.
 const OWNERS_MAX = 16;
+const GUARD_DEADLINE_MS = 3500;   // under the 5 s PreToolUse timeout in hooks.json
 function judgeElsewhere(payload, env, tool, targets) {
   const messages = [];
   const contexts = [];
@@ -501,6 +509,7 @@ function judgeElsewhere(payload, env, tool, targets) {
     return { messages: [message], contexts };
   }
   for (const [owner, list] of byOwner) {
+    inBudget();
     const v = evaluate({ ...payload, cwd: owner, tool_name: 'Write', tool_input: {} }, env, { label: tool, targets: list, elsewhere: true });
     if (!v.allow) messages.push(v.message);
     else if (v.context) contexts.push(v.context);
@@ -533,10 +542,7 @@ function evaluate(payload, env, opts = {}) {
     const elsewhere = [];
     for (const t of targetsOf(name, input, cwd)) {
       // the name, and where a link under it lands
-      for (const abs of new Set([t.abs, realish(t.abs)])) {
-        const owner = ownerOf(abs, owners);
-        if (owner) elsewhere.push({ abs, via: t.via, owner });
-      }
+      for (const abs of new Set([t.abs, realish(t.abs)])) for (const owner of ownersOf(abs, owners)) elsewhere.push({ abs, via: t.via, owner });
     }
     const judged = judgeElsewhere(payload, env, tool, elsewhere);
     if (judged.messages.length) return { allow: false, message: judged.messages.join('\n\n') };
@@ -578,11 +584,6 @@ function evaluate(payload, env, opts = {}) {
   const memo = {};
 
   const realRoot = realish(root);
-  // (w) The checkouts around this one (the session moved into a nested repository): their maps still hold.
-  const enclosing = [];
-  if (!opts.elsewhere) {
-    for (let o = ownerOf(path.dirname(realRoot), owners); o && enclosing.length < OWNERS_MAX; o = ownerOf(path.dirname(o), owners)) enclosing.push(o);
-  }
   const ledgerReal = (() => { const dir = ledger.ledgerDir(root); return dir ? realish(dir) : null; })();
   const protectedFiles = ledgerReal ? [...ledger.KINDS.map((k) => path.join(ledgerReal, `${k}.jsonl`)), path.join(realRoot, rules.FILE)] : [path.join(realRoot, rules.FILE)];
   const checkPath = (target, via, resolvedOnce) => {
@@ -600,16 +601,12 @@ function evaluate(payload, env, opts = {}) {
       return;
     }
     const rel = rules.relPath(root, abs);
-    // (w) Another checkout owns the file: judged by its map too. Inside this tree (a nested repository,
-    // one an agent can create with `git init`), this map still holds as well: no checkout lifts it.
+    // (w) Every other checkout that holds the file, or where a link to it lands, judges it by its own
+    // map too: one nested in this tree adds its map, one around it (the session moved into a nested
+    // repository) keeps its own; this map still holds for what this tree holds.
     if (!opts.elsewhere) {
-      if (rel) for (const o of enclosing) elsewhere.push({ abs, via, owner: o });
-      const owner = ownerOf(abs, owners);
-      if (owner && owner !== realRoot) elsewhere.push({ abs, via, owner });
-      // a link inside this tree that lands in another checkout
-      if (!resolvedOnce && resolved !== abs) {
-        const landsIn = ownerOf(resolved, owners);
-        if (landsIn && landsIn !== realRoot && landsIn !== owner) elsewhere.push({ abs: resolved, via, owner: landsIn });
+      for (const at of resolvedOnce || resolved === abs ? [abs] : [abs, resolved]) {
+        for (const owner of ownersOf(at, owners)) if (owner !== realRoot) elsewhere.push({ abs: at, via, owner });
       }
     }
     // Through a link, or under another name of the tree (a link to it, /proc/self/cwd), the path
@@ -748,7 +745,15 @@ function main() {
       return;
     }
     let verdict;
+    DEADLINE = Date.now() + GUARD_DEADLINE_MS;
     try { verdict = evaluate(payload, process.env); } catch (e) {
+      if (e instanceof TooCostly) {
+        const tool = String(payload.tool_name);
+        ledger.append(payload.cwd || process.cwd(), 'events', { kind: 'blocked', tool, too_costly: true }, payload.session_id || null);
+        block(`devanity: blocked ${tool}: the guard could not judge every path this call writes within its time budget.\n`
+          + '  Next step: split the command into smaller calls.');
+        return;
+      }
       // Fail open, as with an unreadable payload, and leave the same kind of trace.
       ledger.append(payload.cwd || process.cwd(), 'events', { kind: 'guard_error', ...rt.errorTrace(e) }, payload.session_id || null);
       verdict = { allow: true, reason: 'guard error' };

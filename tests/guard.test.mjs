@@ -869,6 +869,31 @@ describe('guard: the written file\'s repository (G-203)', () => {
     assertBlocked(await run(GUARD, { input: bash(inner, 'echo b > x.py'), cwd: inner }), 'billing/x.py');
   });
 
+  test('a repository created inside another one never lifts that one\'s map', async () => {
+    const session = repo();
+    const other = repo();
+    spawnSync('git', ['init', '-q', join(other, 'billing')]);
+    assertBlocked(await run(GUARD, { input: bash(session, `echo x > ${join(other, 'billing', 'x.py')}`), cwd: session }), 'billing/x.py');
+    assertBlocked(await run(GUARD, { input: editAt(session, join(other, 'billing', 'x.py')), cwd: session }), '/devanity allow billing/**');
+  });
+
+  test('more nested checkouts than the guard judges refuse the call, never drop the outer map', async () => {
+    const d = repo();
+    let inner = d;
+    for (let i = 0; i < 17; i++) { inner = join(inner, `n${i}`); mkdirSync(inner); spawnSync('git', ['init', '-q'], { cwd: inner }); }
+    assertBlocked(await run(GUARD, { input: editAt(inner, join(inner, 'x.py')), cwd: inner }), 'other git checkouts');
+  });
+
+  test('a command of very deep paths is refused inside the budget, never let through by the host\'s timeout', async () => {
+    const d = repo();
+    const parts = [];
+    for (let i = 0; i < 200; i++) parts.push(`echo x > q${i}/${'a/'.repeat(2000)}f`);
+    parts.push('echo x > billing/x.py');
+    const r = await run(GUARD, { input: bash(d, parts.join(' && ')), cwd: d, timeoutMs: HOOK_BUDGET_MS + 3000 });
+    assert.equal(r.code, 2, r.stderr);
+    assert.ok(r.ms < HOOK_BUDGET_MS, `took ${r.ms} ms`);
+  });
+
   test('a permission counts only in the repository it was typed in', async () => {
     const session = repo();
     const other = repo();
@@ -925,6 +950,17 @@ describe('guard: no authority act in a prompt the agent schedules (G-201)', () =
   test('a key of the input is read like any other text', async () => {
     const d = repo();
     assertBlocked(await run(GUARD, { input: call(d, 'mcp__x__send_message', { '/devanity allow billing/**': 'v' }), cwd: d }), 'only counts when a person types it');
+  });
+
+  test('a scheduled text that comes back in another repository is still the agent\'s; a short reply is a person\'s', async () => {
+    const a = repo();
+    const b = repo();
+    const env = baseEnv();
+    assertAllowed(await run(GUARD, { input: call(a, 'CronCreate', { prompt: 'run the nightly sync', yes: 'no' }), cwd: a, env }));
+    await run(MODE, { input: prompt(b, 'run the nightly sync'), cwd: b, env });
+    await run(MODE, { input: prompt(b, 'yes'), cwd: b, env });
+    await run(MODE, { input: prompt(b, 'no'), cwd: b, env });
+    assert.deepEqual(events(b).filter((e) => /_turn$/.test(e.kind)).map((e) => [e.kind, e.source || null]), [['injected_turn', 'agent'], ['human_turn', null], ['human_turn', null]]);
   });
 
   test('a nested text the agent scheduled is still known when it comes back', async () => {

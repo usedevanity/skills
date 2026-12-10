@@ -516,9 +516,24 @@ function sessionBase(cwd, sid) {
 // G-201, G-202: the fingerprint of a text the agent scheduled, compared with a later prompt; the
 // text itself never enters the ledger. Trimmed, as the mode hook reads a prompt.
 const promptHash = (text) => require('crypto').createHash('sha256').update(String(text).trim()).digest('hex');
+// Recorded in the repository the call was made in, and in the user's config dir: the text can come
+// back in a session whose directory is another repository, or none.
+const scheduledFile = () => path.join(rt.configDir(), 'devanity', 'scheduled.jsonl');
+function recordScheduled(root, rec, sessionId) {
+  if (root) append(root, 'events', { kind: 'scheduled_prompt', ...rec }, sessionId);
+  try {
+    fs.mkdirSync(path.dirname(scheduledFile()), { recursive: true });
+    fs.appendFileSync(scheduledFile(), JSON.stringify({ ts: new Date().toISOString(), session_id: sessionId || null, ...rec }) + '\n');
+  } catch (e) { /* best effort, like every ledger write */ }
+}
+// deferred: the config-dir file is read whole and never pruned; revisit when it passes a few MB.
 function scheduledBy(cwd, text) {
   const h = promptHash(text);
-  return read(cwd, 'events').some((e) => e.kind === 'scheduled_prompt' && (e.hash === h || (Array.isArray(e.hashes) && e.hashes.includes(h))));
+  const has = (e) => e && (e.hash === h || (Array.isArray(e.hashes) && e.hashes.includes(h)));
+  if (read(cwd, 'events').some((e) => e.kind === 'scheduled_prompt' && has(e))) return true;
+  try {
+    return fs.readFileSync(scheduledFile(), 'utf8').split('\n').some((l) => { try { return has(JSON.parse(l)); } catch (e) { return false; } });
+  } catch (e) { return false; }
 }
 
 function recordSessionStart(cwd, sid, head, extra = {}) {
@@ -531,7 +546,7 @@ module.exports = {
   sessionHead, sessionBase, recordSessionStart, startedUnborn,
   CONTRACT_PHASES, KINDS,
   DECISION_TTL_MS, append, approval, contracts, decisions, expiredContracts, humanDecisionFor, inForce, isGrant, isTestQuestion,
-  labelOf, optionLabels, ledgerDir, promptHash, scheduledBy,
+  labelOf, optionLabels, ledgerDir, promptHash, recordScheduled, scheduledBy,
   openContract, openContracts, owed, pendingDecisions, prune, read, stats,
 };
 
