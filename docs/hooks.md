@@ -73,7 +73,7 @@ devanity: blocked Bash command: git push --force origin main
 | `devanity.rules.json` present and valid | guards **block** |
 | No rules file (personal install) | guards evaluate built-in command authority only and record `would_block`; they block only what holds another checkout or the queue: a write into another checkout its map blocks (w), a ledger-like hard link (w), a scheduled authority act (q) |
 | Rules file invalid | as no rules file for this repository's own paths; one `rules_invalid` event per session in `events.jsonl` |
-| `DEVANITY_GUARDS=off` or `$CLAUDE_CONFIG_DIR/devanity/config.json` `{"guards": false}` | allow, every block included (w) and (q); `would_block` recorded. A scheduled authority act still leaves its hash, past the 200-string cap too, so it records nothing when it comes back (G-201) |
+| `DEVANITY_GUARDS=off` or `$CLAUDE_CONFIG_DIR/devanity/config.json` `{"guards": false}` | allow, every block included (w) and (q); `would_block` recorded. A scheduled authority act still leaves its hash, past the 200-string cap and the read limit too (the input is then read whole), and for a `claude` a command starts, the hash of each text it may pass as the prompt (each quoted span, heredoc body and line), so it records nothing when it comes back (G-201) |
 | `DEVANITY_GUARDS=on` (or `{"guards": true}`) | block even without a rules file |
 | Not a git repository | no ledger: nothing recorded here; the same three blocks as with no rules file |
 | Payload unreadable (host hiccup) | fail open, `guard_payload_missing` event; a guard that cannot read its payload cannot know the path, and failing closed would freeze every tool call |

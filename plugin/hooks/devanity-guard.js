@@ -53,7 +53,7 @@ const SCHEDULERS = /^(?:CronCreate|ScheduleWakeup|RemoteTrigger|SendMessage|mcp_
 // Broader than the mode hook's whole-message commands on purpose: a `/loop` wrapping one, a line
 // inside a longer text, the plain word form.
 // A command that starts another claude session: its prompt is the agent's text, as a scheduled one is (G-201).
-const CLAUDE_RUN = /(?:^|[\s;&|(`'"=/])claude(?:-code)?(?=$|[\s;&|)`'"])/;
+const CLAUDE_RUN = /(?:^|[\s;&|(`'"=/])claude(?:-code)?(?![\w./-])/;
 const AUTHORITY_TEXT = /(?:^|[^\w-])\/?(?:devanity:)?devanity\s+(?:decide|accept|allow|go)(?![\w-])/i;
 const PROTECTED = rules.PROTECTED;   // no rules file can demote them, no approved scope reaches them
 // What lifts a block here is permission, not a choice: the message names the one command that grants
@@ -450,7 +450,7 @@ function principleContext(root, loaded, rel, sid) {
 // its size the walk stops and says so, and the caller refuses (an input it cannot read whole).
 const INPUT_MAX_CHARS = 1 << 20;
 const INPUT_MAX_NODES = 100000;
-function strings(input) {
+function strings(input, limited = true) {
   const values = [];
   const keys = [];
   const stack = [input];   // read breadth first: the fields at the top come first, as the hashes keep the first
@@ -461,9 +461,17 @@ function strings(input) {
     else if (v && typeof v === 'object') {
       for (const k of Object.keys(v)) { stack.push(v[k]); if (!Array.isArray(v)) { keys.push(k); chars += k.length; } }
     }
-    if (nodes > INPUT_MAX_NODES || chars > INPUT_MAX_CHARS) return { values, keys, whole: false };
+    if (limited && (nodes > INPUT_MAX_NODES || chars > INPUT_MAX_CHARS)) return { values, keys, whole: false };
   }
   return { values, keys, whole: true };
+}
+
+// The texts a command may hand another claude as its prompt: each quoted span, each heredoc body, each line.
+function promptsIn(c) {
+  const out = c.split('\n');
+  for (const m of c.matchAll(/'([^']*)'|"((?:[^"\\]|\\.)*)"/g)) out.push(m[1] !== undefined ? m[1] : m[2].replace(/\\(.)/g, '$1'));
+  for (const m of c.matchAll(/<<-?\s*(['"]?)(\w+)\1[^\n]*\n([\s\S]*?)\n\s*\2(?:\n|$)/g)) out.push(m[3]);
+  return out;
 }
 
 // (q) A scheduled text with an authority act is refused, and so is one too large to read whole; any
@@ -481,7 +489,9 @@ function scheduling(tool, input, cwd, sid, off) {
     // the mode hook still refuses it when it comes back. A value short enough to be a person's
     // reply (`yes`, `go on`) is not a prompt anyone schedules.
     // every text that carries an act is hashed, past the cap too: it is the one that must not count when it comes back
-    const acts = texts.filter((t) => AUTHORITY_TEXT.test(t));
+    // with guards off nothing is refused, so an input too large to judge is read whole for its acts
+    const all = read.whole ? texts : strings(input, false).values.map((t) => t.trim()).filter(Boolean);
+    const acts = all.filter((t) => AUTHORITY_TEXT.test(t));
     const hashes = [...new Set([...acts, ...texts.filter((t) => t.length >= SCHEDULED_MIN).slice(0, HASHES_MAX)].map(ledger.promptHash))];
     if (hashes.length) ledger.recordScheduled(root, { tool, hashes }, sid);
   }
@@ -578,7 +588,7 @@ function evaluate(payload, env, opts = {}) {
   if (name === 'Bash' && !opts.elsewhere) {
     const c = String(input.command || '');
     if (CLAUDE_RUN.test(c) && AUTHORITY_TEXT.test(c)) {
-      const v = scheduling(name, { command: c }, cwd, sid, off);
+      const v = scheduling(name, { command: c, prompts: promptsIn(c) }, cwd, sid, off);
       if (!v.allow) return v;
     }
   }
