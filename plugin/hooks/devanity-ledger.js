@@ -518,7 +518,7 @@ function sessionBase(cwd, sid) {
 const promptHash = (text) => require('crypto').createHash('sha256').update(String(text).trim()).digest('hex');
 function scheduledBy(cwd, text) {
   const h = promptHash(text);
-  return read(cwd, 'events').some((e) => e.kind === 'scheduled_prompt' && e.hash === h);
+  return read(cwd, 'events').some((e) => e.kind === 'scheduled_prompt' && (e.hash === h || (Array.isArray(e.hashes) && e.hashes.includes(h))));
 }
 
 function recordSessionStart(cwd, sid, head, extra = {}) {

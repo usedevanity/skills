@@ -415,56 +415,83 @@ function principleContext(root, loaded, rel, sid) {
 
 // ---- evaluation -------------------------------------------------------------------------------
 
-// Every string a tool input carries, however nested (a bounded walk: the input is the agent's text).
-function strings(value, out = [], depth = 0) {
-  if (typeof value === 'string') out.push(value);
-  else if (value && typeof value === 'object' && depth < 6 && out.length < 200) for (const v of Object.values(value)) strings(v, out, depth + 1);
-  return out;
+// Every string a tool input carries, at any depth. The input is the agent's text: past a bound on
+// its size the walk stops and says so, and the caller refuses (an input it cannot read whole).
+const INPUT_MAX_CHARS = 1 << 20;
+const INPUT_MAX_NODES = 100000;
+function strings(input) {
+  const out = [];
+  const stack = [input];
+  let chars = 0;
+  for (let nodes = 0; stack.length; nodes++) {
+    const v = stack.pop();
+    if (typeof v === 'string') { out.push(v); chars += v.length; }
+    else if (v && typeof v === 'object') for (const k of Object.keys(v)) { stack.push(v[k]); chars += k.length; }
+    if (nodes > INPUT_MAX_NODES || chars > INPUT_MAX_CHARS) return { out, whole: false };
+  }
+  return { out, whole: true };
 }
 
-// (q) A scheduled text with an authority act is refused; any other leaves its hash, never its text.
+// (q) A scheduled text with an authority act is refused, and so is one too large to read whole; any
+// other leaves the hashes of its strings, never their text (the one that comes back as a prompt is one of them).
+const HASHES_MAX = 200;
 function scheduling(tool, input, cwd, sid) {
-  const texts = strings(input).map((t) => t.trim()).filter(Boolean);
+  const read = strings(input);
+  const texts = read.out.map((t) => t.trim()).filter(Boolean);
+  const carries = !read.whole || texts.some((t) => AUTHORITY_TEXT.test(t));
   const root = rt.gitToplevel(cwd);
-  const carries = texts.some((t) => AUTHORITY_TEXT.test(rt.clip(t, 20000)));
   if (root) {
     if (carries) ledger.append(root, 'events', { kind: 'blocked', tool, scheduled_act: true }, sid);
-    // the text that comes back as a prompt: the field each of these tools names for it
-    else {
-      for (const k of ['prompt', 'message', 'text']) {
-        if (typeof input[k] !== 'string' || !input[k].trim()) continue;
-        ledger.append(root, 'events', { kind: 'scheduled_prompt', tool, hash: ledger.promptHash(input[k]) }, sid);
-      }
+    else if (texts.length) {
+      const hashes = [...new Set(texts.map(ledger.promptHash))].slice(0, HASHES_MAX);
+      ledger.append(root, 'events', { kind: 'scheduled_prompt', tool, hashes }, sid);
     }
   }
   if (!carries) return { allow: true };
   return {
     allow: false,
     message: [
-      `devanity: blocked ${tool}: its text carries a devanity authority act (decide, accept, allow or go).`,
+      read.whole
+        ? `devanity: blocked ${tool}: its text carries a devanity authority act (decide, accept, allow or go).`
+        : `devanity: blocked ${tool}: its input is too large to read whole for a devanity authority act.`,
       '  An authority act only counts when a person types it (G-201): text the agent puts in a queue never authorizes.',
       '  Next step: say in your reply which command the person should type, and stop.',
     ].join('\n'),
   };
 }
 
-// (w) The repository that owns a path: the nearest directory that exists, read from outside any
-// `.git` directory (a ledger is owned by the checkout that holds it).
+// (w) The checkout that owns a path: the nearest directory holding a `.git` entry (a directory, or the
+// file of a linked worktree or a submodule), read with the filesystem alone so that a command naming
+// thousands of directories stays inside the hook budget. A path under `.git/` belongs to the checkout
+// around it (its ledger). Real paths, as git reports a toplevel.
 function ownerOf(abs, memo) {
   let dir = abs;
-  while (!(fs.existsSync(dir) && fs.statSync(dir).isDirectory())) { const up = path.dirname(dir); if (up === dir) return null; dir = up; }
   const inGit = /^(.*?)[\\/]\.git(?:[\\/]|$)/.exec(dir);
   if (inGit) dir = inGit[1] || path.sep;
-  if (!(dir in memo)) memo[dir] = rt.gitToplevel(dir);
-  return memo[dir];
+  const seen = [];
+  let found = null;
+  for (;;) {
+    if (dir in memo) { found = memo[dir]; break; }
+    seen.push(dir);
+    try {
+      if (fs.existsSync(path.join(dir, '.git'))) { found = fs.realpathSync(dir); break; }
+    } catch (e) { /* unreadable: keep climbing */ }
+    const up = path.dirname(dir);
+    if (up === dir) break;
+    dir = up;
+  }
+  for (const d of seen) memo[d] = found;
+  return found;
 }
 
-// (w) Each write outside the session's repository, judged where it lands, one repository at a time.
+// (w) The writes another checkout owns, judged by its map and ledger: one evaluation per checkout.
 function judgeElsewhere(payload, env, tool, targets) {
   const messages = [];
   const contexts = [];
-  for (const { abs, via, owner } of targets) {
-    const v = evaluate({ ...payload, cwd: owner, tool_name: 'Write', tool_input: { file_path: abs } }, env, { label: tool, via, elsewhere: true });
+  const byOwner = new Map();
+  for (const t of targets) { if (!byOwner.has(t.owner)) byOwner.set(t.owner, []); byOwner.get(t.owner).push(t); }
+  for (const [owner, list] of byOwner) {
+    const v = evaluate({ ...payload, cwd: owner, tool_name: 'Write', tool_input: {} }, env, { label: tool, targets: list, elsewhere: true });
     if (!v.allow) messages.push(v.message);
     else if (v.context) contexts.push(v.context);
   }
@@ -481,7 +508,7 @@ function targetsOf(tool, input, cwd) {
 }
 
 // Returns null (allow) or {message, event, pending?}.
-// `opts` is internal: (w) judges one write in another repository as a Write, under the caller's tool name.
+// `opts` is internal: (w) judges the writes another checkout owns (`targets`), under the caller's tool name.
 function evaluate(payload, env, opts = {}) {
   const name = String(payload.tool_name || '');
   const tool = opts.label || name;
@@ -550,9 +577,18 @@ function evaluate(payload, env, opts = {}) {
       findings.push({ message: pathMessage(tool, shown, rule, via, null), event: { tool, path: shown, rule: { glob: rule.glob, tier: rule.tier } } });
       return;
     }
-    const owner = ownerOf(abs, owners);
-    if (owner && owner !== root) { if (!opts.elsewhere) elsewhere.push({ abs, via, owner }); return; }
     const rel = rules.relPath(root, abs);
+    // (w) Another checkout owns the file: judged by its map too. Inside this tree (a nested repository,
+    // one an agent can create with `git init`), this map still holds as well: no checkout lifts it.
+    if (!opts.elsewhere) {
+      const owner = ownerOf(abs, owners);
+      if (owner && owner !== realRoot) elsewhere.push({ abs, via, owner });
+      // a link inside this tree that lands in another checkout
+      if (!resolvedOnce && resolved !== abs) {
+        const landsIn = ownerOf(resolved, owners);
+        if (landsIn && landsIn !== realRoot && landsIn !== owner) elsewhere.push({ abs: resolved, via, owner: landsIn });
+      }
+    }
     // Through a link, or under another name of the tree (a link to it, /proc/self/cwd), the path
     // the write lands on is judged too.
     if (!resolvedOnce) {
@@ -591,7 +627,9 @@ function evaluate(payload, env, opts = {}) {
   };
 
   let fileRel = null;
-  if (FILE_TOOLS.has(name)) {
+  if (opts.targets) {
+    for (const t of opts.targets) { if (findings.length >= 50) break; checkPath(t.abs, t.via); }
+  } else if (FILE_TOOLS.has(name)) {
     const target = input.file_path || input.notebook_path;
     if (target) {
       fileRel = rules.relPath(root, path.isAbsolute(String(target)) ? String(target) : path.join(cwd, String(target)));
