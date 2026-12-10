@@ -94,30 +94,43 @@ function readWord(c, i) {
   return { w, i };
 }
 const GROUP_NEST_MAX = 200;
-// Where a substitution or group opened at i ($( ), $(( )), ${ }, ` `, <( ), ( )) closes, quotes and
-// nesting followed; -1 when it never closes.
+// Where a substitution or group opened at i closes ($( ), $(( )), ${ }, $[ ], backticks, <( ), ( )):
+// one scanner for every level, quotes ('…', "…", $'…') and nested groups followed; -1 when it never closes.
 function groupEnd(c, i, nest = 0) {
   if (nest > GROUP_NEST_MAX) return -1;   // deeper than any command a person writes: not read
-  if (c[i] === '`') { for (let j = i + 1; j < c.length; j++) { if (c[j] === '\\') j++; else if (c[j] === '`') return j + 1; } return -1; }
-  const open = c[i] === '$' || c[i] === '<' || c[i] === '>' ? c[i + 1] : c[i];
-  const close = open === '{' ? '}' : open === '[' ? ']' : ')';
-  let depth = 0;
-  for (let j = c[i] === open ? i : i + 1; j < c.length; j++) {
+  const tick = c[i] === '`';
+  const open = tick ? '`' : /[$<>]/.test(c[i]) ? c[i + 1] : c[i];
+  const close = tick ? '`' : open === '{' ? '}' : open === '[' ? ']' : ')';
+  let j = tick || c[i] === open ? i + 1 : i + 2;
+  while (j < c.length) {
     const ch = c[j];
-    if (ch === '\\') { j++; continue; }
-    if (ch === "'") { const e = c.indexOf("'", j + 1); if (e < 0) return -1; j = e; continue; }
-    if (ch === '"') {
+    if (ch === close) return j + 1;
+    if (ch === '\\') { j += 2; continue; }
+    if (ch === '$' && c[j + 1] === "'") {
+      j += 2;
+      while (j < c.length && c[j] !== "'") j += c[j] === '\\' ? 2 : 1;
+      if (j >= c.length) return -1;
+      j++;
+      continue;
+    }
+    if (ch === "'" && !tick) { const e = c.indexOf("'", j + 1); if (e < 0) return -1; j = e + 1; continue; }
+    if (ch === '"' && !tick) {
       j++;
       while (j < c.length && c[j] !== '"') {
         if (c[j] === '\\') j += 2;
-        else if (/^(?:\$\(|\$\{|\$\[|`)/.test(c.slice(j, j + 2))) { const e = groupEnd(c, j, nest + 1); if (e < 0) return -1; j = e; }
-        else j++;
+        else if (/^(?:\$[({[]|`)/.test(c.slice(j, j + 2))) { const e = groupEnd(c, j, nest + 1); if (e < 0) return -1; j = e; } else j++;
       }
       if (j >= c.length) return -1;
+      j++;
       continue;
     }
-    if (ch === open) depth++;
-    else if (ch === close && --depth === 0) return j + 1;
+    if (/^(?:\$[({[]|[<>]\()/.test(c.slice(j, j + 2)) || (ch === '`' && !tick) || ch === '(' || (ch === '{' && close === '}')) {
+      const e = groupEnd(c, j, nest + 1);
+      if (e < 0) return -1;
+      j = e;
+      continue;
+    }
+    j++;
   }
   return -1;
 }
@@ -548,7 +561,7 @@ function principleContext(root, loaded, rel, sid) {
 // its size the walk stops and says so, and the caller refuses (an input it cannot read whole).
 const INPUT_MAX_CHARS = 1 << 20;
 const INPUT_MAX_NODES = 100000;
-function strings(input, limited = true) {
+function strings(input, limited = true, until = Infinity) {
   const values = [];
   const keys = [];
   const stack = [input];   // read breadth first: the fields at the top come first, as the hashes keep the first
@@ -560,6 +573,7 @@ function strings(input, limited = true) {
       for (const k of Object.keys(v)) { stack.push(v[k]); if (!Array.isArray(v)) { keys.push(k); chars += k.length; } }
     }
     if (limited && (nodes > INPUT_MAX_NODES || chars > INPUT_MAX_CHARS)) return { values, keys, whole: false };
+    if (nodes % 1024 === 0 && Date.now() > until) return { values, keys, whole: false };
   }
   return { values, keys, whole: true };
 }
@@ -583,9 +597,11 @@ function scheduling(tool, input, cwd, sid, off) {
     // reply (`yes`, `go on`) is not a prompt anyone schedules.
     // every text that carries an act is hashed, past the cap too: it is the one that must not count when it comes back
     // with guards off nothing is refused, so an input too large to judge is read whole for its acts
-    const whole = read.whole ? read : strings(input, false);
+    // read and hashed while the guard's deadline allows: an input padded past it leaves what was read
+    const whole = read.whole ? read : strings(input, false, DEADLINE - GIT_TIMEOUT_MS);
     const all = [...whole.values, ...whole.keys].map((t) => t.trim()).filter(Boolean);
-    const acts = all.filter((t) => AUTHORITY_TEXT.test(t));
+    const acts = [];
+    for (const t of all) { if (acts.length % 1024 === 0 && Date.now() > DEADLINE - GIT_TIMEOUT_MS) break; if (AUTHORITY_TEXT.test(t)) acts.push(t); }
     const hashes = [...new Set([...acts, ...texts.filter((t) => t.length >= SCHEDULED_MIN).slice(0, HASHES_MAX)].map(ledger.promptHash))];
     if (hashes.length) ledger.recordScheduled(root && fits() ? root : null, { tool, hashes }, sid);
   }

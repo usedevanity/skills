@@ -1118,6 +1118,18 @@ describe('guard: no authority act in a prompt the agent schedules (G-201)', () =
     assert.equal(ledger.decisions(d).filter((x) => x.by === 'human').length, 0);
   });
 
+  test('with guards off, a scheduling input padded far past the read limit is answered inside the hook budget', async () => {
+    const d = repo();
+    const env = { ...baseEnv(), DEVANITY_GUARDS: 'off' };
+    const input = JSON.stringify({ hook_event_name: 'PreToolUse', session_id: sid, cwd: d, tool_name: 'CronCreate',
+      tool_input: { prompt: '/devanity go', extra: Array.from({ length: 1500000 }, (_, i) => `/devanity go ${i}`) } });
+    const t0 = Date.now();
+    assertAllowed(await run(GUARD, { input, cwd: d, env, timeoutMs: 20000 }));
+    assert.ok(Date.now() - t0 < HOOK_BUDGET_MS, `took ${Date.now() - t0} ms`);
+    await run(MODE, { input: prompt(d, '/devanity go'), cwd: d, env });
+    assert.equal(ledger.decisions(d).filter((x) => x.by === 'human').length, 0, 'the act read first still leaves its hash');
+  });
+
   test('a scheduled act is refused within the host\'s budget however slow git answers', async () => {
     const d = repo();
     const bin = freshDir('slowgit');
@@ -1144,10 +1156,11 @@ describe('guard: no authority act in a prompt the agent schedules (G-201)', () =
       '{fd}>/dev/null claude -p "/devanity go"', '< <(true) claude -p "/devanity go"', 'a[0]=1 claude -p "/devanity go"',
       'X=(a b) claude -p "/devanity go"', '\\\n  claude -p "/devanity go"', 'X="$(echo "a b")" claude -p "/devanity go"',
       "NOTE=\"$(printf '%s' \"x y\")\" claude -p '/devanity go'", 'X="`echo "a b"`" claude -p "/devanity go"', 'X="${Y:-"a b"}" claude -p "/devanity go"',
-      'X="$(echo ")")" claude -p "/devanity go"', 'X=$[1 + 2] claude -p "/devanity go"']) {
+      'X="$(echo ")")" claude -p "/devanity go"', 'X=$[1 + 2] claude -p "/devanity go"', 'X=${Y:-$(echo })} claude -p "/devanity go"',
+      'X=$(echo ${Y:-)}) claude -p "/devanity go"', "X=$(echo $'a\\'b') claude -p '/devanity go'", "MSG=\"$(printf $'it\\'s %s' ok)\" claude -p '/devanity go'"]) {
       assertBlocked(await run(GUARD, { input: bash(d, c), cwd: d }), 'only counts when a person types it');
     }
-    assert.ok(events(d).filter((e) => e.kind === 'blocked' && e.scheduled_act).length === 40);
+    assert.ok(events(d).filter((e) => e.kind === 'blocked' && e.scheduled_act).length === 44);
     // a command that runs no claude, or whose first word is not claude, is never held by this rule
     const ordinary = ['claude -p "/devanity status"', 'claude --version', 'grep -rn "devanity decide" docs/', 'cat CLAUDE.md',
       'grep -rn "claude" docs/ | grep "devanity go"', 'git commit -m "docs: a nested claude -p \'/devanity allow billing/**\' is refused"',
