@@ -1,0 +1,759 @@
+{
+  "base": {
+    "repository": "fixture",
+    "commit": "4262c538528b712f69f9e2f002792f2525508516"
+  },
+  "head": {
+    "repository": "fixture",
+    "commit": "4d460b257bbbe6a98b17755218383d68f411e97b"
+  },
+  "analyzer": {
+    "id": "syntax",
+    "version": "23"
+  },
+  "deltas": [
+    {
+      "indicator": "software.testing.tests-configured",
+      "version": 1,
+      "origin": "extracted",
+      "scope": {
+        "kind": "repository"
+      },
+      "base": {
+        "status": "measured",
+        "value": false,
+        "counts": {
+          "configurations": 0,
+          "tests": 0
+        }
+      },
+      "head": {
+        "status": "measured",
+        "value": false,
+        "counts": {
+          "configurations": 0,
+          "tests": 0
+        }
+      },
+      "moved": false,
+      "added": [],
+      "removed": [],
+      "omitted": {
+        "added": 0,
+        "removed": 0
+      }
+    },
+    {
+      "indicator": "software.architecture.boundaries-held",
+      "version": 2,
+      "origin": "claimed",
+      "scope": {
+        "kind": "repository"
+      },
+      "base": {
+        "status": "not_measurable",
+        "value": null,
+        "counts": {},
+        "remedy": "Declare what may import what in a balance.json at the root of the repository: { \"boundaries\": [{ \"from\": \"src/core\", \"only\": [] }] }"
+      },
+      "head": {
+        "status": "not_measurable",
+        "value": null,
+        "counts": {},
+        "remedy": "Declare what may import what in a balance.json at the root of the repository: { \"boundaries\": [{ \"from\": \"src/core\", \"only\": [] }] }"
+      },
+      "moved": false,
+      "added": [],
+      "removed": [],
+      "omitted": {
+        "added": 0,
+        "removed": 0
+      }
+    },
+    {
+      "indicator": "software.architecture.import-cycles",
+      "version": 7,
+      "origin": "extracted",
+      "scope": {
+        "kind": "component",
+        "id": "."
+      },
+      "base": {
+        "status": "measured",
+        "value": 1,
+        "counts": {
+          "files": 3,
+          "cyclic": 0,
+          "unread": 0
+        }
+      },
+      "head": {
+        "status": "measured",
+        "value": 1,
+        "counts": {
+          "files": 4,
+          "cyclic": 0,
+          "unread": 0
+        }
+      },
+      "moved": true,
+      "added": [],
+      "removed": [],
+      "omitted": {
+        "added": 0,
+        "removed": 0
+      }
+    },
+    {
+      "indicator": "software.architecture.hidden-coupling",
+      "version": 2,
+      "origin": "extracted",
+      "scope": {
+        "kind": "repository"
+      },
+      "base": {
+        "status": "not_applicable",
+        "value": null,
+        "counts": {
+          "pairs": 0,
+          "joined": 0,
+          "unread": 0
+        },
+        "reason": "No two directories changed together in the 90 days before the commit"
+      },
+      "head": {
+        "status": "not_applicable",
+        "value": null,
+        "counts": {
+          "pairs": 0,
+          "joined": 0,
+          "unread": 0
+        },
+        "reason": "No two directories changed together in the 90 days before the commit"
+      },
+      "moved": false,
+      "added": [],
+      "removed": [],
+      "omitted": {
+        "added": 0,
+        "removed": 0
+      }
+    },
+    {
+      "indicator": "software.architecture.part-edges",
+      "version": 1,
+      "origin": "extracted",
+      "scope": {
+        "kind": "repository"
+      },
+      "base": {
+        "status": "measured",
+        "value": 2,
+        "counts": {
+          "parts": 5,
+          "edges": 2
+        }
+      },
+      "head": {
+        "status": "measured",
+        "value": 3,
+        "counts": {
+          "parts": 5,
+          "edges": 3
+        }
+      },
+      "moved": true,
+      "added": [
+        {
+          "label": "edge",
+          "path": "src/b",
+          "name": "src/c"
+        }
+      ],
+      "removed": [],
+      "omitted": {
+        "added": 0,
+        "removed": 0,
+        "events": 0
+      },
+      "events": [
+        {
+          "label": "new edge",
+          "path": "src/b",
+          "name": "src/c"
+        },
+        {
+          "label": "import beneath",
+          "path": "src/b/y.ts",
+          "name": "../c/z",
+          "line": 2
+        }
+      ]
+    },
+    {
+      "indicator": "software.architecture.part-cycles",
+      "version": 1,
+      "origin": "extracted",
+      "scope": {
+        "kind": "repository"
+      },
+      "base": {
+        "status": "measured",
+        "value": 0.6,
+        "counts": {
+          "parts": 5,
+          "cyclic": 2
+        }
+      },
+      "head": {
+        "status": "measured",
+        "value": 0.6,
+        "counts": {
+          "parts": 5,
+          "cyclic": 2
+        }
+      },
+      "moved": false,
+      "added": [],
+      "removed": [],
+      "omitted": {
+        "added": 0,
+        "removed": 0,
+        "events": 0
+      },
+      "events": []
+    },
+    {
+      "indicator": "software.surface.dependencies",
+      "version": 1,
+      "origin": "extracted",
+      "scope": {
+        "kind": "repository"
+      },
+      "base": {
+        "status": "measured",
+        "value": 0,
+        "counts": {
+          "manifests": 1,
+          "dependencies": 0
+        }
+      },
+      "head": {
+        "status": "measured",
+        "value": 0,
+        "counts": {
+          "manifests": 1,
+          "dependencies": 0
+        }
+      },
+      "moved": false,
+      "added": [],
+      "removed": [],
+      "omitted": {
+        "added": 0,
+        "removed": 0
+      }
+    },
+    {
+      "indicator": "software.surface.listeners",
+      "version": 1,
+      "origin": "extracted",
+      "scope": {
+        "kind": "repository"
+      },
+      "base": {
+        "status": "measured",
+        "value": 0,
+        "counts": {
+          "listeners": 0,
+          "files": 0
+        }
+      },
+      "head": {
+        "status": "measured",
+        "value": 0,
+        "counts": {
+          "listeners": 0,
+          "files": 0
+        }
+      },
+      "moved": false,
+      "added": [],
+      "removed": [],
+      "omitted": {
+        "added": 0,
+        "removed": 0
+      }
+    },
+    {
+      "indicator": "software.surface.entry-points",
+      "version": 1,
+      "origin": "extracted",
+      "scope": {
+        "kind": "repository"
+      },
+      "base": {
+        "status": "measured",
+        "value": 0,
+        "counts": {
+          "manifests": 1,
+          "commands": 0,
+          "exports": 0
+        }
+      },
+      "head": {
+        "status": "measured",
+        "value": 0,
+        "counts": {
+          "manifests": 1,
+          "commands": 0,
+          "exports": 0
+        }
+      },
+      "moved": false,
+      "added": [],
+      "removed": [],
+      "omitted": {
+        "added": 0,
+        "removed": 0
+      }
+    },
+    {
+      "indicator": "software.architecture.boundary-coverage",
+      "version": 1,
+      "origin": "claimed",
+      "scope": {
+        "kind": "repository"
+      },
+      "base": {
+        "status": "not_measurable",
+        "value": null,
+        "counts": {},
+        "remedy": "Declare what may import what in a balance.json at the root of the repository: { \"boundaries\": [{ \"from\": \"src/core\", \"only\": [] }] }"
+      },
+      "head": {
+        "status": "not_measurable",
+        "value": null,
+        "counts": {},
+        "remedy": "Declare what may import what in a balance.json at the root of the repository: { \"boundaries\": [{ \"from\": \"src/core\", \"only\": [] }] }"
+      },
+      "moved": false,
+      "added": [],
+      "removed": [],
+      "omitted": {
+        "added": 0,
+        "removed": 0
+      }
+    },
+    {
+      "indicator": "software.verification.declared-checks-run",
+      "version": 1,
+      "origin": "claimed",
+      "scope": {
+        "kind": "repository"
+      },
+      "base": {
+        "status": "not_applicable",
+        "value": null,
+        "counts": {},
+        "reason": "No path is declared high-risk or core in devanity.rules.json"
+      },
+      "head": {
+        "status": "not_applicable",
+        "value": null,
+        "counts": {},
+        "reason": "No path is declared high-risk or core in devanity.rules.json"
+      },
+      "moved": false,
+      "added": [],
+      "removed": [],
+      "omitted": {
+        "added": 0,
+        "removed": 0
+      }
+    },
+    {
+      "indicator": "software.verification.high-risk-attested",
+      "version": 1,
+      "origin": "attested",
+      "scope": {
+        "kind": "repository"
+      },
+      "base": {
+        "status": "not_measurable",
+        "value": null,
+        "counts": {},
+        "remedy": "Nothing says what is high-risk here. Declare it in devanity.rules.json at the root: a path with the tier \"high-risk\", or one said to be \"core\""
+      },
+      "head": {
+        "status": "not_measurable",
+        "value": null,
+        "counts": {},
+        "remedy": "Nothing says what is high-risk here. Declare it in devanity.rules.json at the root: a path with the tier \"high-risk\", or one said to be \"core\""
+      },
+      "moved": false,
+      "added": [],
+      "removed": [],
+      "omitted": {
+        "added": 0,
+        "removed": 0
+      }
+    },
+    {
+      "indicator": "software.verification.closures-run",
+      "version": 1,
+      "origin": "claimed",
+      "scope": {
+        "kind": "repository"
+      },
+      "base": {
+        "status": "not_applicable",
+        "value": null,
+        "counts": {},
+        "reason": "No finding is recorded closed under .devanity/closed"
+      },
+      "head": {
+        "status": "not_applicable",
+        "value": null,
+        "counts": {},
+        "reason": "No finding is recorded closed under .devanity/closed"
+      },
+      "moved": false,
+      "added": [],
+      "removed": [],
+      "omitted": {
+        "added": 0,
+        "removed": 0
+      }
+    },
+    {
+      "indicator": "software.authority.decisions-codified",
+      "version": 1,
+      "origin": "claimed",
+      "scope": {
+        "kind": "repository"
+      },
+      "base": {
+        "status": "not_applicable",
+        "value": null,
+        "counts": {},
+        "reason": "No answered question is recorded under .devanity/decided"
+      },
+      "head": {
+        "status": "not_applicable",
+        "value": null,
+        "counts": {},
+        "reason": "No answered question is recorded under .devanity/decided"
+      },
+      "moved": false,
+      "added": [],
+      "removed": [],
+      "omitted": {
+        "added": 0,
+        "removed": 0
+      }
+    },
+    {
+      "indicator": "software.authority.high-risk-bounded",
+      "version": 1,
+      "origin": "claimed",
+      "scope": {
+        "kind": "repository"
+      },
+      "base": {
+        "status": "not_measurable",
+        "value": null,
+        "counts": {},
+        "remedy": "No path was read from devanity.rules.json. Declare the paths of the repository there, with the tier \"high-risk\" or said to be \"core\" where a change is dangerous"
+      },
+      "head": {
+        "status": "not_measurable",
+        "value": null,
+        "counts": {},
+        "remedy": "No path was read from devanity.rules.json. Declare the paths of the repository there, with the tier \"high-risk\" or said to be \"core\" where a change is dangerous"
+      },
+      "moved": false,
+      "added": [],
+      "removed": [],
+      "omitted": {
+        "added": 0,
+        "removed": 0
+      }
+    },
+    {
+      "indicator": "software.authority.boundaries-owned",
+      "version": 1,
+      "origin": "claimed",
+      "scope": {
+        "kind": "repository"
+      },
+      "base": {
+        "status": "not_applicable",
+        "value": null,
+        "counts": {},
+        "reason": "No boundary is declared from a place that holds a file, the root aside"
+      },
+      "head": {
+        "status": "not_applicable",
+        "value": null,
+        "counts": {},
+        "reason": "No boundary is declared from a place that holds a file, the root aside"
+      },
+      "moved": false,
+      "added": [],
+      "removed": [],
+      "omitted": {
+        "added": 0,
+        "removed": 0
+      }
+    },
+    {
+      "indicator": "library.documentation.public-coverage",
+      "version": 1,
+      "origin": "extracted",
+      "scope": {
+        "kind": "component",
+        "id": "."
+      },
+      "base": {
+        "status": "not_applicable",
+        "value": null,
+        "counts": {
+          "public": 0,
+          "documented": 0
+        },
+        "reason": "The component declares no public unit"
+      },
+      "head": {
+        "status": "not_applicable",
+        "value": null,
+        "counts": {
+          "public": 0,
+          "documented": 0
+        },
+        "reason": "The component declares no public unit"
+      },
+      "moved": false,
+      "added": [],
+      "removed": [],
+      "omitted": {
+        "added": 0,
+        "removed": 0
+      }
+    },
+    {
+      "indicator": "library.documentation.parameters-exist",
+      "version": 2,
+      "origin": "claimed",
+      "scope": {
+        "kind": "component",
+        "id": "."
+      },
+      "base": {
+        "status": "not_applicable",
+        "value": null,
+        "counts": {
+          "claims": 0,
+          "confirmed": 0,
+          "contradicted": 0,
+          "unverifiable": 0
+        },
+        "reason": "The documentation of the public interface names no parameter that a signature could confirm or contradict"
+      },
+      "head": {
+        "status": "not_applicable",
+        "value": null,
+        "counts": {
+          "claims": 0,
+          "confirmed": 0,
+          "contradicted": 0,
+          "unverifiable": 0
+        },
+        "reason": "The documentation of the public interface names no parameter that a signature could confirm or contradict"
+      },
+      "moved": false,
+      "added": [],
+      "removed": [],
+      "omitted": {
+        "added": 0,
+        "removed": 0
+      }
+    }
+  ],
+  "judgement": {
+    "profile": {
+      "modules": null,
+      "origins": null,
+      "ratchet": true,
+      "thresholds": {}
+    },
+    "declared": false,
+    "changed": false,
+    "unknown": [],
+    "verdicts": [
+      {
+        "indicator": "software.testing.tests-configured",
+        "scope": {
+          "kind": "repository"
+        },
+        "verdict": "pass",
+        "failed": []
+      },
+      {
+        "indicator": "software.architecture.boundaries-held",
+        "scope": {
+          "kind": "repository"
+        },
+        "verdict": "none",
+        "failed": [],
+        "reason": "It is not measurable at the head"
+      },
+      {
+        "indicator": "software.architecture.import-cycles",
+        "scope": {
+          "kind": "component",
+          "id": "."
+        },
+        "verdict": "pass",
+        "failed": []
+      },
+      {
+        "indicator": "software.architecture.hidden-coupling",
+        "scope": {
+          "kind": "repository"
+        },
+        "verdict": "none",
+        "failed": [],
+        "reason": "It is not applicable at the head"
+      },
+      {
+        "indicator": "software.architecture.part-edges",
+        "scope": {
+          "kind": "repository"
+        },
+        "verdict": "none",
+        "failed": [],
+        "reason": "Nothing holds it: it describes the history, or a shape that is neither better nor worse, which no change is held to, and no threshold"
+      },
+      {
+        "indicator": "software.architecture.part-cycles",
+        "scope": {
+          "kind": "repository"
+        },
+        "verdict": "none",
+        "failed": [],
+        "reason": "Nothing holds it: it describes the history, or a shape that is neither better nor worse, which no change is held to, and no threshold"
+      },
+      {
+        "indicator": "software.surface.dependencies",
+        "scope": {
+          "kind": "repository"
+        },
+        "verdict": "none",
+        "failed": [],
+        "reason": "Nothing holds it: it describes the history, or a shape that is neither better nor worse, which no change is held to, and no threshold"
+      },
+      {
+        "indicator": "software.surface.listeners",
+        "scope": {
+          "kind": "repository"
+        },
+        "verdict": "none",
+        "failed": [],
+        "reason": "Nothing holds it: it describes the history, or a shape that is neither better nor worse, which no change is held to, and no threshold"
+      },
+      {
+        "indicator": "software.surface.entry-points",
+        "scope": {
+          "kind": "repository"
+        },
+        "verdict": "none",
+        "failed": [],
+        "reason": "Nothing holds it: it describes the history, or a shape that is neither better nor worse, which no change is held to, and no threshold"
+      },
+      {
+        "indicator": "software.architecture.boundary-coverage",
+        "scope": {
+          "kind": "repository"
+        },
+        "verdict": "none",
+        "failed": [],
+        "reason": "It is not measurable at the head"
+      },
+      {
+        "indicator": "software.verification.declared-checks-run",
+        "scope": {
+          "kind": "repository"
+        },
+        "verdict": "none",
+        "failed": [],
+        "reason": "It is not applicable at the head"
+      },
+      {
+        "indicator": "software.verification.high-risk-attested",
+        "scope": {
+          "kind": "repository"
+        },
+        "verdict": "none",
+        "failed": [],
+        "reason": "It is not measurable at the head"
+      },
+      {
+        "indicator": "software.verification.closures-run",
+        "scope": {
+          "kind": "repository"
+        },
+        "verdict": "none",
+        "failed": [],
+        "reason": "It is not applicable at the head"
+      },
+      {
+        "indicator": "software.authority.decisions-codified",
+        "scope": {
+          "kind": "repository"
+        },
+        "verdict": "none",
+        "failed": [],
+        "reason": "It is not applicable at the head"
+      },
+      {
+        "indicator": "software.authority.high-risk-bounded",
+        "scope": {
+          "kind": "repository"
+        },
+        "verdict": "none",
+        "failed": [],
+        "reason": "It is not measurable at the head"
+      },
+      {
+        "indicator": "software.authority.boundaries-owned",
+        "scope": {
+          "kind": "repository"
+        },
+        "verdict": "none",
+        "failed": [],
+        "reason": "It is not applicable at the head"
+      },
+      {
+        "indicator": "library.documentation.public-coverage",
+        "scope": {
+          "kind": "component",
+          "id": "."
+        },
+        "verdict": "none",
+        "failed": [],
+        "reason": "It is not applicable at the head"
+      },
+      {
+        "indicator": "library.documentation.parameters-exist",
+        "scope": {
+          "kind": "component",
+          "id": "."
+        },
+        "verdict": "none",
+        "failed": [],
+        "reason": "It is not applicable at the head"
+      }
+    ]
+  }
+}

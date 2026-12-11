@@ -588,9 +588,13 @@ function sensorLine(cwd, root, rules) {
     return '- sensor: unavailable (Balance did not answer; nothing is held for it)';
   }
   const opened = rules ? sensor.outsideHighRisk(rules, read.added) : read.added;
-  if (!opened.length) return '- sensor: balance; no new surface';
-  const more = opened.length > 5 ? `, … ${opened.length - 5} more` : '';
-  return `- sensor: balance; new surface: ${opened.slice(0, 5).map(sensor.describe).join(', ')}${more} (owes a probe and a review)`;
+  const listed = (items, show) => `${items.slice(0, 5).map(show).join(', ')}${items.length > 5 ? `, … ${items.length - 5} more` : ''}`;
+  const said = [
+    opened.length ? `new surface: ${listed(opened, sensor.describe)} (owes a probe and a review)` : null,
+    !read.events ? 'change of structure: unavailable' : null,
+    read.events && read.events.length ? `change of structure: ${listed(read.events, sensor.describeEvent)} (owes a review)` : null,
+  ].filter(Boolean);
+  return `- sensor: balance; ${said.length ? said.join('; ') : 'no new surface'}`;
 }
 function situation(cwd, goal) {
   if (!ledger.ledgerDir(cwd)) return 'DEVANITY SITUATION: no ledger here (not a git repository); nothing is tracked. The router collects the state itself.';
