@@ -1,8 +1,8 @@
 // M2 step 8 (usedevanity/balance docs/milestones/M2-the-graph-core.md): Devanity reads a signal.
 // Balance's comparison carries `events` on a delta: what a change did that only both commits show,
 // as a new edge between two parts of the code or a part put on a cycle, each followed by the items
-// that cite it. The sensor reads them for any indicator; a change of structure owes a review when
-// the agent stops (an event is not a surface: it owes no probe), and the situation names it.
+// that cite it. The sensor reads them for any indicator and the situation names them; since M3's
+// sheet, they hold nothing when the agent stops.
 // The comparison is held as a fixture on both sides: Balance checks it against its OpenAPI.
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -151,39 +151,32 @@ describe('the sensor reads the events of any indicator', () => {
   });
 });
 
-describe('Stop oracle: a change of structure owes a review', () => {
+// M3 of usedevanity/balance: on histories no rule was fitted on, 12 of 40 events were not actionable,
+// against a bar of 4. What was decided before that sheet was drawn: the events stay experimental and
+// no longer hold the agent; the situation still states them, as an architect's hint.
+describe('Stop oracle: a change of structure owes nothing', () => {
   const edge = () => compare(comparison(delta('software.architecture.part-edges', NEW_EDGE)));
 
-  test('with no probe and no review: corrected, counted, and paid by the agent, with no probe owed', async () => {
+  test('with no probe and no review the turn is verified and nothing is counted against it', async () => {
     const d = repo();
     const r = await stop(d, sensed(edge()));
-    assert.match(r.stdout, /NOT_VERIFIED: no review on a change of structure \(new edge src\/b → src\/c\)/, r.stdout);
-    assert.match(r.stdout, /\/devanity review/, r.stdout);
-    assert.match(r.stdout, /No human answer is needed/, r.stdout);
-    assert.doesNotMatch(r.stdout, /probe/, r.stdout);
-    assert.equal(logged(d, 'false_ready').length, 1);
-  });
-
-  test('probed, it still owes the review', async () => {
-    const d = repo();
-    const r = await stop(d, sensed(edge()), '4/4');
-    assert.match(r.stdout, /NOT_VERIFIED: no review on a change of structure/, r.stdout);
-  });
-
-  test('a review that passed closes it, and the sensor is then not asked', async () => {
-    const d = repo();
-    const cli = edge();
-    await say(d, sensed(cli), REVIEW('PASS'));
-    await stop(d, sensed(cli));
+    assert.doesNotMatch(r.stdout, /change of structure/, r.stdout);
     assert.equal(status(d), 'VERIFIED');
-    assert.equal(calls(cli), 1, 'asked once for the surface; the review answers for the structure');
+    assert.equal(logged(d, 'false_ready').length, 0);
+  });
+
+  test('probed, it owes no review', async () => {
+    const d = repo();
+    await stop(d, sensed(edge()), '4/4');
+    assert.equal(status(d), 'VERIFIED');
   });
 
   test('a surface and a change of structure in one comparison are read from one call', async () => {
     const d = repo();
     const cli = compare(comparison(delta('software.surface.dependencies', [], [{ label: 'dependency', path: 'package.json', name: 'koa' }]), delta('software.architecture.part-cycles', [{ label: 'onto a cycle', path: 'src/a' }])));
     const r = await stop(d, sensed(cli), '4/4');
-    assert.match(r.stdout, /NOT_VERIFIED: no review on a new surface/, r.stdout);
+    assert.match(r.stdout, /NOT_VERIFIED: no review on a new surface \(dependency koa in package\.json\)/, r.stdout);
+    assert.doesNotMatch(r.stdout, /onto a cycle/, r.stdout);
     assert.equal(calls(cli), 1);
   });
 
@@ -218,7 +211,7 @@ describe('Stop oracle: a change of structure owes a review', () => {
   });
 });
 
-describe('situation: a change of structure is named', () => {
+describe('situation: a change of structure is named, owing nothing', () => {
   test('events that do not read are said to, beside the surface that does', async () => {
     const d = repo();
     const koa = delta('software.surface.dependencies', undefined, [{ label: 'dependency', path: 'package.json', name: 'koa' }]);
@@ -233,7 +226,7 @@ describe('situation: a change of structure is named', () => {
     const many = Array.from({ length: 7 }, (_, i) => ({ label: 'onto a cycle', path: `src/p${i}` }));
     const env = sensed(compare(comparison(delta('software.architecture.part-cycles', many))));
     const r = await run(MODE, env, d, { hook_event_name: 'UserPromptSubmit', session_id: 's1', cwd: d, prompt: '/devanity' });
-    assert.match(r.stdout, /change of structure: onto a cycle src\/p0, onto a cycle src\/p1, onto a cycle src\/p2, onto a cycle src\/p3, onto a cycle src\/p4, … 2 more \(owes a review\)/, r.stdout);
+    assert.match(r.stdout, /change of structure: onto a cycle src\/p0, onto a cycle src\/p1, onto a cycle src\/p2, onto a cycle src\/p3, onto a cycle src\/p4, … 2 more \(experimental; owes nothing\)/, r.stdout);
   });
 });
 

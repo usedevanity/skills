@@ -47,7 +47,6 @@ const REASONS = {
   noProbe: 'no probe on a high-risk change',
   noSurfaceProbe: 'no probe on a new surface',
   noSurfaceReview: 'no review on a new surface',
-  noStructureReview: 'no review on a change of structure',
   redeclared: 'the change declares what Balance reads it by',
 };
 
@@ -982,8 +981,8 @@ function reviewPassed(root, diff) {
 // The surface facts the sensor reads that no high-risk entry of the map already covers. The sensor
 // has a time of its own, short enough that the check's and its own end inside the hook's deadline.
 const SENSOR_TIMEOUT_MS = 20000;
-// One reading per turn: the surface and the structure come from the same comparison, and a failed
-// one leaves one trace.
+// One reading per turn: a failed one leaves one trace. Its events hold nothing here (balance's M3:
+// 12 of 40 were not actionable on fresh histories); the situation states them.
 function sensing(root, base, env, timeoutMs, sid) {
   let read = null;
   const sense = () => {
@@ -1001,13 +1000,6 @@ function openedSurface(sense, rules) {
   const read = sense();
   return read.sensor === 'balance' ? sensor.outsideHighRisk(rules, read.added) : [];
 }
-// What the change did to the structure of the code (M2, step 8): an event is no surface and owes no
-// probe; it owes a review, as rung 5 owes a shape. Any indicator's, under any entry of the map.
-function changedStructure(sense) {
-  const read = sense();
-  return read.sensor === 'balance' && read.events ? read.events : [];
-}
-
 function judge(payload, env, out) {
   if (rt.readState() === 'off') return { action: 'exit' };
   // A node's stop (A4.2): a read-only role never owes a proof, a malformed agent id names no node,
@@ -1180,12 +1172,6 @@ function judge(payload, env, out) {
     m.status = `NOT_VERIFIED: ${REASONS.noSurfaceReview} (${unreviewed.slice(0, 5).map(sensor.describe).join(', ')})`;
     m.reason = REASONS.noSurfaceReview;
   }
-  // Whatever else it owes, a change that moved the structure owes a review of what it is now.
-  const restructured = m.status === 'VERIFIED' && claimed && sense && !agentId && !reviewed ? changedStructure(sense) : [];
-  if (restructured.length) {
-    m.status = `NOT_VERIFIED: ${REASONS.noStructureReview} (${restructured.slice(0, 5).map(sensor.describeEvent).join(', ')})`;
-    m.reason = REASONS.noStructureReview;
-  }
   // A change that declares its own profile or boundaries declares what Balance reads it by: a
   // person's act (Balance's 0002, D8), never the agent's. Read from the comparison the rows above
   // asked for, never one more call: a probed change whose review passed, the declaration in it,
@@ -1203,12 +1189,7 @@ function judge(payload, env, out) {
     'That is a person\'s to declare, never the agent\'s whose change is read: undo that part of the change,',
     'or tell the user what it declares and why, and leave the decision to them. This is said once.',
   ].join(' ') : '';
-  const reviewNote = restructured.length ? [
-    'The declared check passes. A change that moves the structure of the code',
-    '(a new edge between its parts, a part put on a cycle) owes a review of what it is now:',
-    'run `/devanity review` on the change and end your reply with its report and this block.',
-    'A verdict of PASS is what closes it; undo what the review requires and review again. No human answer is needed for this.',
-  ].join(' ') : !unreviewed.length ? '' : [
+  const reviewNote = !unreviewed.length ? '' : [
     'The declared check passes and probes ran. A change that opens a new surface also owes a review of what it is now:',
     'run `/devanity review` on the change and end your reply with its report and this block.',
     'A verdict of PASS is what closes it; fix what the review requires and review again. No human answer is needed for this.',
