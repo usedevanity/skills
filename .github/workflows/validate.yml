@@ -15,7 +15,8 @@ jobs:
           node-version: 22
       - run: node scripts/validate.mjs
       - run: python3 evals/harness/run.py --selftest
-      - run: node scripts/kernel.mjs invariants
-      - run: node scripts/kernel.mjs check-agents
-      - run: npm test
+      # Each check the map declares on a core or high-risk path, as the map
+      # writes it, so Balance reads it run (software.verification.declared-checks-run).
+      - run: node scripts/kernel.mjs invariants && node scripts/kernel.mjs check-agents
+      - run: node --test tests/*.test.mjs
       - run: node plugin/scripts/devanity-rules-ci.mjs --self-check
