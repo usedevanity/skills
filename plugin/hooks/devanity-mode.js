@@ -592,7 +592,7 @@ function sensorLine(cwd, root, rules) {
   const said = [
     opened.length ? `new surface: ${listed(opened, sensor.describe)} (owes a probe and a review)` : null,
     !read.events ? 'change of structure: unavailable' : null,
-    read.events && read.events.length ? `change of structure: ${listed(read.events, sensor.describeEvent)} (owes a review)` : null,
+    read.events && read.events.length ? `change of structure: ${listed(read.events, sensor.describeEvent)} (experimental; owes nothing)` : null,
   ].filter(Boolean);
   return `- sensor: balance; ${said.length ? said.join('; ') : 'no new surface'}`;
 }
