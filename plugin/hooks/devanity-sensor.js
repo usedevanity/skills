@@ -52,7 +52,8 @@ function place(p) {
 }
 
 // { sensor: 'none' } | { sensor: 'unavailable', why }
-// | { sensor: 'balance', added: [{ kind, name, path }], events: [{ indicator, label, path, name }] }
+// | { sensor: 'balance', added: [{ kind, name, path }], events: [{ indicator, label, path, name }] | null, unread }
+// `events` is null, with why in `unread`, when one does not read: the facts are read all the same.
 // `base` is a commit; the directory is compared as it stands, uncommitted changes included. It
 // never throws and never outlives `timeoutMs`: a compare that ignores the signal to end is killed.
 function surface(root, base, env, timeoutMs) {
@@ -73,10 +74,11 @@ function read(at, root, base, env, timeoutMs) {
   try { deltas = JSON.parse(r.stdout).deltas; } catch (e) { return { sensor: 'unavailable', why: 'the comparison is not JSON' }; }
   if (!Array.isArray(deltas)) return { sensor: 'unavailable', why: 'the comparison holds no deltas' };
   const added = [];
-  const events = [];
+  let events = [];
   for (const d of deltas) {
-    const unread = d && d.events !== undefined && !readEvents(d, events);
-    if (unread) return { sensor: 'unavailable', why: 'an event does not read as a label in a place of the repository' };
+    // An event that does not read leaves the events unread and nothing else: a place no rule allows
+    // must not hide a surface the facts name.
+    if (events && d && d.events !== undefined && !readEvents(d, events)) events = null;
     const known = d && typeof d.indicator === 'string' && Object.prototype.hasOwnProperty.call(SURFACES, d.indicator);
     const kind = known ? SURFACES[d.indicator] : null;
     if (!kind) continue;
@@ -87,7 +89,7 @@ function read(at, root, base, env, timeoutMs) {
       added.push(fact);
     }
   }
-  return { sensor: 'balance', added, events };
+  return { sensor: 'balance', added, events, unread: events ? null : 'an event does not read as a label in a place of the repository' };
 }
 
 // The events of a delta (M2, step 8): what a change did that only both commits show, for any
@@ -95,10 +97,11 @@ function read(at, root, base, env, timeoutMs) {
 // without is the event. Each is read as data as a fact is, the whole answer refused for one that
 // does not read.
 // The places an event names are directories, and routes write theirs with a group or a segment
-// (`app/(main)/[id]`): the brackets are added to the allowed letters, nothing else. What a
+// (`app/(main)/[id]`, `routes/$id`, `[p=fruit]`): brackets, `$` and `=` are added to the allowed
+// letters, nothing else. What a
 // citation names is never shown, so it is never read.
 const LABEL = /^[a-z][a-z -]{0,59}$/;
-const ROUTED = /^[A-Za-z0-9@._~+/()[\]-]{1,200}$/;
+const ROUTED = /^[A-Za-z0-9@._~+/()[\]$=-]{1,200}$/;
 function routed(p) {
   if (p === '.') return p;
   if (typeof p !== 'string' || !ROUTED.test(p) || p.startsWith('/')) return null;

@@ -988,7 +988,8 @@ function sensing(root, base, env, timeoutMs, sid) {
   return () => {
     if (!read) {
       read = sensor.surface(root, base, env, Math.min(SENSOR_TIMEOUT_MS, timeoutMs));
-      if (read.sensor === 'unavailable') ledger.append(root, 'events', { kind: 'sensor_error', why: rt.clip(read.why, 200) }, sid);
+      const why = read.sensor === 'unavailable' ? read.why : read.sensor === 'balance' && !read.events ? read.unread : null;
+      if (why) ledger.append(root, 'events', { kind: 'sensor_error', why: rt.clip(why, 200) }, sid);
     }
     return read;
   };
@@ -1001,7 +1002,7 @@ function openedSurface(sense, rules) {
 // probe; it owes a review, as rung 5 owes a shape. Any indicator's, under any entry of the map.
 function changedStructure(sense) {
   const read = sense();
-  return read.sensor === 'balance' ? read.events : [];
+  return read.sensor === 'balance' && read.events ? read.events : [];
 }
 
 function judge(payload, env, out) {

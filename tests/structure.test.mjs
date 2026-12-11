@@ -17,6 +17,7 @@ const require = createRequire(import.meta.url);
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const ORACLE = join(root, 'plugin', 'hooks', 'devanity-oracle.js');
 const MODE = join(root, 'plugin', 'hooks', 'devanity-mode.js');
+const CI = join(root, 'plugin', 'scripts', 'devanity-rules-ci.mjs');
 const sensor = require(join(root, 'plugin', 'hooks', 'devanity-sensor.js'));
 const FIXTURE = readFileSync(join(root, 'tests', 'fixtures', 'balance-comparison.json'), 'utf8');
 
@@ -114,7 +115,7 @@ describe('the sensor reads the events of any indicator', () => {
     assert.deepEqual(read.events.map(sensor.describeEvent), ['new edge src/app/(main)/settings → src/app/(main)/teams/[teamId]']);
   });
 
-  test('an event that does not read, or events that are no list, make the whole answer unavailable', () => {
+  test('an event that does not read, or events that are no list, leave the events unread and the facts read', () => {
     for (const events of [
       [{ label: 'new edge', path: '../outside', name: 'src/c' }],
       [{ label: 'new\u0000edge', path: 'src/b' }],
@@ -124,9 +125,21 @@ describe('the sensor reads the events of any indicator', () => {
       'not a list',
     ]) {
       const d = fresh();
-      const read = sensor.surface(d, 'HEAD', { DEVANITY_BALANCE_COMPARE: compare(comparison(delta('software.architecture.part-edges', events))) }, 5000);
-      assert.equal(read.sensor, 'unavailable', JSON.stringify(events));
+      const koa = delta('software.surface.dependencies', undefined, [{ label: 'dependency', path: 'package.json', name: 'koa' }]);
+      delete koa.events;
+      const read = sensor.surface(d, 'HEAD', { DEVANITY_BALANCE_COMPARE: compare(comparison(koa, delta('software.architecture.part-edges', events))) }, 5000);
+      assert.equal(read.sensor, 'balance', JSON.stringify(events));
+      assert.deepEqual(read.added, [{ kind: 'dependency', name: 'koa', path: 'package.json' }]);
+      assert.equal(read.events, null);
+      assert.match(read.unread, /an event does not read/);
     }
+  });
+
+  test('the routes Remix and SvelteKit write read as places', () => {
+    const d = fresh();
+    const said = [{ label: 'new edge', path: 'app/routes/$id', name: 'src/routes/[p=fruit]' }];
+    const read = sensor.surface(d, 'HEAD', { DEVANITY_BALANCE_COMPARE: compare(comparison(delta('software.architecture.part-edges', said))) }, 5000);
+    assert.deepEqual(read.events.map(sensor.describeEvent), ['new edge app/routes/$id → src/routes/[p=fruit]']);
   });
 
   test('a delta with no events has none', () => {
@@ -174,6 +187,20 @@ describe('Stop oracle: a change of structure owes a review', () => {
     assert.equal(calls(cli), 1);
   });
 
+  test('an event that does not read is traced and owes nothing, and the surface rows read as before', async () => {
+    const d = repo();
+    const koa = delta('software.surface.dependencies', undefined, [{ label: 'dependency', path: 'package.json', name: 'koa' }]);
+    delete koa.events;
+    const cli = compare(comparison(koa, delta('software.architecture.part-edges', [{ label: 'new edge', path: '../x' }])));
+    const r = await stop(d, sensed(cli));
+    assert.match(r.stdout, /NOT_VERIFIED: no probe on a new surface \(dependency koa in package\.json\)/, r.stdout);
+    assert.equal(logged(d, 'sensor_error').length, 1);
+    const quiet = repo();
+    await stop(quiet, sensed(compare(comparison(delta('software.architecture.part-edges', [{ label: 'new edge', path: '../x' }])))));
+    assert.equal(status(quiet), 'VERIFIED');
+    assert.equal(logged(quiet, 'sensor_error').length, 1);
+  });
+
   test('with no sensor, one that fails, or no event, the turn ends as it did', async () => {
     for (const env of [cleanEnv(), sensed(compare('not json')), sensed(compare(comparison(delta('software.architecture.part-edges', []))))]) {
       const d = repo();
@@ -192,11 +219,41 @@ describe('Stop oracle: a change of structure owes a review', () => {
 });
 
 describe('situation: a change of structure is named', () => {
+  test('events that do not read are said to, beside the surface that does', async () => {
+    const d = repo();
+    const koa = delta('software.surface.dependencies', undefined, [{ label: 'dependency', path: 'package.json', name: 'koa' }]);
+    delete koa.events;
+    const env = sensed(compare(comparison(koa, delta('software.architecture.part-edges', [{ label: 'new edge', path: '../x' }]))));
+    const r = await run(MODE, env, d, { hook_event_name: 'UserPromptSubmit', session_id: 's1', cwd: d, prompt: '/devanity' });
+    assert.match(r.stdout, /- sensor: balance; new surface: dependency koa in package\.json \(owes a probe and a review\); change of structure: unavailable/, r.stdout);
+  });
+
   test('each event is shown, more than five are counted', async () => {
     const d = repo();
     const many = Array.from({ length: 7 }, (_, i) => ({ label: 'onto a cycle', path: `src/p${i}` }));
     const env = sensed(compare(comparison(delta('software.architecture.part-cycles', many))));
     const r = await run(MODE, env, d, { hook_event_name: 'UserPromptSubmit', session_id: 's1', cwd: d, prompt: '/devanity' });
     assert.match(r.stdout, /change of structure: onto a cycle src\/p0, onto a cycle src\/p1, onto a cycle src\/p2, onto a cycle src\/p3, onto a cycle src\/p4, … 2 more \(owes a review\)/, r.stdout);
+  });
+});
+
+describe('CI job: the events never take a surface from it', () => {
+  test('an event that does not read leaves a new dependency failing the job', () => {
+    const d = fresh();
+    git(d, 'init', '-q', '-b', 'main');
+    write(d, 'devanity.rules.json', JSON.stringify({ version: 1, paths: { 'lib/**': { tier: 'normal' } } }));
+    write(d, 'lib/util.js', 'module.exports = 1;\n');
+    commitAll(d);
+    git(d, 'checkout', '-qb', 'feature');
+    write(d, 'lib/util.js', 'module.exports = 2;\n');
+    commitAll(d);
+    const body = join(d, '..', `body${++n}.md`);
+    writeFileSync(body, `What changed.\n\n${proof({ check: 'node -e 0', failed_before: 'n/a', passed_after: 'yes', probes: '0/0', status: 'VERIFIED', pending: 0 })}\n`);
+    const koa = delta('software.surface.dependencies', undefined, [{ label: 'dependency', path: 'package.json', name: 'koa' }]);
+    delete koa.events;
+    const cli = compare(comparison(koa, delta('software.architecture.part-edges', [{ label: 'new edge', path: '../x' }])));
+    const r = spawnSync(process.execPath, [CI, '--root', d, '--base', 'main', '--pr-body-file', body, '--balance-compare', cli], { cwd: d, encoding: 'utf8', env: cleanEnv() });
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stdout + r.stderr, /dependency koa in package\.json/);
   });
 });
