@@ -51,7 +51,8 @@ function place(p) {
   return p.split('/').some((part) => part === '' || part === '.' || part === '..') ? null : p;
 }
 
-// { sensor: 'none' } | { sensor: 'unavailable', why } | { sensor: 'balance', added: [{ kind, name, path }] }
+// { sensor: 'none' } | { sensor: 'unavailable', why }
+// | { sensor: 'balance', added: [{ kind, name, path }], events: [{ indicator, label, path, name }] }
 // `base` is a commit; the directory is compared as it stands, uncommitted changes included. It
 // never throws and never outlives `timeoutMs`: a compare that ignores the signal to end is killed.
 function surface(root, base, env, timeoutMs) {
@@ -72,7 +73,10 @@ function read(at, root, base, env, timeoutMs) {
   try { deltas = JSON.parse(r.stdout).deltas; } catch (e) { return { sensor: 'unavailable', why: 'the comparison is not JSON' }; }
   if (!Array.isArray(deltas)) return { sensor: 'unavailable', why: 'the comparison holds no deltas' };
   const added = [];
+  const events = [];
   for (const d of deltas) {
+    const unread = d && d.events !== undefined && !readEvents(d, events);
+    if (unread) return { sensor: 'unavailable', why: 'an event does not read as a label in a place of the repository' };
     const known = d && typeof d.indicator === 'string' && Object.prototype.hasOwnProperty.call(SURFACES, d.indicator);
     const kind = known ? SURFACES[d.indicator] : null;
     if (!kind) continue;
@@ -83,7 +87,36 @@ function read(at, root, base, env, timeoutMs) {
       added.push(fact);
     }
   }
-  return { sensor: 'balance', added };
+  return { sensor: 'balance', added, events };
+}
+
+// The events of a delta (M2, step 8): what a change did that only both commits show, for any
+// indicator, never a verdict. An item with a line cites the event before it, in the code; one
+// without is the event. Each is read as data as a fact is, the whole answer refused for one that
+// does not read.
+// The places an event names are directories, and routes write theirs with a group or a segment
+// (`app/(main)/[id]`): the brackets are added to the allowed letters, nothing else. What a
+// citation names is never shown, so it is never read.
+const LABEL = /^[a-z][a-z -]{0,59}$/;
+const ROUTED = /^[A-Za-z0-9@._~+/()[\]-]{1,200}$/;
+function routed(p) {
+  if (p === '.') return p;
+  if (typeof p !== 'string' || !ROUTED.test(p) || p.startsWith('/')) return null;
+  return p.split('/').some((part) => part === '' || part === '.' || part === '..') ? null : p;
+}
+function readEvents(d, events) {
+  if (!Array.isArray(d.events) || typeof d.indicator !== 'string' || !NAME.test(d.indicator)) return false;
+  for (const item of d.events) {
+    if (!item || typeof item !== 'object') return false;
+    if (item.line !== undefined) {
+      if (!Number.isInteger(item.line) || item.line < 1) return false;
+      continue;
+    }
+    const name = item.name === undefined ? null : routed(item.name);
+    if (!routed(item.path) || (item.name !== undefined && !name) || typeof item.label !== 'string' || !LABEL.test(item.label)) return false;
+    events.push({ indicator: d.indicator, label: item.label, path: item.path, name });
+  }
+  return true;
 }
 
 function named(kind, item) {
@@ -117,4 +150,8 @@ const describe = (fact) => (fact.name === null
   ? `${fact.kind} ${rt.clip(fact.path, 60)}`
   : `${fact.kind} ${rt.clip(fact.name, 60)} in ${rt.clip(fact.path, 60)}`);
 
-module.exports = { locate, surface, describe, outsideHighRisk, SURFACES };
+const describeEvent = (e) => (e.name === null
+  ? `${e.label} ${rt.clip(e.path, 60)}`
+  : `${e.label} ${rt.clip(e.path, 60)} → ${rt.clip(e.name, 60)}`);
+
+module.exports = { locate, surface, describe, describeEvent, outsideHighRisk, SURFACES };

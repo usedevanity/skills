@@ -47,6 +47,7 @@ const REASONS = {
   noProbe: 'no probe on a high-risk change',
   noSurfaceProbe: 'no probe on a new surface',
   noSurfaceReview: 'no review on a new surface',
+  noStructureReview: 'no review on a change of structure',
 };
 
 // ---------------------------------------------------------------- the block
@@ -980,10 +981,27 @@ function reviewPassed(root, diff) {
 // The surface facts the sensor reads that no high-risk entry of the map already covers. The sensor
 // has a time of its own, short enough that the check's and its own end inside the hook's deadline.
 const SENSOR_TIMEOUT_MS = 20000;
-function openedSurface(root, base, rules, env, timeoutMs, sid) {
-  const read = sensor.surface(root, base, env, Math.min(SENSOR_TIMEOUT_MS, timeoutMs));
-  if (read.sensor === 'unavailable') ledger.append(root, 'events', { kind: 'sensor_error', why: rt.clip(read.why, 200) }, sid);
+// One reading per turn: the surface and the structure come from the same comparison, and a failed
+// one leaves one trace.
+function sensing(root, base, env, timeoutMs, sid) {
+  let read = null;
+  return () => {
+    if (!read) {
+      read = sensor.surface(root, base, env, Math.min(SENSOR_TIMEOUT_MS, timeoutMs));
+      if (read.sensor === 'unavailable') ledger.append(root, 'events', { kind: 'sensor_error', why: rt.clip(read.why, 200) }, sid);
+    }
+    return read;
+  };
+}
+function openedSurface(sense, rules) {
+  const read = sense();
   return read.sensor === 'balance' ? sensor.outsideHighRisk(rules, read.added) : [];
+}
+// What the change did to the structure of the code (M2, step 8): an event is no surface and owes no
+// probe; it owes a review, as rung 5 owes a shape. Any indicator's, under any entry of the map.
+function changedStructure(sense) {
+  const read = sense();
+  return read.sensor === 'balance' ? read.events : [];
 }
 
 function judge(payload, env, out) {
@@ -1142,7 +1160,8 @@ function judge(payload, env, out) {
   // The sensor picks the rung (FASE-C, C2): a surface the change opens outside the map's high-risk
   // entries owes what such an entry owes. Asked only where the answer can change the verdict; a
   // sensor that is absent or fails changes nothing, and a failure leaves a trace.
-  const opened = noProbes && !unprobed.length && from ? openedSurface(root, from, loaded.rules, env, timeoutMs, sid) : [];
+  const sense = from ? sensing(root, from, env, timeoutMs, sid) : null;
+  const opened = noProbes && !unprobed.length && sense ? openedSurface(sense, loaded.rules) : [];
   if (opened.length) {
     m.status = `NOT_VERIFIED: ${REASONS.noSurfaceProbe} (${opened.slice(0, 5).map(sensor.describe).join(', ')})`;
     m.reason = REASONS.noSurfaceProbe;
@@ -1151,12 +1170,24 @@ function judge(payload, env, out) {
   // the sensor is asked only when none is. The session's own turn only: a node's report is never
   // read, so a node could not pay it.
   const probed = m.status === 'VERIFIED' && claimed && !noProbes && from && !agentId;
-  const unreviewed = probed && !reviewPassed(root, standing && standing.diff) ? openedSurface(root, from, loaded.rules, env, timeoutMs, sid) : [];
+  const reviewed = (probed || (m.status === 'VERIFIED' && claimed && from && !agentId)) && reviewPassed(root, standing && standing.diff);
+  const unreviewed = probed && !reviewed ? openedSurface(sense, loaded.rules) : [];
   if (unreviewed.length) {
     m.status = `NOT_VERIFIED: ${REASONS.noSurfaceReview} (${unreviewed.slice(0, 5).map(sensor.describe).join(', ')})`;
     m.reason = REASONS.noSurfaceReview;
   }
-  const reviewNote = !unreviewed.length ? '' : [
+  // Whatever else it owes, a change that moved the structure owes a review of what it is now.
+  const restructured = m.status === 'VERIFIED' && claimed && sense && !agentId && !reviewed ? changedStructure(sense) : [];
+  if (restructured.length) {
+    m.status = `NOT_VERIFIED: ${REASONS.noStructureReview} (${restructured.slice(0, 5).map(sensor.describeEvent).join(', ')})`;
+    m.reason = REASONS.noStructureReview;
+  }
+  const reviewNote = restructured.length ? [
+    'The declared check passes. A change that moves the structure of the code',
+    '(a new edge between its parts, a part put on a cycle) owes a review of what it is now:',
+    'run `/devanity review` on the change and end your reply with its report and this block.',
+    'A verdict of PASS is what closes it; undo what the review requires and review again. No human answer is needed for this.',
+  ].join(' ') : !unreviewed.length ? '' : [
     'The declared check passes and probes ran. A change that opens a new surface also owes a review of what it is now:',
     'run `/devanity review` on the change and end your reply with its report and this block.',
     'A verdict of PASS is what closes it; fix what the review requires and review again. No human answer is needed for this.',
