@@ -52,7 +52,7 @@ function place(p) {
 }
 
 // { sensor: 'none' } | { sensor: 'unavailable', why }
-// | { sensor: 'balance', added: [{ kind, name, path }], events: [{ indicator, label, path, name }] | null, unread }
+// | { sensor: 'balance', added: [{ kind, name, path }], events: [{ indicator, label, path, name }] | null, unread, redeclared }
 // `events` is null, with why in `unread`, when one does not read: the facts are read all the same.
 // `base` is a commit; the directory is compared as it stands, uncommitted changes included. It
 // never throws and never outlives `timeoutMs`: a compare that ignores the signal to end is killed.
@@ -70,26 +70,45 @@ function read(at, root, base, env, timeoutMs) {
   // Exit 1 is a failed verdict of Balance's own profile: the comparison is still written.
   const failed = r.error ? String(r.error.code || r.error.message) : (r.status !== 0 && r.status !== 1 ? `exit ${r.status}` : null);
   if (failed) return { sensor: 'unavailable', why: failed };
-  let deltas;
-  try { deltas = JSON.parse(r.stdout).deltas; } catch (e) { return { sensor: 'unavailable', why: 'the comparison is not JSON' }; }
+  let answer;
+  try { answer = JSON.parse(r.stdout); } catch (e) { return { sensor: 'unavailable', why: 'the comparison is not JSON' }; }
+  const deltas = answer && answer.deltas;
   if (!Array.isArray(deltas)) return { sensor: 'unavailable', why: 'the comparison holds no deltas' };
   const added = [];
   let events = [];
+  // A comparison that says what any delta opens names its surfaces by that word, and an id then says
+  // nothing; one that says it of none is an older Balance's, read by the ids it always had.
+  // deferred: the ids stay for a Balance from before `opens`; drop SURFACES when none is in use.
+  const said = deltas.some((d) => d && Object.prototype.hasOwnProperty.call(d, 'opens'));
   for (const d of deltas) {
     // An event that does not read leaves the events unread and nothing else: a place no rule allows
     // must not hide a surface the facts name.
     if (events && d && d.events !== undefined && !readEvents(d, events)) events = null;
-    const known = d && typeof d.indicator === 'string' && Object.prototype.hasOwnProperty.call(SURFACES, d.indicator);
-    const kind = known ? SURFACES[d.indicator] : null;
+    const kind = said ? opened(d) : legacy(d);
+    if (kind === undefined) return { sensor: 'unavailable', why: 'what a delta opens does not read as a few lowercase words' };
     if (!kind) continue;
     if (!Array.isArray(d.added)) return { sensor: 'unavailable', why: 'a counted indicator holds no list of what was added' };
     for (const item of d.added) {
-      const fact = d.indicator === PLACES_ONLY ? directory(kind, item) : named(kind, item);
+      const placeOnly = said ? !(item && Object.prototype.hasOwnProperty.call(item, 'name')) : d.indicator === PLACES_ONLY;
+      const fact = placeOnly ? directory(kind, item) : named(kind, item);
       if (!fact) return { sensor: 'unavailable', why: 'a fact does not read as a name in a place of the repository' };
       added.push(fact);
     }
   }
-  return { sensor: 'balance', added, events, unread: events ? null : 'an event does not read as a label in a place of the repository' };
+  // Whether the head declares another profile or other boundaries: what Balance reads it by.
+  const redeclared = Boolean(answer.judgement && answer.judgement.changed === true);
+  return { sensor: 'balance', added, events, unread: events ? null : 'an event does not read as a label in a place of the repository', redeclared };
+}
+// The word a delta says its added items are, `null` where it says none, `undefined` where it does
+// not read. The same plain words a label is written in.
+const OPENS = /^[a-z][a-z ]{0,59}$/;
+function opened(d) {
+  if (!d || !Object.prototype.hasOwnProperty.call(d, 'opens')) return null;
+  return typeof d.opens === 'string' && OPENS.test(d.opens) ? d.opens : undefined;
+}
+function legacy(d) {
+  const known = d && typeof d.indicator === 'string' && Object.prototype.hasOwnProperty.call(SURFACES, d.indicator);
+  return known ? SURFACES[d.indicator] : null;
 }
 
 // The events of a delta (M2, step 8): what a change did that only both commits show, for any

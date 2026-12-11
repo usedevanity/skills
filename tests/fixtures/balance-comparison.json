@@ -1,11 +1,11 @@
 {
   "base": {
     "repository": "fixture",
-    "commit": "4262c538528b712f69f9e2f002792f2525508516"
+    "commit": "75ae3797893eb079db3a85238d3c913306c155c0"
   },
   "head": {
     "repository": "fixture",
-    "commit": "4d460b257bbbe6a98b17755218383d68f411e97b"
+    "commit": "8346fd5ef41d01bddaedd05db1839ee4b532a2a9"
   },
   "analyzer": {
     "id": "syntax",
@@ -51,16 +51,34 @@
         "kind": "repository"
       },
       "base": {
-        "status": "not_measurable",
+        "status": "not_applicable",
         "value": null,
-        "counts": {},
-        "remedy": "Declare what may import what in a balance.json at the root of the repository: { \"boundaries\": [{ \"from\": \"src/core\", \"only\": [] }] }"
+        "counts": {
+          "boundaries": 1,
+          "held": 0,
+          "crossed": 0,
+          "unverifiable": 1,
+          "imports": 0,
+          "resolved": 0,
+          "crossing": 0,
+          "unread": 0
+        },
+        "reason": "No import was read under any declared boundary"
       },
       "head": {
-        "status": "not_measurable",
+        "status": "not_applicable",
         "value": null,
-        "counts": {},
-        "remedy": "Declare what may import what in a balance.json at the root of the repository: { \"boundaries\": [{ \"from\": \"src/core\", \"only\": [] }] }"
+        "counts": {
+          "boundaries": 1,
+          "held": 0,
+          "crossed": 0,
+          "unverifiable": 1,
+          "imports": 0,
+          "resolved": 0,
+          "crossing": 0,
+          "unread": 0
+        },
+        "reason": "No import was read under any declared boundary"
       },
       "moved": false,
       "added": [],
@@ -79,19 +97,16 @@
         "id": "."
       },
       "base": {
-        "status": "measured",
-        "value": 1,
-        "counts": {
-          "files": 3,
-          "cyclic": 0,
-          "unread": 0
-        }
+        "status": "not_applicable",
+        "value": null,
+        "counts": {},
+        "reason": "No import was read in this component"
       },
       "head": {
         "status": "measured",
         "value": 1,
         "counts": {
-          "files": 4,
+          "files": 2,
           "cyclic": 0,
           "unread": 0
         }
@@ -148,18 +163,18 @@
       },
       "base": {
         "status": "measured",
-        "value": 2,
+        "value": 0,
         "counts": {
           "parts": 5,
-          "edges": 2
+          "edges": 0
         }
       },
       "head": {
         "status": "measured",
-        "value": 3,
+        "value": 1,
         "counts": {
           "parts": 5,
-          "edges": 3
+          "edges": 1
         }
       },
       "moved": true,
@@ -199,18 +214,18 @@
       },
       "base": {
         "status": "measured",
-        "value": 0.6,
+        "value": 1,
         "counts": {
           "parts": 5,
-          "cyclic": 2
+          "cyclic": 0
         }
       },
       "head": {
         "status": "measured",
-        "value": 0.6,
+        "value": 1,
         "counts": {
           "parts": 5,
-          "cyclic": 2
+          "cyclic": 0
         }
       },
       "moved": false,
@@ -232,27 +247,34 @@
       },
       "base": {
         "status": "measured",
-        "value": 0,
+        "value": 1,
         "counts": {
           "manifests": 1,
-          "dependencies": 0
+          "dependencies": 1
         }
       },
       "head": {
         "status": "measured",
-        "value": 0,
+        "value": 2,
         "counts": {
           "manifests": 1,
-          "dependencies": 0
+          "dependencies": 2
         }
       },
-      "moved": false,
-      "added": [],
+      "moved": true,
+      "added": [
+        {
+          "label": "dependency",
+          "path": "package.json",
+          "name": "koa"
+        }
+      ],
       "removed": [],
       "omitted": {
         "added": 0,
         "removed": 0
-      }
+      },
+      "opens": "dependency"
     },
     {
       "indicator": "software.surface.listeners",
@@ -283,7 +305,8 @@
       "omitted": {
         "added": 0,
         "removed": 0
-      }
+      },
+      "opens": "listener"
     },
     {
       "indicator": "software.surface.entry-points",
@@ -316,7 +339,8 @@
       "omitted": {
         "added": 0,
         "removed": 0
-      }
+      },
+      "opens": "entry point"
     },
     {
       "indicator": "software.architecture.boundary-coverage",
@@ -326,24 +350,34 @@
         "kind": "repository"
       },
       "base": {
-        "status": "not_measurable",
+        "status": "not_applicable",
         "value": null,
         "counts": {},
-        "remedy": "Declare what may import what in a balance.json at the root of the repository: { \"boundaries\": [{ \"from\": \"src/core\", \"only\": [] }] }"
+        "reason": "No import that was read joins two directories"
       },
       "head": {
-        "status": "not_measurable",
-        "value": null,
-        "counts": {},
-        "remedy": "Declare what may import what in a balance.json at the root of the repository: { \"boundaries\": [{ \"from\": \"src/core\", \"only\": [] }] }"
+        "status": "measured",
+        "value": 0,
+        "counts": {
+          "imports": 1,
+          "covered": 0,
+          "outside": 1,
+          "directories": 1
+        }
       },
-      "moved": false,
-      "added": [],
+      "moved": true,
+      "added": [
+        {
+          "label": "outside",
+          "path": "src/b"
+        }
+      ],
       "removed": [],
       "omitted": {
         "added": 0,
         "removed": 0
-      }
+      },
+      "opens": "directory outside every boundary"
     },
     {
       "indicator": "software.verification.declared-checks-run",
@@ -488,16 +522,16 @@
         "kind": "repository"
       },
       "base": {
-        "status": "not_applicable",
+        "status": "not_measurable",
         "value": null,
         "counts": {},
-        "reason": "No boundary is declared from a place that holds a file, the root aside"
+        "remedy": "No path was read from devanity.rules.json. Declare the paths of the repository there, with the tier \"high-risk\" or said to be \"core\" where a change is dangerous"
       },
       "head": {
-        "status": "not_applicable",
+        "status": "not_measurable",
         "value": null,
         "counts": {},
-        "reason": "No boundary is declared from a place that holds a file, the root aside"
+        "remedy": "No path was read from devanity.rules.json. Declare the paths of the repository there, with the tier \"high-risk\" or said to be \"core\" where a change is dangerous"
       },
       "moved": false,
       "added": [],
@@ -587,7 +621,7 @@
       "ratchet": true,
       "thresholds": {}
     },
-    "declared": false,
+    "declared": true,
     "changed": false,
     "unknown": [],
     "verdicts": [
@@ -606,7 +640,7 @@
         },
         "verdict": "none",
         "failed": [],
-        "reason": "It is not measurable at the head"
+        "reason": "It is not applicable at the head"
       },
       {
         "indicator": "software.architecture.import-cycles",
@@ -614,8 +648,9 @@
           "kind": "component",
           "id": "."
         },
-        "verdict": "pass",
-        "failed": []
+        "verdict": "none",
+        "failed": [],
+        "reason": "Nothing holds it: not measured at the base, and no threshold"
       },
       {
         "indicator": "software.architecture.hidden-coupling",
@@ -678,7 +713,7 @@
         },
         "verdict": "none",
         "failed": [],
-        "reason": "It is not measurable at the head"
+        "reason": "Nothing holds it: it describes the history, or a shape that is neither better nor worse, which no change is held to, and no threshold"
       },
       {
         "indicator": "software.verification.declared-checks-run",
@@ -732,7 +767,7 @@
         },
         "verdict": "none",
         "failed": [],
-        "reason": "It is not applicable at the head"
+        "reason": "It is not measurable at the head"
       },
       {
         "indicator": "library.documentation.public-coverage",
