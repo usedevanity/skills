@@ -48,6 +48,7 @@ const REASONS = {
   noSurfaceProbe: 'no probe on a new surface',
   noSurfaceReview: 'no review on a new surface',
   noStructureReview: 'no review on a change of structure',
+  redeclared: 'the change declares what Balance reads it by',
 };
 
 // ---------------------------------------------------------------- the block
@@ -985,7 +986,7 @@ const SENSOR_TIMEOUT_MS = 20000;
 // one leaves one trace.
 function sensing(root, base, env, timeoutMs, sid) {
   let read = null;
-  return () => {
+  const sense = () => {
     if (!read) {
       read = sensor.surface(root, base, env, Math.min(SENSOR_TIMEOUT_MS, timeoutMs));
       const why = read.sensor === 'unavailable' ? read.why : read.sensor === 'balance' && !read.events ? read.unread : null;
@@ -993,6 +994,8 @@ function sensing(root, base, env, timeoutMs, sid) {
     }
     return read;
   };
+  sense.asked = () => read !== null;
+  return sense;
 }
 function openedSurface(sense, rules) {
   const read = sense();
@@ -1183,6 +1186,23 @@ function judge(payload, env, out) {
     m.status = `NOT_VERIFIED: ${REASONS.noStructureReview} (${restructured.slice(0, 5).map(sensor.describeEvent).join(', ')})`;
     m.reason = REASONS.noStructureReview;
   }
+  // A change that declares its own profile or boundaries declares what Balance reads it by: a
+  // person's act (Balance's 0002, D8), never the agent's. Read from the comparison the rows above
+  // asked for, never one more call: a review that passed of the change as it stands, the
+  // declaration in it, asks nothing of the sensor. Held once per session, so that the person is
+  // told and nothing loops on a declaration they want.
+  const redeclared = m.status === 'VERIFIED' && claimed && sense && sense.asked() && !agentId && sense().sensor === 'balance' && sense().redeclared
+    && !ledger.read(root, 'events').some((e) => e.kind === 'redeclared' && e.session_id === (sid || null));
+  if (redeclared) {
+    ledger.append(root, 'events', { kind: 'redeclared', head: info.head }, sid);
+    m.status = `NOT_VERIFIED: ${REASONS.redeclared}`;
+    m.reason = REASONS.redeclared;
+  }
+  const declareNote = redeclared ? [
+    'The declared check passes. The change also declares what Balance reads it by: its profile or its boundaries.',
+    'That is a person\'s to declare, never the agent\'s whose change is read: undo that part of the change,',
+    'or tell the user what it declares and why, and leave the decision to them. This is said once.',
+  ].join(' ') : '';
   const reviewNote = restructured.length ? [
     'The declared check passes. A change that moves the structure of the code',
     '(a new edge between its parts, a part put on a cycle) owes a review of what it is now:',
@@ -1209,7 +1229,7 @@ function judge(payload, env, out) {
   // An honest status over an oracle write: the contract held (the check passes), so the turn ends.
   if (!claimed && m.passed_after) return { action: 'exit', block: corrected };
   if (claimed) ledger.append(root, 'events', { kind: 'false_ready', check, agent_status: agentStatus, status: m.status, reason: m.reason, head: info.head }, sid);
-  const note = [oracleNote, probeNote, reviewNote].filter(Boolean).join(' ');
+  const note = [oracleNote, probeNote, reviewNote, declareNote].filter(Boolean).join(' ');
   return { action: 'correct', block: corrected, reason: m.reason, tail: m.tail, note, claimed };
 }
 
