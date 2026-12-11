@@ -1188,9 +1188,9 @@ function judge(payload, env, out) {
   }
   // A change that declares its own profile or boundaries declares what Balance reads it by: a
   // person's act (Balance's 0002, D8), never the agent's. Read from the comparison the rows above
-  // asked for, never one more call: a review that passed of the change as it stands, the
-  // declaration in it, asks nothing of the sensor. Held once per session, so that the person is
-  // told and nothing loops on a declaration they want.
+  // asked for, never one more call: a probed change whose review passed, the declaration in it,
+  // asks nothing of the sensor, and an unprobed one is asked for its surface and read here too.
+  // Held once per session, so that the person is told and nothing loops on a declaration they want.
   const redeclared = m.status === 'VERIFIED' && claimed && sense && sense.asked() && !agentId && sense().sensor === 'balance' && sense().redeclared
     && !ledger.read(root, 'events').some((e) => e.kind === 'redeclared' && e.session_id === (sid || null));
   if (redeclared) {
