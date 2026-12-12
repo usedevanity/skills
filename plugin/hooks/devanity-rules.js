@@ -399,7 +399,7 @@ function isTestPath(rules, rel) {
 // The simple commands a shell runs for `src`: {commands, dynamic}. Each command is {op, words, at,
 // writes, reads, shown}: a word's `value` is its text without quotes, `at` the index of the command
 // word (past assignments and runners like sudo), `writes`/`reads` the files of its `>`/`<`
-// redirects, and `shown` the command with each quoted part as "" (a quoted argument is data, not a
+// redirects (`stdin`: the body of its heredoc or here-string), and `shown` the command with each quoted part as "" (a quoted argument is data, not a
 // command word). Comments are dropped; `$( )`, backticks, `<( )`, `>( )` and the substitutions of an
 // unquoted heredoc run (shown as `$_`, a word a path can hold: `$(pwd)/deploy.sh`). Precision only ever removes data: a command that hands data, or a file this
 // command wrote, to an interpreter (a shell's -c, stdin or `<`, eval, source, ssh, a container's
@@ -495,7 +495,8 @@ function shellCommands(src) {
   // raw, every datum read as a command: for the authority patterns only, never as a local write
   const runsRemote = out.some((c) => c.ssh && (c.remote || c.reads.length || c.op === '|' || c.op === '|&'));
   const remote = [...out.filter((c) => c.remote).map((c) => c.remote), ...(runsRemote ? [...new Set(out.data)].map((d) => d.replace(/\\n/g, '\n')) : [])];
-  const result = { dynamic: dynamic || runsRemote, remote, commands: out.map(({ op, words, at, writes, reads, shown }) => ({ op, words, at, writes, reads, shown })) };
+  const commands = out.map(({ op, words, at, writes, reads, shown, stdin }) => ({ op, words, at, writes, reads, shown, stdin }));
+  const result = { dynamic: dynamic || runsRemote, remote, commands };
   lastRead = { text, result };
   return result;
 }
@@ -627,8 +628,10 @@ function readShell(s, i, inner, out) {
     if (!r) { if (word.quoted || (cmd && cmd.words.length) || !RESERVED.has(word.value)) startCmd().words.push(word); }
     else if (r === 'write') startCmd().writes.push(word.value);
     else if (r === 'in') startCmd().reads.push(word.value);
-    else if (r === 'herestring') { startCmd().reads.push(''); out.data.push(word.value); }
-    else { startCmd().reads.push(''); heredocs.push({ delim: word.value, strip: r === 'heredoc-', expand: !word.quoted }); }
+    else if (r === 'herestring') {   // its text, unless the shell expands or decodes something in it (`$'a\nb'`)
+      startCmd().reads.push(''); startCmd().stdin = /[$`\\]/.test(word.value) ? undefined : `${word.value}\n`; out.data.push(word.value);
+    }
+    else { startCmd().reads.push(''); heredocs.push({ delim: word.value, strip: r === 'heredoc-', expand: !word.quoted, cmd: startCmd() }); }
     word = null;
   };
   const endCmd = (next) => {
@@ -677,6 +680,8 @@ function readShell(s, i, inner, out) {
           lines.push(line);
         }
         const body = lines.join('\n');
+        // the text the command reads on stdin (a diff `git apply` is given), unless the shell expands something in it
+        h.cmd.stdin = h.expand && /[$`\\]/.test(body) ? undefined : `${body}\n`;
         out.data.push(body);
         if (h.expand) substitutionsIn(body, out);
       }

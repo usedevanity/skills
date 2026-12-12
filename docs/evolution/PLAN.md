@@ -18,7 +18,19 @@ Companheiro de [SPEC.md](SPEC.md): a SPEC diz o que o devanity é; este arquivo 
    - **Parar só onde nenhum check vê o dano.** Área `high-risk` com `check` cujo invariante os testes seguram passa a ser julgada pelo oráculo (testes congelados na base, check que falha antes e passa no `Stop`, verifier), e o humano julga no merge. A parada fica para o que nenhum teste local vê: contrato com quem está fora (API pública, nome de tool), infra, IAM, deploy, propriedades de tempo ou segredo, e editar um teste que existe na base. **Declarada por mapa** (decisão do mantenedor, 2026-12-12; reverte G-014): o default do plugin não muda; este repositório declara `"write": "oracle"` em `plugin/hooks/**`, `scripts/**`, `plugin/scripts/**` e `plugin/templates/**`; os manifestos mantêm a parada.
    - **Um ato digitado nunca se perde em silêncio.** *Entregue (#97).* A primeira linha que começa com o ato é o ato, e o resto é nota ao agente. Um ato que não se lê responde "não gravado" e diz por quê; nunca vira objetivo. A primeira linha sozinha também é comparada com o que o agente agendou (G-201).
    - **O ato grava onde é pedido.** *Entregue (#97).* Um caminho absoluto grava no ledger do repositório que o contém; o bloqueio de uma escrita em outro repositório nomeia esse caminho inteiro. O glob relativo vale só onde foi digitado (G-203).
-2. **Escritas que o guard não vê.** `git apply` e scripts que escrevem numa área `high-risk` passam sem bloqueio nem registro (o guard lê os alvos de escrita do comando, não os de um diff ou de um programa); no item 1 o patch dos hooks teve de ser escrito com a ferramenta de edição para o guard ver. Teste que falha antes: um `git apply` de um diff que toca área `high-risk` é bloqueado como a escrita que ele faz.
+2. **Escritas que o guard não vê.** *Entregue.* Um comando que aplica um diff (`git apply`, `git am`, `patch`) é julgado como escrita em
+   cada caminho que o diff nomeia, com as regras e mensagens de um Edit ali, `write: oracle` incluído. O guard lê cada diff onde o comando
+   o lê, indentado ou não (todo operando, `-i`, `<`, heredoc ou here-string sem expansão nem escape, `cat f |` sem redirecionamento, um
+   `cat > f <<'EOF'` anterior no mesmo comando), com `-p`, `-d`, `-C`, `--directory`, a árvore do git (e o subdiretório, para um diff sem
+   `diff --git`), os arquivos laterais do `patch` (`-r`, `-B`, `-o`) e o alvo de um link que o diff cria (como `ln -s`); `--check` e
+   `--stat` só não escrevem sem `--apply` nem o `--no-` que os desfaz, e `--dry-run` não escreve. Um diff que ele não lê (ausente, de um
+   pipe ou de uma expansão, stdin dado duas vezes, nomeado, aplicado ou atingido antes por outro comando da mesma linha, diff de contexto,
+   mail que o `git am` decodifica ou série de patches que ele abre, opção do `patch` fora da tabela, diretório ou alias que ele não segue)
+   é escrita não resolvida: registrada e presa ao escopo aprovado; um diff com mais nomes do que o orçamento do hook julga é bloqueado
+   inteiro. `sed -i` em caminho nomeado já era escrita nesse caminho e continua. **Fronteira:** um programa arbitrário (`node x.js`,
+   `python x.py`, um binário, um alias do git vindo da configuração ou do ambiente da sessão) não é lido; um comando dentro de um executor
+   (`xargs`, `find -exec`, `stdbuf`, `flock`, `setsid`) não é lido para nenhuma escrita, `cp` incluído, e fica para um item próprio. O que
+   eles escrevem é julgado pelo `Stop` sobre o diff da sessão e pelo CI no PR, nunca antes da escrita.
 3. **Repetir marcos no mesmo domínio** da linha de base, com a fase ativa: é o que o gate de saída da #44 compara (a fração derivável cai).
 4. **Reativar a rodada viva** (F1.13): destrava O5 e volta a ler o alerta permanente (abaixo). Gate: SPEC §13.
 5. **F4, calibração e compressão**, só com SPEC §13 verde: F4.1 calibração no install (3 sondas; em Haiku `false_ready` cai, senão remover); F4.2 compressão medida das referências (gramática inalterada, tokens −30% sem regressão); F4.3 outros hosts só com `AGENTS.md` gerado e nenhum hook sem medição no host.
