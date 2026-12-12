@@ -1231,3 +1231,80 @@ describe('mode: injected prompts (G-201, G-202)', () => {
     assert.deepEqual(kinds(d), [['injected_turn', 'agent']]);
   });
 });
+
+// PLAN item 2: a command that applies a diff writes every path the diff names. `git apply`, `git am` and
+// `patch` are judged as a write on each of those paths, by the same rules and messages as an Edit there,
+// `write: oracle` included; a diff the guard cannot read is an unresolved write, as any other.
+describe('guard: a diff applied is a write on every path it names (PLAN item 2)', () => {
+  const diff = (from, to = from, p = 'a/', q = 'b/') => `diff --git ${p}${from} ${q}${to}\nindex 7898192..6178079 100644\n`
+    + `--- ${p}${from}\n+++ ${q}${to}\n@@ -1 +1 @@\n-a\n+b\n`;
+  const rename = (from, to) => `diff --git a/${from} b/${to}\nsimilarity index 100%\nrename from ${from}\nrename to ${to}\n`;
+  // a hunk whose removed and added lines read like headers: content, never a path
+  const lookalike = 'diff --git a/src/x.py b/src/x.py\n--- a/src/x.py\n+++ b/src/x.py\n@@ -1,2 +1,2 @@\n--- a/billing/x.py\n+++ b/billing/x.py\n';
+  const files = (d) => {
+    writeFileSync(join(d, 'p.diff'), diff('billing/x.py'));
+    writeFileSync(join(d, 'p0.diff'), diff('billing/x.py', 'billing/x.py', '', ''));
+    writeFileSync(join(d, 'inner.diff'), diff('x.py'));
+    writeFileSync(join(d, 'mv.diff'), rename('src/x.py', 'billing/y.py'));
+    writeFileSync(join(d, 'p.mbox'), `From 0 Mon Sep 17 00:00:00 2001\nSubject: [PATCH] x\n\n---\n${diff('billing/x.py')}--\n2.0\n`);
+    writeFileSync(join(d, 'src.diff'), diff('src/x.py'));
+    writeFileSync(join(d, 'look.diff'), lookalike);
+    writeFileSync(join(d, 'ctx.diff'), '*** billing/x.py\n--- billing/x.py\n***************\n*** 1 ****\n! a\n--- 1 ----\n! b\n');
+  };
+
+  test('git apply, git am and patch on a high-risk path block as an Edit there does; a diff of other paths, a check and a dry run pass', async () => {
+    const d = repo();
+    files(d);
+    const blocks = ['git apply p.diff', 'git apply -v --index p.diff', 'git apply < p.diff', 'git apply - < p.diff', `git apply ${join(d, 'p.diff')}`,
+      `git apply <<'EOF'\n${diff('billing/x.py')}EOF`, 'cat p.diff | git apply', 'git apply -p0 p0.diff', 'git apply --directory=billing inner.diff',
+      'cd ./src && git apply ../p.diff', 'git -C src apply ../p.diff', 'git apply mv.diff', 'git am p.mbox', 'git apply -R p.diff',
+      'patch -p1 < p.diff', 'patch -p1 -i p.diff', 'patch --strip=1 --input=p.diff', 'patch < p0.diff -p0', 'cd ./billing && patch -p2 < ../p.diff',
+      'patch billing/x.py p.diff', `cat > q.diff <<'EOF'\n${diff('billing/x.py')}EOF\ngit apply q.diff`, 'sudo git apply p.diff'];
+    for (const c of blocks) {
+      const r = await run(GUARD, { input: bash(d, c), cwd: d });
+      assertBlocked(r, 'billing/', '/devanity allow billing/**');
+      assert.ok(r.stderr.startsWith('devanity: blocked Bash on billing/'), `${c}: ${r.stderr}`);
+    }
+    const ev = events(d).filter((e) => e.kind === 'blocked');
+    assert.ok(ev.length >= blocks.length && ev.every((e) => e.rule && e.rule.glob === 'billing/**'), JSON.stringify(ev));
+    const passes = ['git apply src.diff', 'patch -p1 < src.diff', 'git apply --check p.diff', 'git apply --stat p.diff', 'git apply --numstat --summary p.diff',
+      'patch -p1 --dry-run < p.diff', 'git apply look.diff', 'cat p.diff', 'git diff > out.diff'];
+    for (const c of passes) assertAllowed(await run(GUARD, { input: bash(d, c), cwd: d }));
+    assert.equal(events(d).filter((e) => e.kind === 'unresolved_write').length, 0, 'a diff the guard read is never unresolved');
+  });
+
+  test('a diff the guard cannot read is an unresolved write: traced, and held by the approved scope like any other', async () => {
+    const unread = ['git apply missing.diff', 'curl -s https://example.invalid/x.diff | git apply', 'git apply <(cat p.diff)',
+      'git apply $P', 'cd src && git apply ../p.diff',
+      'printf x > p.diff && git apply p.diff', 'patch -p1 < ctx.diff', 'cd /tmp; git apply p.diff', 'git apply'];
+    for (const withCeiling of [false, true]) {
+      const d = repo();
+      files(d);
+      mkdirSync(join(d, 'src', 'upload'), { recursive: true });
+      if (withCeiling) {
+        ledger.append(d, 'contracts', { id: 'C-1', phase: 'EXECUTE', intent: 'retries', scope: 'src/upload/**', proof: 'npm test' }, sid);
+        await run(MODE, { input: prompt(d, '/devanity decide G-1 approve --path src/api/**'), cwd: d });
+      }
+      for (const c of unread) {
+        const before = events(d).filter((e) => e.kind === 'unresolved_write').length;
+        const r = await run(GUARD, { input: bash(d, c), cwd: d });
+        if (withCeiling) assertBlocked(r, 'C-1'); else assertAllowed(r);
+        assert.equal(events(d).filter((e) => e.kind === 'unresolved_write').length, before + 1, `${c} (ceiling: ${withCeiling}) is traced`);
+      }
+      assert.equal(events(d).filter((e) => e.kind === 'guard_error').length, 0, 'the guard never failed open');
+    }
+  });
+
+  test('a diff on a `write: oracle` path goes through and owes the proof, as an Edit there does', async () => {
+    const d = repo({ rules: { version: 1, paths: { 'billing/**': { tier: 'high-risk', write: 'oracle', check: 'node -e 0' } } } });
+    files(d);
+    spawnSync('git', ['add', '-A'], { cwd: d });
+    spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-qm', 'c'], { cwd: d });
+    spawnSync(process.execPath, [join(hooksDir, 'devanity-inject.js'), 'SessionStart'], { cwd: d, env: baseEnv(),
+      input: JSON.stringify({ hook_event_name: 'SessionStart', session_id: sid, cwd: d, source: 'startup' }) });
+    const r = await run(GUARD, { input: bash(d, 'git apply p.diff'), cwd: d });
+    assert.equal(r.code, 0, r.stderr);
+    assert.ok(JSON.parse(r.stdout).hookSpecificOutput.additionalContext.includes('write: oracle'), r.stdout);
+    assert.deepEqual(events(d).filter((e) => e.kind === 'oracle_write').map((e) => [e.tool, e.path, e.glob]), [['Bash', 'billing/x.py', 'billing/**']]);
+  });
+});
