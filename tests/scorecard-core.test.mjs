@@ -2,7 +2,7 @@
 // docs/evolution/FASE-D.md §2 (S1–S8) or the report's T2, written as what a person or an agent sees.
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { mkdtempSync, rmSync, readFileSync, writeFileSync, mkdirSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -388,5 +388,57 @@ describe('verifier round 1', () => {
   test('a year is the year written, however small', () => {
     assert.equal(period('0050').start.toISOString(), '0050-01-01T00:00:00.000Z');
     assert.equal(period('0050-06').start.toISOString(), '0050-06-01T00:00:00.000Z');
+  });
+});
+
+// Verifier round 2 (FAILED, 7 probes, 1 survived).
+describe('verifier round 2', () => {
+  test('a key names one thing: a criterion keeps its subject and measure, an element its scorecard', () => {
+    const reg = clinic();
+    waitCriterion(reg);
+    reg.write({ kind: 'subject', key: 'other', name: 'Other' }, ana, day('2026-01-01', 8));
+    assert.throws(() => reg.write({ kind: 'criterion', key: 'c.wait', subject: 'other', measure: 'm.wait', rules: [{ status: 'met', op: 'ge', value: -1e9 }], else: 'met' }, bia, day('2026-02-01')), /c.wait judges m.wait for clinic, and a key names one thing/);
+    reg.write({ kind: 'scorecard', key: 'other.card', subject: 'other', title: 'Other' }, ana, day('2026-02-01', 13));
+    assert.throws(() => reg.write({ kind: 'element', key: 'o.wait', scorecard: 'other.card', type: 'objective', title: 'x' }, ana, day('2026-02-02')), /o.wait belongs to clinic.card, and a key names one thing/);
+  });
+
+  test('an operator never versions the subject they operate, nor anything beneath a subject whose parent they operate', () => {
+    const reg = clinic();
+    assert.throws(() => reg.write({ kind: 'subject', key: 'clinic', name: 'The clinic', operators: [] }, bia, day('2026-02-01')), /human:bia operates clinic/);
+    reg.write({ kind: 'subject', key: 'clinic.ward', name: 'A ward', parent: 'clinic' }, ana, day('2026-02-01', 13));
+    reg.write({ kind: 'measure', key: 'm.beds', title: 'Beds', method: 'objective', scale: 'ratio' }, ana, day('2026-02-01', 14));
+    assert.throws(() => reg.write({ kind: 'criterion', key: 'c.beds', subject: 'clinic.ward', measure: 'm.beds', rules: [{ status: 'met', op: 'ge', value: 1 }], else: 'missed' }, bia, day('2026-02-02')), /human:bia operates clinic.ward/);
+  });
+
+  test('a value observed under a measure that changed meaning since its period began is not judged', () => {
+    const reg = clinic();
+    waitCriterion(reg);
+    reg.write({ kind: 'measure', key: 'm.wait', title: 'Mean wait', method: 'objective', scale: 'ratio', unit: 'h', direction: 'down' }, ana, day('2026-02-10'));
+    observe(reg, '2026-02', 1, day('2026-02-11'));
+    const r = statusOf(reg, '2026-02');
+    assert.equal(r.status, 'unjudged');
+    assert.match(r.note, /observed under a version of m.wait that changed its meaning after 2026-02 began/);
+    reg.write({ kind: 'measure', key: 'm.wait', title: 'Mean wait in hours', method: 'objective', scale: 'ratio', unit: 'h', direction: 'down' }, ana, day('2026-03-10'));
+    observe(reg, '2026-03', 0.2, day('2026-03-11'));
+    assert.equal(statusOf(reg, '2026-03').status, 'met', 'a new title is no new meaning');
+  });
+
+  test('verify refuses a new record dated at the base last instant, not only before it', () => {
+    const base = clinic().load().records;
+    const last = base.at(-1);
+    const twin = { ...last, id: `${last.id.slice(0, 19)}-ffffffff`, key: 'l.twin' };
+    twin.digest = digestOf(twin);
+    assert.match(verify([...base, twin], { base }).join('\n'), /l.twin|ffffffff: written at .* not after the base's last record/);
+  });
+
+  test('a record nested past any depth a record needs is refused, and an unreadable file is named', () => {
+    let deep = 'x';
+    for (let i = 0; i < 20000; i++) deep = [deep];
+    const r = { schema: 'devanity.scorecard/1', id: '20260101T000000000Z-00000000', kind: 'subject', key: 's', supersedes: null, name: 's', description: deep, at: '2026-01-01T00:00:00.000Z', by: { kind: 'human', id: 'a' }, digest: 'x' };
+    assert.match(validate(r).join(), /nested deeper than a record ever is/);
+    const dir = fresh();
+    clinic(openRegistry(dir));
+    symlinkSync(join(dir, 'nowhere'), join(dir, 'records', '2026', '01', '20260101T000000000Z-0000dead.json'));
+    assert.match(load(dir).problems.join(), /unreadable/);
   });
 });

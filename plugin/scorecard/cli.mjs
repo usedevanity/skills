@@ -62,7 +62,12 @@ export function principal(env, as) {
 }
 
 const readInput = (path, stdin) => {
-  const text = path === '-' ? stdin() : readFileSync(path, 'utf8');
+  let text;
+  try {
+    text = path === '-' ? stdin() : readFileSync(path, 'utf8');
+  } catch (e) {
+    throw new UsageError(`${path} cannot be read: ${e.code ?? e.message}`);
+  }
   try {
     return JSON.parse(text);
   } catch (e) {

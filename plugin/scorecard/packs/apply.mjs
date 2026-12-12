@@ -19,6 +19,10 @@ export function readPack(nameOrPath, shipped) {
   }
   if (!pack || typeof pack !== 'object' || Array.isArray(pack)) throw new PackError(`${path} is not a pack`);
   for (const field of ['pack', 'scorecard', 'elements', 'measures', 'links']) if (pack[field] === undefined) throw new PackError(`${path}: a pack declares ${field}`);
+  for (const field of ['elements', 'measures', 'links', 'criteria']) {
+    if (pack[field] !== undefined && (!Array.isArray(pack[field]) || pack[field].some((x) => !x || typeof x !== 'object' || Array.isArray(x)))) throw new PackError(`${path}: ${field} must be a list of objects`);
+  }
+  if (typeof pack.scorecard !== 'object' || Array.isArray(pack.scorecard)) throw new PackError(`${path}: scorecard must be an object`);
   return pack;
 }
 

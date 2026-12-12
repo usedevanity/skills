@@ -61,6 +61,9 @@ export function evaluate(s, subject, measureKey, periodText) {
   const measure = versionBefore(s, measureKey, period(periodText).start.toISOString());
   const unfit = !criterion ? null : !measure ? `${measureKey} was defined after ${periodText} began` : criterion.rules.flatMap((r) => (r.op === 'in' ? r.value : [r.value])).map((v) => (misfit(measure, v) ? `criterion ${criterion.id} names ${v}, which ${measureKey} no longer has` : null)).find(Boolean);
   const results = [];
+  // What a measure means, as against how it is titled or described.
+  const MEANING = ['method', 'scale', 'unit', 'direction', 'levels', 'formula', 'source'];
+  const sameMeaning = (a, b) => MEANING.every((f) => JSON.stringify(a?.[f]) === JSON.stringify(b?.[f]));
   for (const [instance, { item, observation }] of [...latest].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
     const r = {
       ...(instance ? { instance } : {}),
@@ -73,7 +76,8 @@ export function evaluate(s, subject, measureKey, periodText) {
     else if (item.notApplicable !== undefined) Object.assign(r, { status: 'not-applicable', reason: item.notApplicable });
     else {
       r.value = item.value;
-      const why = unfit ?? (criterion && misfit(measure, item.value) ? `${item.value} does not fit ${measureKey} as it stood when ${periodText} began` : null);
+      const observedUnder = s.defs.get(measureKey).versions.find((v) => v.id === item.definition);
+      const why = unfit ?? (criterion && observedUnder && !sameMeaning(observedUnder, measure) ? `${item.value} was observed under a version of ${measureKey} that changed its meaning after ${periodText} began` : null) ?? (criterion && misfit(measure, item.value) ? `${item.value} does not fit ${measureKey} as it stood when ${periodText} began` : null);
       if (why) Object.assign(r, { status: 'unjudged', note: why });
       else if (criterion) Object.assign(r, { status: verdict(criterion, item.value, measure), source: 'rule', criterion: criterion.id });
       else Object.assign(r, { status: 'unjudged', note: later ? `criterion ${later.id} was fixed after ${periodText} began, so it judges only the periods after it` : 'no criterion judges this measure for this subject' });

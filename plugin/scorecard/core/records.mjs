@@ -317,8 +317,23 @@ function checkEvent(r, c) {
   }
 }
 
+// No field of any kind nests deeper than this; a record that does was written by hand, and reading
+// it recursively would exhaust the stack.
+const DEPTH = 16;
+function tooDeep(value) {
+  const stack = [[value, 0]];
+  while (stack.length) {
+    const [v, d] = stack.pop();
+    if (d > DEPTH) return true;
+    if (v && typeof v === 'object') for (const x of Object.values(v)) stack.push([x, d + 1]);
+  }
+  return false;
+}
+const DEEP = 'the record is nested deeper than a record ever is';
+
 /** Every reason a record is malformed, in the record's own terms; empty when it is well formed. */
 export function validate(record) {
+  if (tooDeep(record)) return [DEEP];
   const errors = [];
   const c = checker(errors, '');
   if (!record || typeof record !== 'object' || Array.isArray(record)) return ['the record must be an object'];
@@ -343,6 +358,7 @@ export function validate(record) {
 /** A draft and its author become a sealed record. Throws RecordError with every reason it cannot. */
 export function seal(draft, by, now = new Date()) {
   if (!draft || typeof draft !== 'object' || Array.isArray(draft)) throw new RecordError('the draft must be an object');
+  if (tooDeep(draft)) throw new RecordError(DEEP);
   const envelope = ENVELOPE.filter((k) => k !== 'kind' && draft[k] !== undefined);
   if (envelope.length) throw new RecordError(`${envelope.join(', ')}: written by the registry, never by the draft`);
   const at = now.toISOString();

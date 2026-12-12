@@ -26,7 +26,9 @@ export function verify(records, { base } = {}) {
       else if (now.digest !== b.digest) problems.push(`${b.id}: changed after it was written`);
     }
     const before = new Set(base.map((b) => b?.id));
-    for (const r of sound) if (!before.has(r.id) && r.at < last) problems.push(`${r.id}: written at ${r.at}, before the base's last record (${last})`);
+    // Not after is refused, the same instant included: a record from another branch at the base's
+    // last instant would change a read as of that instant, which is settled.
+    for (const r of sound) if (!before.has(r.id) && r.at <= last) problems.push(`${r.id}: written at ${r.at}, not after the base's last record (${last})`);
   }
   return problems;
 }

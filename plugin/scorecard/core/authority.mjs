@@ -23,7 +23,16 @@ export function misfit(measure, value) {
  */
 function operatorProblem(r, s) {
   const who = `${r.by.kind}:${r.by.id}`;
-  const operates = (subject) => (s.defs.get(subject)?.head.operators ?? []).includes(who);
+  // Operating a subject is operating every subject beneath it.
+  const operates = (subject) => {
+    const seen = new Set();
+    for (let k = subject; k && !seen.has(k); k = s.defs.get(k)?.head.parent) {
+      seen.add(k);
+      if ((s.defs.get(k)?.head.operators ?? []).includes(who)) return true;
+    }
+    return false;
+  };
+  if (r.kind === 'subject' && s.defs.get(r.key)?.kind === 'subject' && operates(r.key)) return `${who} operates ${r.key}, and whoever is measured never rewrites who operates it`;
   if (r.kind === 'criterion' && operates(r.subject)) return `${who} operates ${r.subject}, and whoever is measured never sets the bar that judges it`;
   if (r.kind === 'measure') {
     for (const [pair, keys] of s.criteria) {
@@ -120,6 +129,14 @@ export function admit(r, s) {
     if (head?.retired) return `key ${r.key} was retired, and a key is never reused`;
     if ((r.supersedes ?? null) !== (head?.id ?? null)) {
       return head ? `supersedes must name ${head.id}, the version of ${r.key} in force` : `key ${r.key} has no version to supersede`;
+    }
+    // A key names one thing: what a definition is of never moves between its versions, or a new
+    // version of one subject's criterion could judge another, or carry a bar out from under it.
+    const identity = { criterion: ['subject', 'measure'], element: ['scorecard'], scorecard: ['subject'], link: ['type'] }[r.kind] ?? [];
+    if (head && identity.some((f) => r[f] !== head[f])) {
+      if (r.kind === 'criterion') return `${r.key} judges ${head.measure} for ${head.subject}, and a key names one thing`;
+      const f = identity.find((x) => r[x] !== head[x]);
+      return `${r.key} belongs to ${head[f]}, and a key names one thing`;
     }
     if (r.accepts !== undefined) {
       const p = s.proposals.get(r.accepts);

@@ -195,3 +195,20 @@ describe('verifier round 1, at the command line', () => {
     assert.match(pack.stderr, /is not JSON/);
   });
 });
+
+describe('verifier round 2, at the command line', () => {
+  test('a missing file, a pack of the wrong shape and a deep JSON are messages', () => {
+    const cwd = fresh();
+    subject(cwd);
+    assert.match(cli(cwd, person, ['record', join(cwd, 'nosuch.json')]).stderr, /cannot be read/);
+    assert.match(cli(cwd, person, ['import', 'balance', join(cwd, 'nosuch.json'), '--subject', 'balance', '--period', '2026-12']).stderr, /cannot be read/);
+    const bad = join(cwd, 'badpack.json');
+    writeFileSync(bad, JSON.stringify({ pack: 'x', scorecard: {}, elements: 5, measures: [], links: [] }));
+    assert.match(cli(cwd, person, ['pack', 'apply', bad, '--subject', 'balance']).stderr, /elements must be a list/);
+    let deep = '{"kind":"subject","key":"d","name":"d","description":';
+    deep += '['.repeat(20000) + '"x"' + ']'.repeat(20000) + '}';
+    const r = cli(cwd, person, ['record', '-'], { stdin: deep });
+    assert.equal(r.code, 1);
+    assert.match(r.stderr, /nested deeper than a record ever is/);
+  });
+});

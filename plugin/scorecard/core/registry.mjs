@@ -34,10 +34,20 @@ export function load(dir) {
   const walk = (d) => {
     for (const name of readdirSync(d).sort()) {
       const path = join(d, name);
-      if (statSync(path).isDirectory()) walk(path);
-      else {
-        const rel = relative(dir, path).split(sep).join('/');
-        const r = parse(readFileSync(path, 'utf8'), rel);
+      const rel = relative(dir, path).split(sep).join('/');
+      let text;
+      try {
+        if (statSync(path).isDirectory()) {
+          walk(path);
+          continue;
+        }
+        text = readFileSync(path, 'utf8');
+      } catch (e) {
+        problems.push(`${rel}: unreadable (${e.code ?? e.message})`);
+        continue;
+      }
+      {
+        const r = parse(text, rel);
         if (r.problem) problems.push(r.problem);
         else if (typeof r.id !== 'string' || pathOf(r.id).split(sep).join('/') !== rel) problems.push(`${rel}: a record lives at ${typeof r.id === 'string' ? pathOf(r.id) : 'records/<year>/<month>/<id>.json'}`);
         else records.push(r);
