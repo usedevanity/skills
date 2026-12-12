@@ -22,6 +22,10 @@ export function readPack(nameOrPath, shipped) {
   for (const field of ['elements', 'measures', 'links', 'criteria']) {
     if (pack[field] !== undefined && (!Array.isArray(pack[field]) || pack[field].some((x) => !x || typeof x !== 'object' || Array.isArray(x)))) throw new PackError(`${path}: ${field} must be a list of objects`);
   }
+  for (const field of ['elements', 'measures', 'links']) {
+    for (const [i, x] of pack[field].entries()) if (typeof x.key !== 'string' || !x.key) throw new PackError(`${path}: ${field}[${i}] names no key`);
+  }
+  for (const [i, c] of (pack.criteria ?? []).entries()) if (typeof c.measure !== 'string' || !c.measure) throw new PackError(`${path}: criteria[${i}] names no measure`);
   if (!pack.scorecard || typeof pack.scorecard !== 'object' || Array.isArray(pack.scorecard)) throw new PackError(`${path}: scorecard must be an object`);
   return pack;
 }
@@ -35,7 +39,7 @@ export function draftsOf(pack, { subject, scorecard, criteria = false }) {
   for (const e of pack.elements) drafts.push({ kind: 'element', ...e, key: name(e.key), scorecard: card, ...(e.parent ? { parent: name(e.parent) } : {}) });
   for (const m of pack.measures) drafts.push({ kind: 'measure', ...m });
   for (const l of pack.links) drafts.push({ kind: 'link', ...l, key: `${card}.${l.key}`, from: name(l.from), to: name(l.to) });
-  if (criteria) for (const c of pack.criteria ?? []) drafts.push({ kind: 'criterion', key: `${subject}.${c.measure}`, subject, ...c, note: `suggested by pack ${pack.pack} version ${pack.version}` });
+  if (criteria) for (const c of pack.criteria ?? []) drafts.push({ ...c, kind: 'criterion', key: `${subject}.${c.measure}`, subject, note: `suggested by pack ${pack.pack} version ${pack.version}` });
   return drafts;
 }
 

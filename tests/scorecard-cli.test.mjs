@@ -250,3 +250,38 @@ describe('verifier round 4, at the command line', () => {
     assert.match(read.stdout, /1 file\(s\) unreadable and not counted/);
   });
 });
+
+describe('verifier round 5, at the command line', () => {
+  test('an instant is a date or a date and time, never whatever Date accepts', () => {
+    const cwd = fresh();
+    subject(cwd);
+    for (const bad of ['5', '0', 'garbage 2026', 'Dec 12', '2026-02-30', '2026-13-01']) {
+      const r = cli(cwd, person, ['list', '--as-of', bad]);
+      assert.equal(r.code, 2, bad);
+      assert.match(r.stderr, /--as-of takes an instant/);
+    }
+    for (const good of ['2026-12-12', '2026-12-12T15:00:00Z', '2026-12-12T15:00:00.123Z', '2026-12-12T15:00:00-03:00']) assert.equal(cli(cwd, person, ['list', '--as-of', good]).code, 0, good);
+  });
+
+  test('a pack names every key, and a criterion it suggests judges only the subject named', () => {
+    const cwd = fresh();
+    subject(cwd);
+    const nokey = join(cwd, 'nokey.json');
+    writeFileSync(nokey, JSON.stringify({ pack: 'p', version: 1, scorecard: { title: 'P' }, elements: [{ type: 'perspective', title: 'T' }], measures: [], links: [] }));
+    const r = cli(cwd, person, ['pack', 'apply', nokey, '--subject', 'balance']);
+    assert.equal(r.code, 1);
+    assert.match(r.stderr, /elements\[0\] names no key/);
+    const other = join(cwd, 'other.json');
+    writeFileSync(other, JSON.stringify({ pack: 'p', version: 1, scorecard: { title: 'P' }, elements: [], measures: [{ key: 'm.x', title: 'X', method: 'objective', scale: 'ratio' }], links: [], criteria: [{ measure: 'm.x', subject: 'other', rules: [{ status: 'met', op: 'ge', value: 1 }], else: 'missed' }] }));
+    const written = json(cli(cwd, person, ['pack', 'apply', other, '--subject', 'balance', '--with-criteria', '--json']));
+    assert.deepEqual(written.filter((w) => w.kind === 'criterion').map((c) => c.subject), ['balance']);
+  });
+
+  test('a list that fails part way names what it already wrote', () => {
+    const cwd = fresh();
+    subject(cwd);
+    const r = cli(cwd, person, ['record', '-'], { stdin: JSON.stringify([{ kind: 'measure', key: 'm.ok', title: 'Ok', method: 'objective', scale: 'ratio' }, { kind: 'measure', key: 'm.bad' }]) });
+    assert.equal(r.code, 1);
+    assert.match(r.stderr, /already written: \S+ measure m.ok/);
+  });
+});

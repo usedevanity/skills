@@ -75,6 +75,31 @@ const readInput = (path, stdin) => {
   }
 };
 
+// An instant as a date or a date and time, never whatever Date happens to parse: '5' is no instant.
+const INSTANT = /^(\d{4})-(\d{2})-(\d{2})(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2}))?$/;
+function instantOf(text) {
+  const m = INSTANT.exec(text);
+  if (!m) return null;
+  const d = new Date(text.length === 10 ? `${text}T00:00:00.000Z` : text);
+  const calendar = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  if (Number.isNaN(d.getTime()) || calendar.getUTCMonth() !== Number(m[2]) - 1 || calendar.getUTCDate() !== Number(m[3])) return null;
+  return d;
+}
+
+// Writes a list in order; a registry only grows, so a failure part way names what already landed.
+function each(input, write, label) {
+  const written = [];
+  for (const d of Array.isArray(input) ? input : [input]) {
+    try {
+      written.push(write(d));
+    } catch (e) {
+      if (written.length && e instanceof RegistryError) throw new RegistryError(`${e.message}\nalready written: ${written.map(label).join('; ')}`);
+      throw e;
+    }
+  }
+  return written;
+}
+
 const LABEL = { 'not-measurable': 'not measurable', 'not-applicable': 'not applicable' };
 const counts = (d) => Object.entries(d).filter(([, v]) => v > 0).map(([k, v]) => `${LABEL[k] ?? k} ${v}`).join(' · ') || 'nothing observed';
 
@@ -135,8 +160,8 @@ export function run(argv, { env = process.env, cwd = process.cwd(), stdin = () =
       if (!v) throw new UsageError(`${command} needs ${what}`);
       return v;
     };
-    const instant = flags['as-of'] === undefined ? undefined : new Date(flags['as-of']);
-    if (instant && (Number.isNaN(instant.getTime()) || instant.getUTCFullYear() > 9999 || instant.getUTCFullYear() < 1)) throw new UsageError(`--as-of takes an instant, such as 2026-12-12 or 2026-12-12T15:00:00Z; ${flags['as-of']} is none`);
+    const instant = flags['as-of'] === undefined ? undefined : instantOf(flags['as-of']);
+    if (instant === null) throw new UsageError(`--as-of takes an instant, such as 2026-12-12 or 2026-12-12T15:00:00Z; ${flags['as-of']} is none`);
     const asOf = instant?.toISOString();
     // Who writes is settled before anything is read, so a refusal costs the caller nothing.
     const by = ['record', 'propose', 'accept', 'pack', 'import'].includes(command) ? principal(env, flags.as) : null;
@@ -162,14 +187,14 @@ export function run(argv, { env = process.env, cwd = process.cwd(), stdin = () =
         break;
       case 'record': {
         const input = readInput(need(rest[0], 'a file, or - for stdin'), stdin);
-        const written = (Array.isArray(input) ? input : [input]).map(write);
+        const written = each(input, write, (r) => `${r.id} ${r.kind}${r.key ? ` ${r.key}` : ''}`);
         emit(written, (rs) => rs.map((r) => `${r.id} ${r.kind}${r.key ? ` ${r.key}` : ''}`).join('\n'));
         break;
       }
       case 'propose': {
         const input = readInput(need(rest[0], 'a file, or - for stdin'), stdin);
         const rationale = need(flags.rationale, '--rationale');
-        const written = (Array.isArray(input) ? input : [input]).map((d) => write({ kind: 'proposal', proposes: d, rationale }));
+        const written = each(input, (d) => write({ kind: 'proposal', proposes: d, rationale }), (r) => `${r.id} proposes ${r.proposes.kind} ${r.proposes.key}`);
         emit(written, (rs) => rs.map((r) => `${r.id} proposes ${r.proposes.kind} ${r.proposes.key}`).join('\n'));
         break;
       }

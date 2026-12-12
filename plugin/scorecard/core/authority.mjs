@@ -33,6 +33,9 @@ function operatorProblem(r, s) {
     return false;
   };
   if (r.kind === 'subject' && s.defs.get(r.key)?.kind === 'subject' && operates(r.key)) return `${who} operates ${r.key}, and whoever is measured never rewrites who operates it`;
+  // Nor does anyone make themselves its operator once it stands: a bar they set before would then judge them.
+  if (r.kind === 'subject' && s.defs.get(r.key)?.kind === 'subject' && ((r.operators ?? []).includes(who) || (r.parent !== undefined && operates(r.parent)))) return `${who} would operate ${r.key}, and who operates a subject that stands is named by someone else`;
+  if (r.kind === 'judgment' && operates(r.subject)) return `${who} operates ${r.subject}, and whoever is measured never judges itself`;
   if (r.kind === 'criterion' && operates(r.subject)) return `${who} operates ${r.subject}, and whoever is measured never sets the bar that judges it`;
   if (r.kind === 'measure') {
     for (const [pair, keys] of s.criteria) {
@@ -132,7 +135,7 @@ export function admit(r, s) {
     }
     // A key names one thing: what a definition is of never moves between its versions, or a new
     // version of one subject's criterion could judge another, or carry a bar out from under it.
-    const identity = { criterion: ['subject', 'measure'], element: ['scorecard'], scorecard: ['subject'], link: ['type'] }[r.kind] ?? [];
+    const identity = { criterion: ['subject', 'measure'], element: ['scorecard', 'type'], scorecard: ['subject'], link: ['type'] }[r.kind] ?? [];
     if (head && identity.some((f) => r[f] !== head[f])) {
       if (r.kind === 'criterion') return `${r.key} judges ${head.measure} for ${head.subject}, and a key names one thing`;
       const f = identity.find((x) => r[x] !== head[x]);
@@ -165,6 +168,8 @@ export function admit(r, s) {
     }
     case 'judgment': {
       if (r.by.kind !== 'human') return 'only a person judges; a rule judges by itself';
+      const own = operatorProblem(r, s);
+      if (own) return own;
       const subject = live(s, r.subject);
       if (!subject || subject.kind !== 'subject') return `subject ${r.subject} is not a live subject`;
       const m = live(s, r.measure);

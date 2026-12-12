@@ -532,3 +532,43 @@ describe('verifier round 4', () => {
     assert.match(read.unreadable.join(), /junk.json: not JSON/);
   });
 });
+
+describe('verifier round 5', () => {
+  test('an element keeps its type: an objective never turns into an initiative', () => {
+    const reg = clinic();
+    assert.throws(() => reg.write({ kind: 'element', key: 'o.wait', scorecard: 'clinic.card', type: 'initiative', title: 'Wait', parent: 'p.patients' }, ana, day('2026-02-01')), /o.wait belongs to objective, and a key names one thing/);
+  });
+
+  test('whoever is measured never judges its own subject', () => {
+    const reg = clinic();
+    waitCriterion(reg);
+    assert.throws(() => reg.write({ kind: 'judgment', subject: 'clinic', measure: 'm.wait', period: '2026-02', status: 'met', reason: 'we know better' }, bia, day('2026-03-01')), /human:bia operates clinic/);
+  });
+
+  test('a records path that is a link is named, never followed', () => {
+    const other = fresh();
+    clinic(openRegistry(other));
+    const dir = fresh();
+    mkdirSync(dir, { recursive: true });
+    symlinkSync(join(other, 'records'), join(dir, 'records'));
+    const { records, problems } = load(dir);
+    assert.equal(records.length, 0);
+    assert.match(problems.join(), /records: unreadable \(a symbolic link/);
+  });
+
+  test('a Balance measurement with a scope of the wrong shape is refused, not merged', () => {
+    const reg = clinic();
+    reg.write({ kind: 'measure', key: 'm.a', title: 'A', method: 'objective', scale: 'ratio', source: 'balance:x@1' }, ana, day('2026-01-02'));
+    for (const scope of [{}, 'component', { kind: 'component' }]) {
+      assert.throws(() => observationsFromBalance({ measurements: [{ indicator: 'x', version: 1, status: 'measured', value: 3, scope }] }, reg.state(), { subject: 'clinic', period: '2026-01' }), /scope/);
+    }
+  });
+
+  test('nobody makes themselves the operator of a subject that already stands', () => {
+    const reg = clinic();
+    reg.write({ kind: 'subject', key: 'ward', name: 'A ward', operators: [] }, ana, day('2026-01-02'));
+    assert.throws(() => reg.write({ kind: 'subject', key: 'ward', name: 'A ward', operators: ['human:ana'] }, ana, day('2026-01-03')), /human:ana would operate ward/);
+    assert.throws(() => reg.write({ kind: 'subject', key: 'ward', name: 'A ward', operators: [], parent: 'clinic' }, bia, day('2026-01-03', 13)), /human:bia would operate ward/);
+    reg.write({ kind: 'subject', key: 'ward', name: 'A ward', operators: ['human:bia'] }, ana, day('2026-01-04'));
+  });
+});

@@ -2,7 +2,7 @@
 // branches add to the same registry and merge with no conflict, and what makes "append only" a
 // property git can check.
 import { execFileSync } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { admit } from './authority.mjs';
 import { DEFINITIONS, RecordError, seal, validate } from './records.mjs';
@@ -30,7 +30,14 @@ export function load(dir) {
   const records = [];
   const problems = [];
   const root = join(dir, 'records');
-  if (!existsSync(root)) return { records, problems };
+  let top;
+  try {
+    top = lstatSync(root);
+  } catch (e) {
+    if (e.code === 'ENOENT') return { records, problems };
+    return { records, problems: [`records: unreadable (${e.code ?? e.message})`] };
+  }
+  if (top.isSymbolicLink()) return { records, problems: ['records: unreadable (a symbolic link, which a registry never follows)'] };
   const walk = (d) => {
     let names;
     try {

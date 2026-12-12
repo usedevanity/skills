@@ -66,9 +66,9 @@ O que **não** é tipo: o período é um valor com gramática (`2026`, `2026-Q4`
 
 | Escreve | `human` | `agent` | `tool` |
 |---|---|---|---|
-| `subject`, `scorecard`, `element`, `measure`, `link`, `criterion` | sim, exceto, para quem opera um sujeito, escrever ou aposentar um critério dele, ou versionar ou aposentar uma medida pela qual um critério vivo dele julga | não: propõe | não |
+| `subject`, `scorecard`, `element`, `measure`, `link`, `criterion` | sim, exceto, para quem opera um sujeito, escrever ou aposentar um critério dele, ou versionar ou aposentar uma medida pela qual um critério vivo dele julga; e ninguém se torna operador de um sujeito que já existe | não: propõe | não |
 | `observation` | sim | sim | sim |
-| `judgment`, `review` | sim | não | não |
+| `judgment`, `review` | sim, exceto julgar um sujeito que opera | não | não |
 | `proposal` | sim | sim | sim |
 
 A origem diz como o valor foi obtido (`extracted`, `claimed`, `attested`, `observed`, `judged`, os mesmos nomes do Balance e da D5 do ADR 0001 dele); `by` diz quem gravou. As duas ficam visíveis; nenhuma leitura as mistura.
@@ -110,6 +110,8 @@ A segunda rodada (7 sondas, 1 resistiu) achou que o operador ainda movia a próp
 A terceira rodada (7 sondas, 2 resistiram) achou que um item sem versão da medida, admitido sob a versão vigente, escapava da comparação de significado; agora ele é lido sob a versão em vigor quando foi escrito. Também: um nome de registro que o git cita, `records` como arquivo, um `--registry` que é arquivo e um pacote com `scorecard: null` viram mensagem, nunca pilha.
 
 A quarta rodada (7 sondas, 2 resistiram) achou: um link em `records` seguido até `/dev/zero` ou em ciclo; uma hipótese revista que, redesenhada com o sinal oposto, herdava o status e a evidência; duas medidas sobre o mesmo indicador do Balance, só uma observada; um elemento vivo sob um pai aposentado sumindo da leitura com seu `missed`; uma leitura sobre arquivos ilegíveis em silêncio. Agora um link nunca é seguido; uma revisão julga a seta que viu (de, para, sinal, defasagem); toda medida de um indicador é observada; um elemento desligado é lido como raiz que diz de quem se desligou; a leitura nomeia o que não contou.
+
+A quinta rodada (7 sondas, 2 resistiram) achou: um objetivo reversionado como iniciativa escondia seu `missed`; `records` como link era seguido; `--as-of 5` virava 2001; um `scope` malformado do Balance fundia medições; um pacote sem chave ou com critério de outro sujeito passava. Também: um operador julgava o próprio sujeito, e alguém podia fixar a régua e depois se fazer operador. Agora o elemento guarda o tipo; o próprio `records` nunca é seguido; um instante é data ou data e hora; `scope` e chaves de pacote são conferidos; o critério sugerido julga só o sujeito nomeado; quem opera não julga; ninguém se faz operador de um sujeito que já existe; uma lista que falha no meio diz o que já gravou.
 
 Esta fase **não afirma** que um scorecard melhora alguma coisa. Os testes T1 (o esquema é agnóstico: três domínios sem código de domínio) e T2 (a história é reprodutível) do relatório viram testes automatizados aqui; T3 a T7 (distribuição contra média com leitores, separação de escrita contra trapaça, setas que predizem, controle estatístico, revisões que mudam decisões) exigem dados reais e ficam para depois de dois ciclos de revisão do primeiro scorecard.
 
