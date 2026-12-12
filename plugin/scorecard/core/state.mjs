@@ -14,6 +14,7 @@ function empty(asOf) {
     proposals: new Map(), // id -> { record, closed?: { how, by } }
     hypotheses: new Map(), // link key -> { status, evidence, review }
     rejected: [], // { record, reason }: written, never counted
+    last: null, // the instant of the last record read: the past up to it is settled
   };
 }
 
@@ -58,6 +59,7 @@ export function fold(records, asOf) {
   const sorted = [...records].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   for (const r of sorted) {
     if (asOf && r.at > asOf) break;
+    s.last = r.at;
     const reason = admit(r, s);
     if (reason) s.rejected.push({ record: r, reason });
     else apply(r, s);

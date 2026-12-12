@@ -341,3 +341,52 @@ describe('reading', () => {
     assert.equal(fold([]).rejected.length, 0);
   });
 });
+
+// Verifier round 1 of FASE-D (FAILED, 7 probes, 1 survived): each finding as the scenario it broke.
+describe('verifier round 1', () => {
+  test('an operator can neither retire the criterion that judges them nor re-version its measure', () => {
+    const reg = clinic();
+    waitCriterion(reg);
+    assert.throws(() => reg.write({ kind: 'criterion', key: 'c.wait', subject: 'clinic', measure: 'm.wait', rules: [{ status: 'met', op: 'le', value: 30 }], else: 'missed', retired: true }, bia, day('2026-02-01')), /human:bia operates clinic/);
+    assert.throws(() => reg.write({ kind: 'measure', key: 'm.wait', title: 'Median wait', method: 'objective', scale: 'ratio', direction: 'up' }, bia, day('2026-02-01')), /human:bia operates clinic, which criterion c.wait judges by m.wait/);
+    assert.doesNotThrow(() => reg.write({ kind: 'measure', key: 'm.wait', title: 'Median wait (min)', method: 'objective', scale: 'ratio', direction: 'down' }, ana, day('2026-02-01')));
+  });
+
+  test('a period is read by the measure in force before it began, and a level the measure lost judges nothing', () => {
+    const reg = clinic();
+    reg.write({ kind: 'measure', key: 'm.level', title: 'Level', method: 'subjective', scale: 'ordinal', levels: ['low', 'mid', 'high'] }, ana, day('2026-01-02'));
+    reg.write({ kind: 'link', key: 'l.level', type: 'measures', from: 'm.level', to: 'o.wait' }, ana, day('2026-01-02', 13));
+    reg.write({ kind: 'criterion', key: 'c.level', subject: 'clinic', measure: 'm.level', rules: [{ status: 'missed', op: 'lt', value: 'mid' }], else: 'met' }, ana, day('2026-01-02', 14));
+    const level = (p) => readScorecard(reg.state(), 'clinic.card', { period: p }).perspectives[0].children[0].measures.find((m) => m.key === 'm.level').results[0];
+    reg.write({ kind: 'observation', subject: 'clinic', period: '2026-02', activity: { name: 'audit' }, origin: 'judged', items: [{ measure: 'm.level', value: 'low' }] }, ana, day('2026-02-10'));
+    assert.equal(level('2026-02').status, 'missed');
+    reg.write({ kind: 'measure', key: 'm.level', title: 'Level', method: 'subjective', scale: 'ordinal', levels: ['high', 'mid', 'low'] }, ana, day('2026-02-11'));
+    assert.equal(level('2026-02').status, 'missed', 'February keeps the measure it began with');
+    reg.write({ kind: 'measure', key: 'm.level', title: 'Level', method: 'subjective', scale: 'ordinal', levels: ['low', 'high'] }, ana, day('2026-02-12'));
+    reg.write({ kind: 'observation', subject: 'clinic', period: '2026-03', activity: { name: 'audit' }, origin: 'judged', items: [{ measure: 'm.level', value: 'low' }] }, ana, day('2026-03-10'));
+    const march = level('2026-03');
+    assert.equal(march.status, 'unjudged');
+    assert.match(march.note, /names mid, which m.level no longer has/);
+  });
+
+  test('a file that holds no record object is named, never thrown', () => {
+    const dir = fresh();
+    clinic(openRegistry(dir));
+    for (const [name, text] of [['20260101T000000000Z-deadbeef.json', 'null'], ['20260101T000000000Z-deadbee0.json', '[1]'], ['20260101T000000000Z-deadbee1.json', '"x"']]) writeFileSync(join(dir, 'records', '2026', '01', name), text);
+    const { problems } = load(dir);
+    assert.equal(problems.length, 3);
+    assert.match(problems.join('\n'), /not a record/);
+    assert.doesNotThrow(() => openRegistry(dir).state());
+  });
+
+  test('a read says until when the past is settled, since a later merge may still add to the time after it', () => {
+    const reg = clinic();
+    const read = readScorecard(reg.state('2026-06-01T00:00:00.000Z'), 'clinic.card', { period: '2026-02' });
+    assert.equal(read.settled, '2026-01-01T06:00:00.000Z');
+  });
+
+  test('a year is the year written, however small', () => {
+    assert.equal(period('0050').start.toISOString(), '0050-01-01T00:00:00.000Z');
+    assert.equal(period('0050-06').start.toISOString(), '0050-06-01T00:00:00.000Z');
+  });
+});

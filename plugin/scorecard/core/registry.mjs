@@ -16,11 +16,13 @@ export class RegistryError extends Error {}
 export const pathOf = (id) => join('records', id.slice(0, 4), id.slice(4, 6), `${id}.json`);
 
 function parse(text, where) {
+  let r;
   try {
-    return JSON.parse(text);
+    r = JSON.parse(text);
   } catch (e) {
     return { problem: `${where}: not JSON (${e.message})` };
   }
+  return r && typeof r === 'object' && !Array.isArray(r) ? r : { problem: `${where}: not a record, which is a JSON object` };
 }
 
 /** Every record file under a registry directory, and every file that is not one. */

@@ -11,7 +11,13 @@ export function readPack(nameOrPath, shipped) {
   const path = existsSync(nameOrPath) ? nameOrPath : join(shipped, `${nameOrPath}.json`);
   if (!/^[a-z0-9-]+$/.test(nameOrPath) && !existsSync(nameOrPath)) throw new PackError(`${nameOrPath}: no such pack or file`);
   if (!existsSync(path)) throw new PackError(`${nameOrPath}: no such pack`);
-  const pack = JSON.parse(readFileSync(path, 'utf8'));
+  let pack;
+  try {
+    pack = JSON.parse(readFileSync(path, 'utf8'));
+  } catch (e) {
+    throw new PackError(`${path} is not JSON: ${e.message}`);
+  }
+  if (!pack || typeof pack !== 'object' || Array.isArray(pack)) throw new PackError(`${path} is not a pack`);
   for (const field of ['pack', 'scorecard', 'elements', 'measures', 'links']) if (pack[field] === undefined) throw new PackError(`${path}: a pack declares ${field}`);
   return pack;
 }

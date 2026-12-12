@@ -50,7 +50,8 @@ function parseArgs(argv) {
 
 /** Who writes. An agent session is an agent whatever it says; anyone else names themselves. */
 export function principal(env, as) {
-  if (env.CLAUDECODE) {
+  // Set at all, even empty, is an agent session: an empty value is no way out of being one.
+  if (env.CLAUDECODE !== undefined) {
     if (as && !as.startsWith('agent:')) throw new UsageError(`an agent session writes as an agent, never as ${as}: propose what a person should define`);
     return { kind: 'agent', id: as?.slice('agent:'.length) || env.DEVANITY_AGENT || 'claude-code' };
   }
@@ -128,7 +129,9 @@ export function run(argv, { env = process.env, cwd = process.cwd(), stdin = () =
       if (!v) throw new UsageError(`${command} needs ${what}`);
       return v;
     };
-    const asOf = flags['as-of'] ? new Date(flags['as-of']).toISOString() : undefined;
+    const instant = flags['as-of'] === undefined ? undefined : new Date(flags['as-of']);
+    if (instant && Number.isNaN(instant.getTime())) throw new UsageError(`--as-of takes an instant, such as 2026-12-12 or 2026-12-12T15:00:00Z; ${flags['as-of']} is none`);
+    const asOf = instant?.toISOString();
     // Who writes is settled before anything is read, so a refusal costs the caller nothing.
     const by = ['record', 'propose', 'accept', 'pack', 'import'].includes(command) ? principal(env, flags.as) : null;
     const write = (draft) => reg.write(draft, by, now());

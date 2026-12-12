@@ -16,7 +16,8 @@ export function observationsFromBalance(assessment, state, { subject, period }) 
     if (m) byIndicator.set(m[1], { key: d.head.key, version: Number(m[2]) });
   }
   const items = [];
-  for (const x of assessment.measurements) {
+  for (const [i, x] of assessment.measurements.entries()) {
+    if (!x || typeof x !== 'object' || typeof x.indicator !== 'string') throw new ProviderError(`measurements[${i}] is not a measurement: it names no indicator`);
     const target = byIndicator.get(x.indicator);
     if (!target) continue;
     const scope = x.scope ?? { kind: 'repository' };

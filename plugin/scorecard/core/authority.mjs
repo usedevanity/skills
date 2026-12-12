@@ -16,14 +16,31 @@ export function misfit(measure, value) {
   return measure.levels.includes(value) ? null : `${measure.key} takes one of its levels: ${measure.levels.join(', ')}`;
 }
 
+/**
+ * Whoever is measured never sets the bar, and the bar is the criterion and the measure it reads:
+ * an operator of a subject neither writes nor retires a criterion of it, nor versions or retires a
+ * measure a live criterion of it judges by.
+ */
+function operatorProblem(r, s) {
+  const who = `${r.by.kind}:${r.by.id}`;
+  const operates = (subject) => (s.defs.get(subject)?.head.operators ?? []).includes(who);
+  if (r.kind === 'criterion' && operates(r.subject)) return `${who} operates ${r.subject}, and whoever is measured never sets the bar that judges it`;
+  if (r.kind === 'measure') {
+    for (const [pair, keys] of s.criteria) {
+      const [subject, measure] = pair.split('\u0000');
+      if (measure !== r.key || !operates(subject)) continue;
+      const judging = keys.find((k) => live(s, k));
+      if (judging) return `${who} operates ${subject}, which criterion ${judging} judges by ${r.key}, and whoever is measured never sets the bar that judges it`;
+    }
+  }
+  return null;
+}
+
 function criterionProblem(r, s) {
   const subject = live(s, r.subject);
   if (!subject || subject.kind !== 'subject') return `subject ${r.subject} is not a live subject`;
   const measure = live(s, r.measure);
   if (!measure || measure.kind !== 'measure') return `measure ${r.measure} is not a live measure`;
-  if ((subject.head.operators ?? []).includes(`${r.by.kind}:${r.by.id}`)) {
-    return `${r.by.kind}:${r.by.id} operates ${r.subject}, and whoever is measured never sets the bar that judges it`;
-  }
   for (const other of s.criteria.get(`${r.subject}\u0000${r.measure}`) ?? []) {
     if (other !== r.key && live(s, other)) return `criterion ${other} already judges ${r.measure} for ${r.subject}; version it or retire it first`;
   }
@@ -110,7 +127,7 @@ export function admit(r, s) {
       if (p.closed) return `proposal ${r.accepts} was already ${p.closed.how}`;
       if (p.record.proposes.kind !== r.kind || p.record.proposes.key !== r.key) return `proposal ${r.accepts} proposes ${p.record.proposes.kind} ${p.record.proposes.key}`;
     }
-    return r.retired ? null : referencesProblem(r, s);
+    return operatorProblem(r, s) ?? (r.retired ? null : referencesProblem(r, s));
   }
   switch (r.kind) {
     case 'observation': {

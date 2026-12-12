@@ -1,5 +1,6 @@
 // A verdict is a pure function of an observed value and the criterion in force before the period
 // began. It is computed on every read and never stored, so it cannot drift from what it judges.
+import { misfit } from './authority.mjs';
 import { period } from './records.mjs';
 import { versionBefore } from './state.mjs';
 
@@ -55,10 +56,12 @@ export function evaluate(s, subject, measureKey, periodText) {
     if (j.subject === subject && j.measure === measureKey && j.period === periodText) judged.set(j.instance ?? '', j);
   }
   const { criterion, later } = criterionFor(s, subject, measureKey, periodText);
-  const head = s.defs.get(measureKey)?.head;
+  // A period is read by the measure as it stood when the period began, as it is by the criterion:
+  // re-versioning a measure mid-period never changes how that period reads.
+  const measure = versionBefore(s, measureKey, period(periodText).start.toISOString());
+  const unfit = !criterion ? null : !measure ? `${measureKey} was defined after ${periodText} began` : criterion.rules.flatMap((r) => (r.op === 'in' ? r.value : [r.value])).map((v) => (misfit(measure, v) ? `criterion ${criterion.id} names ${v}, which ${measureKey} no longer has` : null)).find(Boolean);
   const results = [];
   for (const [instance, { item, observation }] of [...latest].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
-    const measure = s.defs.get(measureKey).versions.find((v) => v.id === item.definition) ?? head;
     const r = {
       ...(instance ? { instance } : {}),
       origin: item.origin ?? observation.origin,
@@ -70,7 +73,9 @@ export function evaluate(s, subject, measureKey, periodText) {
     else if (item.notApplicable !== undefined) Object.assign(r, { status: 'not-applicable', reason: item.notApplicable });
     else {
       r.value = item.value;
-      if (criterion) Object.assign(r, { status: verdict(criterion, item.value, measure), source: 'rule', criterion: criterion.id });
+      const why = unfit ?? (criterion && misfit(measure, item.value) ? `${item.value} does not fit ${measureKey} as it stood when ${periodText} began` : null);
+      if (why) Object.assign(r, { status: 'unjudged', note: why });
+      else if (criterion) Object.assign(r, { status: verdict(criterion, item.value, measure), source: 'rule', criterion: criterion.id });
       else Object.assign(r, { status: 'unjudged', note: later ? `criterion ${later.id} was fixed after ${periodText} began, so it judges only the periods after it` : 'no criterion judges this measure for this subject' });
     }
     const j = judged.get(instance);

@@ -38,7 +38,12 @@ export class RecordError extends Error {}
 export function period(text) {
   if (typeof text !== 'string') return null;
   let m;
-  const utc = (y, mo, d) => new Date(Date.UTC(y, mo, d));
+  // Date.UTC reads a year below 100 as 19xx; setUTCFullYear takes the year as written.
+  const utc = (y, mo, d) => {
+    const t = new Date(0);
+    t.setUTCFullYear(y, mo, d);
+    return t;
+  };
   const valid = (d, y, mo, day) => d.getUTCFullYear() === y && d.getUTCMonth() === mo && d.getUTCDate() === day;
   if ((m = /^(\d{4})$/.exec(text))) {
     const y = +m[1];

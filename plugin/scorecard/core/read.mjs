@@ -80,6 +80,8 @@ export function readScorecard(s, key, { period: periodText, subject } = {}) {
     scorecard: { key, title: card.title, subject: who, ...(card.cadence ? { cadence: card.cadence } : {}), version: card.id },
     period: periodText,
     asOf: s.asOf,
+    // Only the time up to the last record is settled: a merge may still add records after it.
+    settled: s.last,
     distribution: total,
     worst,
     perspectives: roots,

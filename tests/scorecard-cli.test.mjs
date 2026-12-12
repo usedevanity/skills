@@ -172,3 +172,26 @@ describe('the layers', () => {
     }
   });
 });
+
+describe('verifier round 1, at the command line', () => {
+  test('a set but empty CLAUDECODE is still an agent session', () => {
+    assert.deepEqual(principal({ CLAUDECODE: '', DEVANITY_PRINCIPAL: 'human:ana' }), { kind: 'agent', id: 'claude-code' });
+  });
+
+  test('malformed input is a usage or registry error, never a stack trace', () => {
+    const cwd = fresh();
+    subject(cwd);
+    const garbage = cli(cwd, person, ['read', 'x', '--period', '2026-12', '--as-of', 'garbage']);
+    assert.equal(garbage.code, 2);
+    assert.match(garbage.stderr, /--as-of takes an instant/);
+    json(cli(cwd, person, ['pack', 'apply', 'software-architecture', '--subject', 'balance', '--json']));
+    const nulls = cli(cwd, person, ['import', 'balance', '-', '--subject', 'balance', '--period', '2026-12'], { stdin: '{"measurements":[null]}' });
+    assert.equal(nulls.code, 1);
+    assert.match(nulls.stderr, /measurements\[0\] is not a measurement/);
+    const bad = join(cwd, 'bad.json');
+    writeFileSync(bad, '{');
+    const pack = cli(cwd, person, ['pack', 'apply', bad, '--subject', 'balance']);
+    assert.equal(pack.code, 1);
+    assert.match(pack.stderr, /is not JSON/);
+  });
+});

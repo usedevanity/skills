@@ -39,7 +39,7 @@ Whoever is measured never sets the bar: you never write, edit or delete a file u
 - Never compute a mean, a score or a percentage across measures. When someone asks for one verdict, give `--floor` and say what it is: any miss fails.
 - Each result carries its origin and who wrote it; a `claimed` value is a saying, not a measurement.
 - Hypotheses are bets until a review moves them: say `declared`, never "drives" or "causes".
-- `--as-of <instant>` reads the registry as it stood then; `series <subject> <measure>` and `history <key>` show how a value and a definition moved.
+- `--as-of <instant>` reads the registry as it stood then; only the time up to `settled` (the last record) is fixed, since a merge may still add records after it; `series <subject> <measure>` and `history <key>` show how a value and a definition moved.
 
 ## Proposing
 

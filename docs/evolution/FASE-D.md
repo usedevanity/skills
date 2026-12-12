@@ -56,7 +56,8 @@ O que **não** é tipo: o período é um valor com gramática (`2026`, `2026-Q4`
 ### 3.2 As transições
 
 - **Versionar:** um registro com a mesma `key` e `supersedes` igual à versão vigente. `supersedes` diferente da vigente é recusado na escrita (concorrência otimista); duas versões sobre a mesma base, vindas de ramos diferentes, são uma bifurcação que `verify` recusa. `retired: true` aposenta; uma chave nunca é reutilizada.
-- **Julgar:** `avaliação(observação, critério)` é uma função pura. O critério que julga um período é a última versão gravada **antes do início** do período. Sem uma, o item fica `unjudged`, e a leitura diz se havia um critério gravado depois.
+- **Julgar:** `avaliação(observação, critério)` é uma função pura. O critério que julga um período é a última versão gravada **antes do início** do período, e a medida também: reversionar uma medida no meio do período não muda como ele se lê. Sem critério, o item fica `unjudged`, e a leitura diz se havia um critério gravado depois; um critério que cita um nível que a medida perdeu também deixa o item `unjudged`, dizendo qual.
+- **Assentado:** o passado é imutável só até o último registro lido (`settled` na leitura). `verify --base` recusa registro novo datado antes do último da base, então um merge só acrescenta ao tempo depois dele; uma leitura "como estava em" um instante posterior a `settled` ainda pode mudar.
 - **Status:** `met`, `watch`, `missed` (das regras ou de um julgamento); `unjudged`, `not-measurable`, `not-applicable`, `absent` (sem observação). Só os três primeiros são juízo; os outros quatro dizem o que falta.
 - **Hipótese:** uma seta nasce com o status que o autor declara (`declared`); só uma revisão a muda (`testing`, `supported`, `refuted`), com a evidência anexada.
 - **Agregar:** a leitura de um nó é a distribuição dos status dos filhos, com o pior primeiro. Um veredito único existe só como regra nomeada `floor` (qualquer `missed` reprova; qualquer `watch` alerta; tudo `met` passa; senão, sem juízo), pedida pelo leitor, nunca o padrão.
@@ -65,7 +66,7 @@ O que **não** é tipo: o período é um valor com gramática (`2026`, `2026-Q4`
 
 | Escreve | `human` | `agent` | `tool` |
 |---|---|---|---|
-| `subject`, `scorecard`, `element`, `measure`, `link`, `criterion` | sim, exceto critério de um sujeito que ele opera | não: propõe | não |
+| `subject`, `scorecard`, `element`, `measure`, `link`, `criterion` | sim, exceto, para quem opera um sujeito, escrever ou aposentar um critério dele, ou versionar ou aposentar uma medida pela qual um critério vivo dele julga | não: propõe | não |
 | `observation` | sim | sim | sim |
 | `judgment`, `review` | sim | não | não |
 | `proposal` | sim | sim | sim |
@@ -101,6 +102,8 @@ plugin/skills/scorecard/  a segunda capacidade: como um agente usa o registro se
 | relógio de quem grava mente (`at` no passado para julgar com régua antiga) | `verify --base` recusa registro novo com `at` anterior ao último da base | idem | um `at` falso mas posterior à base passa; o merge revisado é o controle |
 | dado pessoal entra como valor | o esquema só aceita número, booleano ou um nível declarado; texto livre só em definições e notas | revisão do PR | uma nota de julgamento ou revisão pode conter texto sensível: a skill instrui a nunca pôr dado individual |
 | o registro cresce além da dobra em memória | partição por ano e mês | o tempo de leitura | índice adiado (§4) |
+
+A primeira rodada do verifier de contexto limpo (7 sondas, 1 resistiu) achou: um operador aposentava o critério que o julgava, ou reversionava a medida e virava um veredito no meio do período; um arquivo `null` derrubava leitura e `verify`; uma leitura "como estava em" um instante ainda aberto mudava depois de um merge aceito; `CLAUDECODE` vazio escrevia como pessoa; um nível perdido pela medida contava como o menor; anos abaixo de 100 viravam 19xx; três entradas malformadas da CLI davam pilha. Cada um entrou como teste que falhou antes da correção.
 
 Esta fase **não afirma** que um scorecard melhora alguma coisa. Os testes T1 (o esquema é agnóstico: três domínios sem código de domínio) e T2 (a história é reprodutível) do relatório viram testes automatizados aqui; T3 a T7 (distribuição contra média com leitores, separação de escrita contra trapaça, setas que predizem, controle estatístico, revisões que mudam decisões) exigem dados reais e ficam para depois de dois ciclos de revisão do primeiro scorecard.
 
