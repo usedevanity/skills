@@ -286,8 +286,9 @@ function checkEvent(r, c) {
         if (!Array.isArray(r.hypotheses)) c.fail('hypotheses', 'must be a list');
         else r.hypotheses.forEach((h, i) => {
           if (!h || typeof h !== 'object') return c.fail(`hypotheses[${i}]`, 'must be an object');
-          for (const k of Object.keys(h)) if (!['link', 'status', 'evidence'].includes(k)) c.fail(`hypotheses[${i}].${k}`, 'is not a field');
+          for (const k of Object.keys(h)) if (!['link', 'version', 'status', 'evidence'].includes(k)) c.fail(`hypotheses[${i}].${k}`, 'is not a field');
           if (typeof h.link !== 'string' || !KEY.test(h.link)) c.fail(`hypotheses[${i}].link`, 'must be the key of a hypothesis');
+          if (typeof h.version !== 'string' || !ID.test(h.version)) c.fail(`hypotheses[${i}].version`, 'must be the id of the link version reviewed');
           if (!HYPOTHESIS_STATUSES.includes(h.status)) c.fail(`hypotheses[${i}].status`, `must be one of ${HYPOTHESIS_STATUSES.join(', ')}`);
           if (typeof h.evidence !== 'string' || h.evidence.trim() === '' || h.evidence.length > LONG) c.fail(`hypotheses[${i}].evidence`, 'must say what was examined');
         });

@@ -153,6 +153,8 @@ export function run(argv, { env = process.env, cwd = process.cwd(), stdin = () =
       out.push(USAGE);
       return { code: command || flags.help ? 0 : 2, stdout: out.join('\n'), stderr: '' };
     }
+    const ARITY = { read: 1, series: 2, history: 1, list: 0, proposals: 0, record: 1, propose: 1, accept: 1, pack: 2, import: 2, verify: 0 };
+    if (ARITY[command] !== undefined && rest.length > ARITY[command]) throw new UsageError(`${command} takes ${ARITY[command]} argument(s); ${rest.slice(ARITY[command]).join(' ')} is one too many\n\n${USAGE}`);
     const dir = resolve(cwd, flags.registry ?? DEFAULT_DIR);
     const reg = openRegistry(dir);
     const emit = (value, text) => out.push(flags.json ? JSON.stringify(value, null, 2) : text(value));

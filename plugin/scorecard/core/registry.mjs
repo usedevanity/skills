@@ -134,10 +134,17 @@ export function openRegistry(dir = DEFAULT_DIR) {
      * in force; an observation item that names no `definition` is read by the measure in force.
      */
     write(draft, by, now = new Date()) {
-      const all = load(dir).records.filter((r) => validate(r).length === 0);
+      const loaded = load(dir);
+      // A write lands only where a read would find it: never through a records path a read refuses.
+      const root = loaded.problems.find((p) => p.startsWith('records: '));
+      if (root) throw new RegistryError(`${dir} cannot be written: ${root}`);
+      const all = loaded.records.filter((r) => validate(r).length === 0);
       const s = fold(all);
       const d = { ...draft };
       if (DEFINITIONS.includes(d.kind) && d.supersedes === undefined) d.supersedes = s.defs.get(d.key)?.head.id ?? null;
+      if (d.kind === 'review' && Array.isArray(d.hypotheses)) {
+        d.hypotheses = d.hypotheses.map((h) => (h && h.version === undefined && s.defs.get(h.link) ? { ...h, version: s.defs.get(h.link).head.id } : h));
+      }
       if (d.kind === 'observation' && Array.isArray(d.items)) {
         d.items = d.items.map((i) => (i && i.definition === undefined && s.defs.get(i.measure) ? { ...i, definition: s.defs.get(i.measure).head.id } : i));
       }

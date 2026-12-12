@@ -285,3 +285,18 @@ describe('verifier round 5, at the command line', () => {
     assert.match(r.stderr, /already written: \S+ measure m.ok/);
   });
 });
+
+describe('verifier round 6, at the command line', () => {
+  test('a pack that fails part way names what it wrote, and an extra argument is refused', () => {
+    const cwd = fresh();
+    subject(cwd);
+    const bad = join(cwd, 'bad.json');
+    writeFileSync(bad, JSON.stringify({ pack: 'p', version: 1, scorecard: { title: 'P' }, elements: [{ key: 'good', type: 'perspective', title: 'G' }, { key: 'bad', type: 'nonsense', title: 'B' }], measures: [], links: [] }));
+    const r = cli(cwd, person, ['pack', 'apply', bad, '--subject', 'balance']);
+    assert.equal(r.code, 1);
+    assert.match(r.stderr, /already written: .*scorecard balance\.p.*element balance\.p\.good/s);
+    const two = cli(cwd, person, ['record', 'a.json', 'b.json']);
+    assert.equal(two.code, 2);
+    assert.match(two.stderr, /record takes 1 argument/);
+  });
+});

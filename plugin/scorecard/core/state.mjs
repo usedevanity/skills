@@ -43,7 +43,7 @@ function apply(r, s) {
       break;
     case 'review':
       s.reviews.push(r);
-      for (const h of r.hypotheses ?? []) s.hypotheses.set(h.link, { status: h.status, evidence: h.evidence, review: r.id, version: s.defs.get(h.link).head.id });
+      for (const h of r.hypotheses ?? []) s.hypotheses.set(h.link, { status: h.status, evidence: h.evidence, review: r.id, version: h.version });
       for (const d of r.decisions) {
         if (d.action === 'decline') for (const ref of d.refs ?? []) s.proposals.get(ref).closed = { how: 'declined', by: r.id };
       }

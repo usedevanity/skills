@@ -20,7 +20,7 @@ export function observationsFromBalance(assessment, state, { subject, period }) 
     if (!x || typeof x !== 'object' || typeof x.indicator !== 'string') throw new ProviderError(`measurements[${i}] is not a measurement: it names no indicator`);
     for (const target of byIndicator.get(x.indicator) ?? []) {
     const scope = x.scope ?? { kind: 'repository' };
-    if (!scope || typeof scope !== 'object' || typeof scope.kind !== 'string' || (scope.kind !== 'repository' && typeof scope.id !== 'string')) throw new ProviderError(`measurements[${i}]: scope must be { kind: 'repository' } or a kind with an id`);
+    if (!scope || typeof scope !== 'object' || typeof scope.kind !== 'string' || (scope.kind === 'repository' ? scope.id !== undefined : typeof scope.id !== 'string')) throw new ProviderError(`measurements[${i}]: scope must be { kind: 'repository' } or a kind with an id`);
     const item = { measure: target.key, ...(scope.kind === 'repository' ? {} : { instance: `${scope.kind}:${scope.id}` }) };
     if (x.origin && x.origin !== 'extracted') item.origin = x.origin;
     if (x.version !== target.version) item.missing = `Balance measured ${x.indicator} at version ${x.version}; ${target.key} is defined on version ${target.version}, so a person re-defines it before it is read`;

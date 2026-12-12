@@ -1,6 +1,6 @@
 // A verdict is a pure function of an observed value and the criterion in force before the period
 // began. It is computed on every read and never stored, so it cannot drift from what it judges.
-import { misfit } from './authority.mjs';
+import { misfit, rulesMisfit } from './authority.mjs';
 import { period } from './records.mjs';
 import { versionBefore } from './state.mjs';
 
@@ -59,7 +59,9 @@ export function evaluate(s, subject, measureKey, periodText) {
   // A period is read by the measure as it stood when the period began, as it is by the criterion:
   // re-versioning a measure mid-period never changes how that period reads.
   const measure = versionBefore(s, measureKey, period(periodText).start.toISOString());
-  const unfit = !criterion ? null : !measure ? `${measureKey} was defined after ${periodText} began` : criterion.rules.flatMap((r) => (r.op === 'in' ? r.value : [r.value])).map((v) => (misfit(measure, v) ? `criterion ${criterion.id} names ${v}, which ${measureKey} no longer has` : null)).find(Boolean);
+  const lost = criterion && measure && criterion.rules.flatMap((r) => (r.op === 'in' ? r.value : [r.value])).find((v) => misfit(measure, v));
+  const unread = criterion && measure && rulesMisfit(measure, criterion.rules);
+  const unfit = !criterion ? null : !measure ? `${measureKey} was defined after ${periodText} began` : lost !== undefined ? `criterion ${criterion.id} names ${lost}, which ${measureKey} no longer has` : unread ? `criterion ${criterion.id} cannot read ${measureKey} as it stood when ${periodText} began: ${unread}` : null;
   const results = [];
   // What a measure means, as against how it is titled or described.
   const MEANING = ['method', 'scale', 'unit', 'direction', 'levels', 'formula', 'source'];

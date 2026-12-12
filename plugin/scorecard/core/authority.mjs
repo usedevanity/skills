@@ -57,7 +57,12 @@ function criterionProblem(r, s) {
     if (other !== r.key && live(s, other)) return `criterion ${other} already judges ${r.measure} for ${r.subject}; version it or retire it first`;
   }
   const m = measure.head;
-  for (const [i, rule] of r.rules.entries()) {
+  return rulesMisfit(m, r.rules);
+}
+
+/** Why a criterion's rules cannot read a measure version, or null when they can. */
+export function rulesMisfit(m, rules) {
+  for (const [i, rule] of rules.entries()) {
     if (m.scale === 'nominal' && !['eq', 'ne', 'in'].includes(rule.op)) return `rules[${i}]: a nominal scale has no order; use eq, ne or in`;
     if (m.scale === 'boolean' && !['eq', 'ne'].includes(rule.op)) return `rules[${i}]: a boolean takes eq or ne`;
     for (const v of rule.op === 'in' ? rule.value : [rule.value]) {
@@ -182,6 +187,7 @@ export function admit(r, s) {
       for (const h of r.hypotheses ?? []) {
         const l = live(s, h.link);
         if (!l || l.kind !== 'link' || l.head.type !== 'hypothesis') return `${h.link} is not a live hypothesis`;
+        if (h.version !== l.head.id) return `${h.link} is at ${l.head.id}; a review judges the version in force`;
       }
       for (const d of r.decisions) {
         if (d.action !== 'decline') continue;

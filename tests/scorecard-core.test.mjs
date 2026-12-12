@@ -572,3 +572,47 @@ describe('verifier round 5', () => {
     reg.write({ kind: 'subject', key: 'ward', name: 'A ward', operators: ['human:bia'] }, ana, day('2026-01-04'));
   });
 });
+
+describe('verifier round 6', () => {
+  test('a review names the arrow it saw, so a redraw merged from another branch reads declared', () => {
+    const base = clinic(openRegistry(fresh()));
+    base.write({ kind: 'element', key: 'o.staff', scorecard: 'clinic.card', type: 'objective', title: 'Staff', parent: 'p.patients' }, ana, day('2026-01-02'));
+    base.write({ kind: 'link', key: 'h', type: 'hypothesis', from: 'o.staff', to: 'o.wait', sign: '+', rationale: 'r' }, ana, day('2026-01-02', 13));
+    const common = base.load().records;
+    const b = openRegistry(fresh());
+    const a = openRegistry(fresh());
+    for (const r of common) for (const reg of [a, b]) { mkdirSync(join(reg.dir, pathOf(r.id), '..'), { recursive: true }); writeFileSync(join(reg.dir, pathOf(r.id)), JSON.stringify(r)); }
+    const redraw = b.write({ kind: 'link', key: 'h', type: 'hypothesis', from: 'o.staff', to: 'o.wait', sign: '-', rationale: 'r' }, ana, day('2026-02-01'));
+    const review = a.write({ kind: 'review', scorecard: 'clinic.card', held: '2026-02-02', periods: ['2026-01'], hypotheses: [{ link: 'h', status: 'supported', evidence: 'saw + hold' }], decisions: [] }, ana, day('2026-02-02'));
+    assert.equal(review.hypotheses[0].version, common.find((r) => r.key === 'h').id);
+    const merged = fold([...common, redraw, review]);
+    const h = readScorecard(merged, 'clinic.card', { period: '2026-02' }).hypotheses[0];
+    assert.deepEqual([h.sign, h.status], ['-', 'declared']);
+  });
+
+  test('a criterion whose rule the measure no longer allows judges nothing', () => {
+    const reg = clinic();
+    reg.write({ kind: 'measure', key: 'm.tier', title: 'Tier', method: 'subjective', scale: 'ordinal', levels: ['low', 'mid', 'high'] }, ana, day('2026-01-02'));
+    reg.write({ kind: 'criterion', key: 'c.tier', subject: 'clinic', measure: 'm.tier', rules: [{ status: 'met', op: 'ge', value: 'mid' }], else: 'missed' }, ana, day('2026-01-02', 13));
+    reg.write({ kind: 'measure', key: 'm.tier', title: 'Tier', method: 'subjective', scale: 'nominal', levels: ['low', 'mid', 'high'] }, ana, day('2026-01-03'));
+    reg.write({ kind: 'observation', subject: 'clinic', period: '2026-02', activity: { name: 'x' }, origin: 'extracted', items: [{ measure: 'm.tier', value: 'high' }] }, ci, day('2026-02-02'));
+    const [r] = series(reg.state(), 'clinic', 'm.tier')[0].results;
+    assert.equal(r.status, 'unjudged');
+    assert.match(r.note, /no order/);
+  });
+
+  test('a write never goes through a records path that is a link', () => {
+    const real = fresh();
+    clinic(openRegistry(real));
+    const dir = fresh();
+    mkdirSync(dir, { recursive: true });
+    symlinkSync(join(real, 'records'), join(dir, 'records'));
+    assert.throws(() => openRegistry(dir).write({ kind: 'subject', key: 'x', name: 'x', operators: [] }, ana, day('2026-03-01')), /records: unreadable \(a symbolic link/);
+  });
+
+  test('a repository scope carries no id', () => {
+    const reg = clinic();
+    reg.write({ kind: 'measure', key: 'm.a', title: 'A', method: 'objective', scale: 'ratio', source: 'balance:x@1' }, ana, day('2026-01-02'));
+    assert.throws(() => observationsFromBalance({ measurements: [{ indicator: 'x', version: 1, status: 'measured', value: 3, scope: { kind: 'repository', id: 'one' } }] }, reg.state(), { subject: 'clinic', period: '2026-01' }), /scope/);
+  });
+});

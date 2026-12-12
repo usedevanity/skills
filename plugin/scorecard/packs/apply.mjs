@@ -55,8 +55,15 @@ export function applyPack(registry, pack, { subject, scorecard, criteria = false
   const written = [];
   for (const draft of draftsOf(pack, { subject, scorecard, criteria })) {
     if (s.defs.has(draft.key)) continue;
-    if (by.kind === 'human') written.push(registry.write(draft, by, now()));
-    else if (!open.has(`${draft.kind}\u0000${draft.key}`)) written.push(registry.write({ kind: 'proposal', proposes: draft, rationale: `pack ${pack.pack} version ${pack.version}` }, by, now()));
+    try {
+      if (by.kind === 'human') written.push(registry.write(draft, by, now()));
+      else if (!open.has(`${draft.kind}\u0000${draft.key}`)) written.push(registry.write({ kind: 'proposal', proposes: draft, rationale: `pack ${pack.pack} version ${pack.version}` }, by, now()));
+    } catch (e) {
+      // A registry only grows: what landed before the failure stays, and the caller is told what it is.
+      if (!written.length) throw e;
+      const what = (r) => (r.kind === 'proposal' ? `${r.id} proposes ${r.proposes.kind} ${r.proposes.key}` : `${r.id} ${r.kind} ${r.key}`);
+      throw new PackError(`${draft.kind} ${draft.key}: ${e.message}\nalready written: ${written.map(what).join('; ')}`);
+    }
   }
   return written;
 }
