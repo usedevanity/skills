@@ -1265,6 +1265,8 @@ describe('guard: a diff applied is a write on every path it names (PLAN item 2)'
     writeFileSync(join(d, 'lnk.diff'), 'diff --git a/src/lnk b/src/lnk\nnew file mode 120000\n--- /dev/null\n+++ b/src/lnk\n@@ -0,0 +1 @@\n+../billing/x.py\n'
       + '\\ No newline at end of file\n');
     writeFileSync(join(d, 'quoted.diff'), `--- "${'ab'.repeat(4000000)}\n`);
+    writeFileSync(join(d, '{p,s}.diff'), diff('src/x.py'));
+    writeFileSync(join(d, 'm.diff'), `${diff('src/x.py')}Index: billing/x.py\n--- billing/x.py\n+++ billing/x.py\n1c1\n< a\n---\n> b\n`);
     writeFileSync(join(d, 'ctx.diff'), '*** billing/x.py\n--- billing/x.py\n***************\n*** 1 ****\n! a\n--- 1 ----\n! b\n');
   };
 
@@ -1321,7 +1323,9 @@ describe('guard: a diff applied is a write on every path it names (PLAN item 2)'
       'git apply < p.diff 3< src.diff', 'cat src.diff | git apply < p.diff', 'cat src.diff | git apply 0<p.diff', 'patch -K -p1 < p.diff',
       // verifier round 4: a series of patch files git am opens itself, a here-string the shell decodes
       'git am series', `git apply <<< $'${diff('billing/x.py').replace(/\n/g, '\\n')}'`,
-      'export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.x GIT_CONFIG_VALUE_0=apply && git x p.diff'];
+      'export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.x GIT_CONFIG_VALUE_0=apply && git x p.diff',
+      // verifier round 5: a name the shell expands, a line patch reads that the guard does not, an earlier command that may write
+      'git apply {p,s}.diff', 'patch -p0 < m.diff', 'git stash -q && git apply p.diff'];
     for (const withCeiling of [false, true]) {
       const d = repo();
       files(d);
@@ -1339,7 +1343,20 @@ describe('guard: a diff applied is a write on every path it names (PLAN item 2)'
       assert.equal(events(d).filter((e) => e.kind === 'guard_error').length, 0, 'the guard never failed open');
       // asking a tool its version or help applies nothing (verifier round 2)
       for (const c of ['patch --version', 'git apply -h', 'git am --show-current-patch', 'git am --quit', 'git apply --check --no-add p.diff',
+        'git apply --stat --no-apply p.diff',
         'git apply --summary --no-recount p.diff']) assertAllowed(await run(GUARD, { input: bash(d, c), cwd: d }));
+    }
+  });
+
+  // verifier round 5: the shell opens stdin from the directory the command runs in, never from git's -C
+  test('a diff given on stdin is read from the directory the shell runs in', async () => {
+    const d = repo();
+    files(d);
+    writeFileSync(join(d, 'p.diff'), diff('src/x.py'));
+    writeFileSync(join(d, 'src', 'p.diff'), diff('billing/x.py'));
+    const cwd = join(d, 'src');
+    for (const c of ['git -C .. apply < p.diff', 'cat p.diff | git -C .. apply']) {
+      assertBlocked(await run(GUARD, { input: bash(cwd, c), cwd }), 'billing/x.py', '/devanity allow billing/**');
     }
   });
 
