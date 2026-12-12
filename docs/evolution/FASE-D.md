@@ -117,6 +117,8 @@ A sexta rodada (7 sondas, 3 resistiram) achou: uma revisão gravada num ramo era
 
 A sétima rodada (7 sondas, 2 resistiram) achou: um link no ano ou no mês de `records` desviava a escrita para fora do registro; um `kind` dentro de um item de pacote virava critério de outro sujeito; uma flag com erro de digitação era ignorada e a escrita caía no registro padrão; `analyzer` e `commit` malformados viravam texto; `--registry ''` gravava na pasta de trabalho. Agora todo diretório no caminho da escrita é do registro; um item de pacote não nomeia o próprio tipo; a CLI só aceita flags que lê, nunca com valor vazio; o Balance precisa de `analyzer` e `commit` bem formados.
 
+A oitava rodada (7 sondas, 5 resistiram; autoridade, bifurcação, revisão entre ramos e fronteiras de período resistiram) achou: um objetivo sob uma iniciativa aninhada era lido duas vezes, seu `missed` contado em dobro; `loadAt` contava um link guardado no git como registro. Agora uma iniciativa nunca é filha na árvore, e o que fica sob ela é raiz desligada, lida uma vez; `loadAt` lê pelo modo do git e confere o caminho pelo id, como `load`.
+
 Esta fase **não afirma** que um scorecard melhora alguma coisa. Os testes T1 (o esquema é agnóstico: três domínios sem código de domínio) e T2 (a história é reprodutível) do relatório viram testes automatizados aqui; T3 a T7 (distribuição contra média com leitores, separação de escrita contra trapaça, setas que predizem, controle estatístico, revisões que mudam decisões) exigem dados reais e ficam para depois de dois ciclos de revisão do primeiro scorecard.
 
 ## 7. Fatias

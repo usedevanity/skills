@@ -40,7 +40,8 @@ export function readScorecard(s, key, { period: periodText, subject } = {}) {
   const reached = new Set();
   const node = (e) => {
     reached.add(e.key);
-    const children = elements.filter((c) => c.parent === e.key && !reached.has(c.key)).sort((a, b) => (a.key < b.key ? -1 : 1)).map(node);
+    // An initiative is shown by what it supports, never as a child, so what sits under one is a root.
+    const children = elements.filter((c) => c.parent === e.key && c.type !== 'initiative' && !reached.has(c.key)).sort((a, b) => (a.key < b.key ? -1 : 1)).map(node);
     const measures = links.filter((l) => l.type === 'measures' && l.to === e.key).map((l) => live(s, l.from)).filter(Boolean).sort((a, b) => (a.key < b.key ? -1 : 1)).map(measureNode);
     const initiatives = links.filter((l) => l.type === 'supports' && l.to === e.key).map((l) => live(s, l.from)).filter(Boolean).map((i) => ({ key: i.key, title: i.title, ...(i.owner ? { owner: i.owner } : {}) }));
     let d = { ...ZERO };
@@ -62,7 +63,8 @@ export function readScorecard(s, key, { period: periodText, subject } = {}) {
   // says what it is detached from: a retired parent never hides a child's verdict.
   const placed = new Set(elements.filter((e) => e.type !== 'initiative').map((e) => e.key));
   const byKey = (a, b) => (a.key < b.key ? -1 : 1);
-  const roots = elements.filter((e) => e.type !== 'initiative' && (e.parent === undefined || !placed.has(e.parent))).sort(byKey).map(node);
+  const roots = [];
+  for (const e of elements.filter((x) => x.type !== 'initiative' && (x.parent === undefined || !placed.has(x.parent))).sort(byKey)) if (!reached.has(e.key)) roots.push(node(e));
   for (const e of elements.filter((x) => x.type !== 'initiative').sort(byKey)) if (!reached.has(e.key)) roots.push(node(e));
   for (const r of roots) {
     const parent = elements.find((e) => e.key === r.key)?.parent;

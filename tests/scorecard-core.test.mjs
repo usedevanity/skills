@@ -636,3 +636,34 @@ describe('verifier round 7', () => {
     }
   });
 });
+
+describe('verifier round 8', () => {
+  test('an element beneath an initiative is read once, its verdict counted once', () => {
+    const reg = clinic();
+    waitCriterion(reg);
+    reg.write({ kind: 'element', key: 'a.first', scorecard: 'clinic.card', type: 'perspective', title: 'First, by key' }, ana, day('2026-01-02', 1));
+    reg.write({ kind: 'element', key: 'i.queue', scorecard: 'clinic.card', type: 'initiative', title: 'Fix the queue', parent: 'a.first' }, ana, day('2026-01-02'));
+    reg.write({ kind: 'element', key: 'o.wait', scorecard: 'clinic.card', type: 'objective', title: 'Patients wait little', parent: 'i.queue' }, ana, day('2026-01-02', 13));
+    observe(reg, '2026-03', 90, day('2026-03-02'));
+    const read = readScorecard(reg.state(), 'clinic.card', { period: '2026-03' });
+    assert.equal(read.distribution.missed, 1);
+    assert.equal(read.worst.length, 1);
+  });
+
+  test('loadAt names a link or a record off its path, as load does', () => {
+    const repo = fresh();
+    const reg = clinic(openRegistry(repo));
+    const git = (...a) => spawnSync('git', ['-c', 'user.email=a@b', '-c', 'user.name=a', ...a], { cwd: repo, encoding: 'utf8' });
+    const one = reg.load().records[0];
+    symlinkSync(JSON.stringify({ ...one, id: '20250101T000000000Z-00000000' }), join(repo, 'records', '2026', '01', '20250101T000000000Z-00000000.json'));
+    mkdirSync(join(repo, 'records', '2025', '02'), { recursive: true });
+    writeFileSync(join(repo, 'records', '2025', '02', 'elsewhere.json'), JSON.stringify(one));
+    git('init', '-q');
+    git('add', '-A');
+    git('commit', '-qm', 'r');
+    const at = loadAt(repo, 'HEAD');
+    assert.equal(at.records.length, 6);
+    assert.match(at.problems.join('\n'), /20250101T000000000Z-00000000.json: unreadable \(a symbolic link/);
+    assert.match(at.problems.join('\n'), /elsewhere.json: a record lives at/);
+  });
+});

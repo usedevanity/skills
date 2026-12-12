@@ -95,9 +95,17 @@ export function loadAt(dir, ref) {
   const records = [];
   const problems = [];
   // -z: git otherwise quotes a name with a byte outside ASCII, and the quoted name names no file.
-  const names = git('ls-tree', '-r', '-z', '--full-name', '--name-only', ref, '--', 'records').split('\0').filter(Boolean);
-  for (const name of names) {
+  const entries = git('ls-tree', '-r', '-z', '--full-name', ref, '--', 'records').split('\0').filter(Boolean);
+  for (const entry of entries) {
+    const tab = entry.indexOf('\t');
+    const [mode] = entry.slice(0, tab).split(' ');
+    const name = entry.slice(tab + 1);
     const rel = name.slice(prefix.length);
+    // Read at a revision as on disk: a link or a submodule is never a record.
+    if (mode !== '100644' && mode !== '100755') {
+      problems.push(`${ref}:${rel}: unreadable (${mode === '120000' ? 'a symbolic link, which a record never is' : 'not a file'})`);
+      continue;
+    }
     let text;
     try {
       text = git('show', `${ref}:${name}`);
@@ -107,6 +115,7 @@ export function loadAt(dir, ref) {
     }
     const r = parse(text, `${ref}:${rel}`);
     if (r.problem) problems.push(r.problem);
+    else if (typeof r.id !== 'string' || pathOf(r.id).split(sep).join('/') !== rel) problems.push(`${ref}:${rel}: a record lives at ${typeof r.id === 'string' ? pathOf(r.id).split(sep).join('/') : 'records/<year>/<month>/<id>.json'}`);
     else records.push(r);
   }
   return { records, problems };
