@@ -27,6 +27,18 @@
         "AGENTS.md is generated from it"
       ]
     },
+    "plugin/scorecard/**": {
+      "tier": "normal",
+      "core": true,
+      "check": "node --test tests/scorecard-core.test.mjs tests/scorecard-cli.test.mjs tests/scorecard-domains.test.mjs",
+      "purpose": "the registry of scorecards, the core of Devanity: what is wanted, what was observed, what was decided",
+      "invariants": [
+        "whoever is measured never sets the bar: only a person defines or fixes a criterion, and never for a subject they operate",
+        "a record is never rewritten; a new version is a new record that supersedes the one in force",
+        "a verdict is computed from the criterion fixed before its period began, and never stored",
+        "the core imports only itself and node: it names no domain, provider, pack or host"
+      ]
+    },
     "plugin/agents/**": {
       "tier": "normal",
       "check": "node scripts/kernel.mjs check-agents",

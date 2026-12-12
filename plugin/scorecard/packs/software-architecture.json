@@ -1,0 +1,147 @@
+{
+  "pack": "software-architecture",
+  "version": 1,
+  "title": "Software architecture and topology",
+  "description": "A scorecard for the structure of a software system: whether the boundaries it declares hold and cover the code, whether its parts depend one way, whether what changes together is joined by an import, and whether every risky area has an owner, a bound and a check. Every measure is a Balance indicator, observed with `import balance`; the surface measures are registered for their series and stay out of the map, because more or fewer of them is neither better nor worse.",
+  "scorecard": {
+    "title": "Architecture and topology",
+    "cadence": "month",
+    "mission": "The code keeps the shape its owners declare, and a change that bends it is seen before it is merged."
+  },
+  "elements": [
+    { "key": "structure", "type": "perspective", "title": "Structure: the code keeps the shape it declares" },
+    { "key": "structure.boundaries", "type": "objective", "parent": "structure", "title": "Declared boundaries cover the code and hold" },
+    { "key": "structure.acyclic", "type": "objective", "parent": "structure", "title": "Parts depend one way" },
+    { "key": "change", "type": "perspective", "title": "Change: what changes together is visibly joined" },
+    { "key": "change.coupling", "type": "objective", "parent": "change", "title": "No coupling that only the history shows" },
+    { "key": "governance", "type": "perspective", "title": "Governance: every risky area has an owner, a bound and a check" },
+    { "key": "governance.owned", "type": "objective", "parent": "governance", "title": "Every declared boundary has an owner of its authority" },
+    { "key": "governance.bounded", "type": "objective", "parent": "governance", "title": "High-risk areas are bounded and checked" }
+  ],
+  "measures": [
+    {
+      "key": "software.architecture.boundaries-held",
+      "title": "Boundaries held",
+      "attribute": "The share of the boundaries the repository declares that no import crosses",
+      "method": "objective", "scale": "ratio", "unit": "share", "direction": "up",
+      "formula": "Balance indicator software.architecture.boundaries-held, version 2, as Balance gives its value",
+      "source": "balance:software.architecture.boundaries-held@2"
+    },
+    {
+      "key": "software.architecture.boundary-coverage",
+      "title": "Boundary coverage",
+      "attribute": "The share of the imports between directories that are written under a boundary the repository declares",
+      "method": "objective", "scale": "ratio", "unit": "share", "direction": "up",
+      "formula": "Balance indicator software.architecture.boundary-coverage, version 1",
+      "source": "balance:software.architecture.boundary-coverage@1"
+    },
+    {
+      "key": "software.architecture.import-cycles",
+      "title": "Files on no import cycle, per component",
+      "attribute": "The share of the files of a component that lie in no cycle of imports between its own files",
+      "method": "objective", "scale": "ratio", "unit": "share", "direction": "up",
+      "formula": "Balance indicator software.architecture.import-cycles, version 7; one instance per component",
+      "source": "balance:software.architecture.import-cycles@7"
+    },
+    {
+      "key": "software.architecture.part-cycles",
+      "title": "Parts on no cycle",
+      "attribute": "Of the parts of the code, the share on no cycle of imports between parts",
+      "method": "objective", "scale": "ratio", "unit": "share", "direction": "up",
+      "formula": "Balance indicator software.architecture.part-cycles, version 2",
+      "source": "balance:software.architecture.part-cycles@2"
+    },
+    {
+      "key": "software.architecture.hidden-coupling",
+      "title": "Co-changing pairs joined by an import",
+      "attribute": "The share of the pairs of directories that change together that an import that was read joins",
+      "method": "objective", "scale": "ratio", "unit": "share", "direction": "up",
+      "formula": "Balance indicator software.architecture.hidden-coupling, version 2; needs the whole history, so a shallow clone is not measurable",
+      "source": "balance:software.architecture.hidden-coupling@2"
+    },
+    {
+      "key": "software.authority.boundaries-owned",
+      "title": "Boundaries with an owner of authority",
+      "attribute": "The share of the places the repository declares a boundary from that a path of its rules file speaks of",
+      "method": "objective", "scale": "ratio", "unit": "share", "direction": "up",
+      "formula": "Balance indicator software.authority.boundaries-owned, version 1",
+      "source": "balance:software.authority.boundaries-owned@1"
+    },
+    {
+      "key": "software.authority.high-risk-bounded",
+      "title": "High-risk areas under a boundary",
+      "attribute": "The share of the paths the repository declares high-risk or core that a boundary it declares is over",
+      "method": "objective", "scale": "ratio", "unit": "share", "direction": "up",
+      "formula": "Balance indicator software.authority.high-risk-bounded, version 1",
+      "source": "balance:software.authority.high-risk-bounded@1"
+    },
+    {
+      "key": "software.verification.declared-checks-run",
+      "title": "High-risk checks a workflow runs",
+      "attribute": "The share of the paths the repository declares high-risk or core whose declared check a workflow runs",
+      "method": "objective", "scale": "ratio", "unit": "share", "direction": "up",
+      "formula": "Balance indicator software.verification.declared-checks-run, version 1",
+      "source": "balance:software.verification.declared-checks-run@1"
+    },
+    {
+      "key": "software.architecture.part-edges",
+      "title": "Edges between parts",
+      "attribute": "How many edges of imports join the parts of the code",
+      "method": "objective", "scale": "ratio", "unit": "edges", "direction": "none",
+      "formula": "Balance indicator software.architecture.part-edges, version 2",
+      "source": "balance:software.architecture.part-edges@2"
+    },
+    {
+      "key": "software.surface.entry-points",
+      "title": "Ways in",
+      "attribute": "How many ways in the package.json files of the repository declare, commands and exports",
+      "method": "objective", "scale": "ratio", "unit": "ways in", "direction": "none",
+      "formula": "Balance indicator software.surface.entry-points, version 1",
+      "source": "balance:software.surface.entry-points@1"
+    },
+    {
+      "key": "software.surface.listeners",
+      "title": "Listeners",
+      "attribute": "How many calls in the source files that were read start listening",
+      "method": "objective", "scale": "ratio", "unit": "listeners", "direction": "none",
+      "formula": "Balance indicator software.surface.listeners, version 1",
+      "source": "balance:software.surface.listeners@1"
+    },
+    {
+      "key": "software.surface.dependencies",
+      "title": "Declared dependencies",
+      "attribute": "How many packages from outside the repository its package.json files declare",
+      "method": "objective", "scale": "ratio", "unit": "packages", "direction": "none",
+      "formula": "Balance indicator software.surface.dependencies, version 1",
+      "source": "balance:software.surface.dependencies@1"
+    }
+  ],
+  "links": [
+    { "key": "l.boundaries-held", "type": "measures", "from": "software.architecture.boundaries-held", "to": "structure.boundaries" },
+    { "key": "l.boundary-coverage", "type": "measures", "from": "software.architecture.boundary-coverage", "to": "structure.boundaries" },
+    { "key": "l.import-cycles", "type": "measures", "from": "software.architecture.import-cycles", "to": "structure.acyclic" },
+    { "key": "l.part-cycles", "type": "measures", "from": "software.architecture.part-cycles", "to": "structure.acyclic" },
+    { "key": "l.hidden-coupling", "type": "measures", "from": "software.architecture.hidden-coupling", "to": "change.coupling" },
+    { "key": "l.boundaries-owned", "type": "measures", "from": "software.authority.boundaries-owned", "to": "governance.owned" },
+    { "key": "l.high-risk-bounded", "type": "measures", "from": "software.authority.high-risk-bounded", "to": "governance.bounded" },
+    { "key": "l.declared-checks-run", "type": "measures", "from": "software.verification.declared-checks-run", "to": "governance.bounded" },
+    {
+      "key": "h.governance-keeps-boundaries", "type": "hypothesis", "from": "governance.bounded", "to": "structure.boundaries", "sign": "+", "lag": "quarter",
+      "rationale": "An area whose authority is declared and whose check runs keeps its boundary: a crossing there is stopped before it merges. A bet, untested."
+    },
+    {
+      "key": "h.boundaries-show-coupling", "type": "hypothesis", "from": "structure.boundaries", "to": "change.coupling", "sign": "+", "lag": "quarter",
+      "rationale": "Code that keeps declared boundaries joins what changes together by an import a reader can see. A bet, untested."
+    }
+  ],
+  "criteria": [
+    { "measure": "software.architecture.boundaries-held", "rules": [{ "status": "met", "op": "ge", "value": 1 }, { "status": "watch", "op": "ge", "value": 0.95 }], "else": "missed" },
+    { "measure": "software.architecture.boundary-coverage", "rules": [{ "status": "met", "op": "ge", "value": 0.9 }, { "status": "watch", "op": "ge", "value": 0.7 }], "else": "missed" },
+    { "measure": "software.architecture.import-cycles", "rules": [{ "status": "met", "op": "ge", "value": 1 }, { "status": "watch", "op": "ge", "value": 0.95 }], "else": "missed" },
+    { "measure": "software.architecture.part-cycles", "rules": [{ "status": "met", "op": "ge", "value": 0.9 }, { "status": "watch", "op": "ge", "value": 0.75 }], "else": "missed" },
+    { "measure": "software.architecture.hidden-coupling", "rules": [{ "status": "met", "op": "ge", "value": 0.6 }, { "status": "watch", "op": "ge", "value": 0.4 }], "else": "missed" },
+    { "measure": "software.authority.boundaries-owned", "rules": [{ "status": "met", "op": "ge", "value": 1 }, { "status": "watch", "op": "ge", "value": 0.8 }], "else": "missed" },
+    { "measure": "software.authority.high-risk-bounded", "rules": [{ "status": "met", "op": "ge", "value": 0.8 }, { "status": "watch", "op": "ge", "value": 0.5 }], "else": "missed" },
+    { "measure": "software.verification.declared-checks-run", "rules": [{ "status": "met", "op": "ge", "value": 0.9 }, { "status": "watch", "op": "ge", "value": 0.6 }], "else": "missed" }
+  ]
+}

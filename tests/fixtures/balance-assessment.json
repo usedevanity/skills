@@ -1,0 +1,1032 @@
+{
+ "snapshot": {
+  "repository": "usedevanity/balance",
+  "commit": "cb11c6763468610ce8a37dde896b47005fd43b63"
+ },
+ "analyzer": {
+  "id": "syntax",
+  "version": "23"
+ },
+ "measurements": [
+  {
+   "indicator": "software.testing.tests-configured",
+   "version": 1,
+   "origin": "extracted",
+   "scope": {
+    "kind": "repository"
+   },
+   "status": "measured",
+   "value": true,
+   "counts": {
+    "configurations": 16,
+    "tests": 55
+   },
+   "omitted": 51,
+   "standards": [
+    {
+     "standard": "OpenSSF Best Practices Badge, passing level",
+     "url": "https://www.bestpractices.dev/en/criteria/0#0.test",
+     "clause": "The project MUST use at least one automated test suite that is publicly released as FLOSS",
+     "asks": true,
+     "read": "2026-12-06"
+    }
+   ]
+  },
+  {
+   "indicator": "software.architecture.boundaries-held",
+   "version": 2,
+   "origin": "claimed",
+   "scope": {
+    "kind": "repository"
+   },
+   "status": "measured",
+   "value": 1,
+   "counts": {
+    "boundaries": 9,
+    "held": 9,
+    "crossed": 0,
+    "unverifiable": 0,
+    "imports": 231,
+    "resolved": 171,
+    "crossing": 0,
+    "unread": 0
+   },
+   "omitted": 0
+  },
+  {
+   "indicator": "software.architecture.import-cycles",
+   "version": 7,
+   "origin": "extracted",
+   "scope": {
+    "kind": "component",
+    "id": "."
+   },
+   "status": "measured",
+   "value": 1,
+   "counts": {
+    "files": 1,
+    "cyclic": 0,
+    "unread": 0
+   },
+   "omitted": 0
+  },
+  {
+   "indicator": "software.architecture.import-cycles",
+   "version": 7,
+   "origin": "extracted",
+   "scope": {
+    "kind": "component",
+    "id": "packages/assessment"
+   },
+   "status": "measured",
+   "value": 1,
+   "counts": {
+    "files": 11,
+    "cyclic": 0,
+    "unread": 0
+   },
+   "omitted": 0
+  },
+  {
+   "indicator": "software.architecture.import-cycles",
+   "version": 7,
+   "origin": "extracted",
+   "scope": {
+    "kind": "component",
+    "id": "packages/cloudfront"
+   },
+   "status": "not_applicable",
+   "value": null,
+   "counts": {},
+   "reason": "No import was read in this component",
+   "omitted": 0
+  },
+  {
+   "indicator": "software.architecture.import-cycles",
+   "version": 7,
+   "origin": "extracted",
+   "scope": {
+    "kind": "component",
+    "id": "packages/iam"
+   },
+   "status": "not_applicable",
+   "value": null,
+   "counts": {},
+   "reason": "No import was read in this component",
+   "omitted": 0
+  },
+  {
+   "indicator": "software.architecture.import-cycles",
+   "version": 7,
+   "origin": "extracted",
+   "scope": {
+    "kind": "component",
+    "id": "packages/library"
+   },
+   "status": "measured",
+   "value": 1,
+   "counts": {
+    "files": 1,
+    "cyclic": 0,
+    "unread": 0
+   },
+   "omitted": 0
+  },
+  {
+   "indicator": "software.architecture.import-cycles",
+   "version": 7,
+   "origin": "extracted",
+   "scope": {
+    "kind": "component",
+    "id": "packages/plugin"
+   },
+   "status": "measured",
+   "value": 1,
+   "counts": {
+    "files": 1,
+    "cyclic": 0,
+    "unread": 0
+   },
+   "omitted": 0
+  },
+  {
+   "indicator": "software.architecture.import-cycles",
+   "version": 7,
+   "origin": "extracted",
+   "scope": {
+    "kind": "component",
+    "id": "packages/scientific"
+   },
+   "status": "measured",
+   "value": 1,
+   "counts": {
+    "files": 1,
+    "cyclic": 0,
+    "unread": 0
+   },
+   "omitted": 0
+  },
+  {
+   "indicator": "software.architecture.import-cycles",
+   "version": 7,
+   "origin": "extracted",
+   "scope": {
+    "kind": "component",
+    "id": "packages/server"
+   },
+   "status": "measured",
+   "value": 1,
+   "counts": {
+    "files": 25,
+    "cyclic": 0,
+    "unread": 0
+   },
+   "omitted": 0
+  },
+  {
+   "indicator": "software.architecture.import-cycles",
+   "version": 7,
+   "origin": "extracted",
+   "scope": {
+    "kind": "component",
+    "id": "packages/site"
+   },
+   "status": "measured",
+   "value": 1,
+   "counts": {
+    "files": 3,
+    "cyclic": 0,
+    "unread": 0
+   },
+   "omitted": 0
+  },
+  {
+   "indicator": "software.architecture.import-cycles",
+   "version": 7,
+   "origin": "extracted",
+   "scope": {
+    "kind": "component",
+    "id": "packages/software"
+   },
+   "status": "measured",
+   "value": 1,
+   "counts": {
+    "files": 16,
+    "cyclic": 0,
+    "unread": 0
+   },
+   "omitted": 0
+  },
+  {
+   "indicator": "software.architecture.import-cycles",
+   "version": 7,
+   "origin": "extracted",
+   "scope": {
+    "kind": "component",
+    "id": "packages/sources"
+   },
+   "status": "measured",
+   "value": 1,
+   "counts": {
+    "files": 2,
+    "cyclic": 0,
+    "unread": 0
+   },
+   "omitted": 0
+  },
+  {
+   "indicator": "software.architecture.import-cycles",
+   "version": 7,
+   "origin": "extracted",
+   "scope": {
+    "kind": "component",
+    "id": "packages/syntax"
+   },
+   "status": "measured",
+   "value": 1,
+   "counts": {
+    "files": 16,
+    "cyclic": 0,
+    "unread": 0
+   },
+   "omitted": 0
+  },
+  {
+   "indicator": "software.architecture.hidden-coupling",
+   "version": 2,
+   "origin": "extracted",
+   "scope": {
+    "kind": "repository"
+   },
+   "status": "measured",
+   "value": 0.48148148148148145,
+   "counts": {
+    "pairs": 27,
+    "joined": 13,
+    "unread": 0
+   },
+   "omitted": 0
+  },
+  {
+   "indicator": "software.architecture.part-edges",
+   "version": 2,
+   "origin": "extracted",
+   "scope": {
+    "kind": "repository"
+   },
+   "status": "measured",
+   "value": 21,
+   "counts": {
+    "parts": 24,
+    "edges": 21
+   },
+   "omitted": 1
+  },
+  {
+   "indicator": "software.architecture.part-cycles",
+   "version": 2,
+   "origin": "extracted",
+   "scope": {
+    "kind": "repository"
+   },
+   "status": "measured",
+   "value": 0.9166666666666666,
+   "counts": {
+    "parts": 24,
+    "cyclic": 2
+   },
+   "omitted": 0
+  },
+  {
+   "indicator": "software.surface.dependencies",
+   "version": 1,
+   "origin": "extracted",
+   "scope": {
+    "kind": "repository"
+   },
+   "status": "measured",
+   "value": 85,
+   "counts": {
+    "manifests": 12,
+    "dependencies": 85
+   },
+   "omitted": 65
+  },
+  {
+   "indicator": "software.surface.listeners",
+   "version": 1,
+   "origin": "extracted",
+   "scope": {
+    "kind": "repository"
+   },
+   "status": "measured",
+   "value": 1,
+   "counts": {
+    "listeners": 1,
+    "files": 1
+   },
+   "omitted": 0
+  },
+  {
+   "indicator": "software.surface.entry-points",
+   "version": 1,
+   "origin": "extracted",
+   "scope": {
+    "kind": "repository"
+   },
+   "status": "measured",
+   "value": 0,
+   "counts": {
+    "manifests": 12,
+    "commands": 0,
+    "exports": 0
+   },
+   "omitted": 0
+  },
+  {
+   "indicator": "software.architecture.boundary-coverage",
+   "version": 1,
+   "origin": "claimed",
+   "scope": {
+    "kind": "repository"
+   },
+   "status": "measured",
+   "value": 1,
+   "counts": {
+    "imports": 70,
+    "covered": 70,
+    "outside": 0,
+    "directories": 0
+   },
+   "omitted": 0
+  },
+  {
+   "indicator": "software.verification.declared-checks-run",
+   "version": 1,
+   "origin": "claimed",
+   "scope": {
+    "kind": "repository"
+   },
+   "status": "measured",
+   "value": 0.7777777777777778,
+   "counts": {
+    "paths": 9,
+    "run": 7,
+    "unrun": 0,
+    "unchecked": 2
+   },
+   "omitted": 0
+  },
+  {
+   "indicator": "software.verification.high-risk-attested",
+   "version": 1,
+   "origin": "attested",
+   "scope": {
+    "kind": "repository"
+   },
+   "status": "measured",
+   "value": 0,
+   "counts": {
+    "commits": 38,
+    "attested": 0,
+    "unattested": 38
+   },
+   "omitted": 18
+  },
+  {
+   "indicator": "software.verification.closures-run",
+   "version": 1,
+   "origin": "claimed",
+   "scope": {
+    "kind": "repository"
+   },
+   "status": "not_applicable",
+   "value": null,
+   "counts": {},
+   "reason": "No finding is recorded closed under .devanity/closed",
+   "omitted": 0
+  },
+  {
+   "indicator": "software.authority.decisions-codified",
+   "version": 1,
+   "origin": "claimed",
+   "scope": {
+    "kind": "repository"
+   },
+   "status": "measured",
+   "value": 1,
+   "counts": {
+    "answered": 2,
+    "codified": 2,
+    "missing": 0
+   },
+   "omitted": 0
+  },
+  {
+   "indicator": "software.authority.high-risk-bounded",
+   "version": 1,
+   "origin": "claimed",
+   "scope": {
+    "kind": "repository"
+   },
+   "status": "measured",
+   "value": 0.4444444444444444,
+   "counts": {
+    "paths": 9,
+    "bounded": 4,
+    "unbounded": 5
+   },
+   "omitted": 0
+  },
+  {
+   "indicator": "software.authority.boundaries-owned",
+   "version": 1,
+   "origin": "claimed",
+   "scope": {
+    "kind": "repository"
+   },
+   "status": "measured",
+   "value": 1,
+   "counts": {
+    "places": 9,
+    "owned": 9,
+    "unowned": 0
+   },
+   "omitted": 0
+  },
+  {
+   "indicator": "library.documentation.public-coverage",
+   "version": 1,
+   "origin": "extracted",
+   "scope": {
+    "kind": "component",
+    "id": "."
+   },
+   "status": "not_applicable",
+   "value": null,
+   "counts": {
+    "public": 0,
+    "documented": 0
+   },
+   "reason": "The component declares no public unit",
+   "omitted": 0,
+   "standards": [
+    {
+     "standard": "rOpenSci Packages: Development, Maintenance, and Peer Review",
+     "url": "https://devguide.ropensci.org/pkg_building.html#docs-general",
+     "clause": "All exported package functions should be fully documented with examples.",
+     "asks": 1,
+     "read": "2026-12-06"
+    }
+   ]
+  },
+  {
+   "indicator": "library.documentation.public-coverage",
+   "version": 1,
+   "origin": "extracted",
+   "scope": {
+    "kind": "component",
+    "id": "packages/assessment"
+   },
+   "status": "measured",
+   "value": 1,
+   "counts": {
+    "public": 26,
+    "documented": 26
+   },
+   "omitted": 0,
+   "standards": [
+    {
+     "standard": "rOpenSci Packages: Development, Maintenance, and Peer Review",
+     "url": "https://devguide.ropensci.org/pkg_building.html#docs-general",
+     "clause": "All exported package functions should be fully documented with examples.",
+     "asks": 1,
+     "read": "2026-12-06"
+    }
+   ]
+  },
+  {
+   "indicator": "library.documentation.public-coverage",
+   "version": 1,
+   "origin": "extracted",
+   "scope": {
+    "kind": "component",
+    "id": "packages/cloudfront"
+   },
+   "status": "not_applicable",
+   "value": null,
+   "counts": {
+    "public": 0,
+    "documented": 0
+   },
+   "reason": "The component declares no public unit",
+   "omitted": 0,
+   "standards": [
+    {
+     "standard": "rOpenSci Packages: Development, Maintenance, and Peer Review",
+     "url": "https://devguide.ropensci.org/pkg_building.html#docs-general",
+     "clause": "All exported package functions should be fully documented with examples.",
+     "asks": 1,
+     "read": "2026-12-06"
+    }
+   ]
+  },
+  {
+   "indicator": "library.documentation.public-coverage",
+   "version": 1,
+   "origin": "extracted",
+   "scope": {
+    "kind": "component",
+    "id": "packages/iam"
+   },
+   "status": "not_applicable",
+   "value": null,
+   "counts": {
+    "public": 0,
+    "documented": 0
+   },
+   "reason": "The component declares no public unit",
+   "omitted": 0,
+   "standards": [
+    {
+     "standard": "rOpenSci Packages: Development, Maintenance, and Peer Review",
+     "url": "https://devguide.ropensci.org/pkg_building.html#docs-general",
+     "clause": "All exported package functions should be fully documented with examples.",
+     "asks": 1,
+     "read": "2026-12-06"
+    }
+   ]
+  },
+  {
+   "indicator": "library.documentation.public-coverage",
+   "version": 1,
+   "origin": "extracted",
+   "scope": {
+    "kind": "component",
+    "id": "packages/library"
+   },
+   "status": "not_applicable",
+   "value": null,
+   "counts": {
+    "public": 0,
+    "documented": 0
+   },
+   "reason": "The component declares no public unit",
+   "omitted": 0,
+   "standards": [
+    {
+     "standard": "rOpenSci Packages: Development, Maintenance, and Peer Review",
+     "url": "https://devguide.ropensci.org/pkg_building.html#docs-general",
+     "clause": "All exported package functions should be fully documented with examples.",
+     "asks": 1,
+     "read": "2026-12-06"
+    }
+   ]
+  },
+  {
+   "indicator": "library.documentation.public-coverage",
+   "version": 1,
+   "origin": "extracted",
+   "scope": {
+    "kind": "component",
+    "id": "packages/plugin"
+   },
+   "status": "not_applicable",
+   "value": null,
+   "counts": {
+    "public": 0,
+    "documented": 0
+   },
+   "reason": "The component declares no public unit",
+   "omitted": 0,
+   "standards": [
+    {
+     "standard": "rOpenSci Packages: Development, Maintenance, and Peer Review",
+     "url": "https://devguide.ropensci.org/pkg_building.html#docs-general",
+     "clause": "All exported package functions should be fully documented with examples.",
+     "asks": 1,
+     "read": "2026-12-06"
+    }
+   ]
+  },
+  {
+   "indicator": "library.documentation.public-coverage",
+   "version": 1,
+   "origin": "extracted",
+   "scope": {
+    "kind": "component",
+    "id": "packages/scientific"
+   },
+   "status": "measured",
+   "value": 1,
+   "counts": {
+    "public": 1,
+    "documented": 1
+   },
+   "omitted": 0,
+   "standards": [
+    {
+     "standard": "rOpenSci Packages: Development, Maintenance, and Peer Review",
+     "url": "https://devguide.ropensci.org/pkg_building.html#docs-general",
+     "clause": "All exported package functions should be fully documented with examples.",
+     "asks": 1,
+     "read": "2026-12-06"
+    }
+   ]
+  },
+  {
+   "indicator": "library.documentation.public-coverage",
+   "version": 1,
+   "origin": "extracted",
+   "scope": {
+    "kind": "component",
+    "id": "packages/server"
+   },
+   "status": "measured",
+   "value": 1,
+   "counts": {
+    "public": 15,
+    "documented": 15
+   },
+   "omitted": 0,
+   "standards": [
+    {
+     "standard": "rOpenSci Packages: Development, Maintenance, and Peer Review",
+     "url": "https://devguide.ropensci.org/pkg_building.html#docs-general",
+     "clause": "All exported package functions should be fully documented with examples.",
+     "asks": 1,
+     "read": "2026-12-06"
+    }
+   ]
+  },
+  {
+   "indicator": "library.documentation.public-coverage",
+   "version": 1,
+   "origin": "extracted",
+   "scope": {
+    "kind": "component",
+    "id": "packages/site"
+   },
+   "status": "measured",
+   "value": 1,
+   "counts": {
+    "public": 2,
+    "documented": 2
+   },
+   "omitted": 0,
+   "standards": [
+    {
+     "standard": "rOpenSci Packages: Development, Maintenance, and Peer Review",
+     "url": "https://devguide.ropensci.org/pkg_building.html#docs-general",
+     "clause": "All exported package functions should be fully documented with examples.",
+     "asks": 1,
+     "read": "2026-12-06"
+    }
+   ]
+  },
+  {
+   "indicator": "library.documentation.public-coverage",
+   "version": 1,
+   "origin": "extracted",
+   "scope": {
+    "kind": "component",
+    "id": "packages/software"
+   },
+   "status": "measured",
+   "value": 1,
+   "counts": {
+    "public": 27,
+    "documented": 27
+   },
+   "omitted": 0,
+   "standards": [
+    {
+     "standard": "rOpenSci Packages: Development, Maintenance, and Peer Review",
+     "url": "https://devguide.ropensci.org/pkg_building.html#docs-general",
+     "clause": "All exported package functions should be fully documented with examples.",
+     "asks": 1,
+     "read": "2026-12-06"
+    }
+   ]
+  },
+  {
+   "indicator": "library.documentation.public-coverage",
+   "version": 1,
+   "origin": "extracted",
+   "scope": {
+    "kind": "component",
+    "id": "packages/sources"
+   },
+   "status": "measured",
+   "value": 1,
+   "counts": {
+    "public": 13,
+    "documented": 13
+   },
+   "omitted": 0,
+   "standards": [
+    {
+     "standard": "rOpenSci Packages: Development, Maintenance, and Peer Review",
+     "url": "https://devguide.ropensci.org/pkg_building.html#docs-general",
+     "clause": "All exported package functions should be fully documented with examples.",
+     "asks": 1,
+     "read": "2026-12-06"
+    }
+   ]
+  },
+  {
+   "indicator": "library.documentation.public-coverage",
+   "version": 1,
+   "origin": "extracted",
+   "scope": {
+    "kind": "component",
+    "id": "packages/syntax"
+   },
+   "status": "measured",
+   "value": 1,
+   "counts": {
+    "public": 27,
+    "documented": 27
+   },
+   "omitted": 0,
+   "standards": [
+    {
+     "standard": "rOpenSci Packages: Development, Maintenance, and Peer Review",
+     "url": "https://devguide.ropensci.org/pkg_building.html#docs-general",
+     "clause": "All exported package functions should be fully documented with examples.",
+     "asks": 1,
+     "read": "2026-12-06"
+    }
+   ]
+  },
+  {
+   "indicator": "library.documentation.parameters-exist",
+   "version": 2,
+   "origin": "claimed",
+   "scope": {
+    "kind": "component",
+    "id": "."
+   },
+   "status": "not_applicable",
+   "value": null,
+   "counts": {
+    "claims": 0,
+    "confirmed": 0,
+    "contradicted": 0,
+    "unverifiable": 0
+   },
+   "reason": "The documentation of the public interface names no parameter that a signature could confirm or contradict",
+   "omitted": 0
+  },
+  {
+   "indicator": "library.documentation.parameters-exist",
+   "version": 2,
+   "origin": "claimed",
+   "scope": {
+    "kind": "component",
+    "id": "packages/assessment"
+   },
+   "status": "not_applicable",
+   "value": null,
+   "counts": {
+    "claims": 0,
+    "confirmed": 0,
+    "contradicted": 0,
+    "unverifiable": 0
+   },
+   "reason": "The documentation of the public interface names no parameter that a signature could confirm or contradict",
+   "omitted": 0
+  },
+  {
+   "indicator": "library.documentation.parameters-exist",
+   "version": 2,
+   "origin": "claimed",
+   "scope": {
+    "kind": "component",
+    "id": "packages/cloudfront"
+   },
+   "status": "not_applicable",
+   "value": null,
+   "counts": {
+    "claims": 0,
+    "confirmed": 0,
+    "contradicted": 0,
+    "unverifiable": 0
+   },
+   "reason": "The documentation of the public interface names no parameter that a signature could confirm or contradict",
+   "omitted": 0
+  },
+  {
+   "indicator": "library.documentation.parameters-exist",
+   "version": 2,
+   "origin": "claimed",
+   "scope": {
+    "kind": "component",
+    "id": "packages/iam"
+   },
+   "status": "not_applicable",
+   "value": null,
+   "counts": {
+    "claims": 0,
+    "confirmed": 0,
+    "contradicted": 0,
+    "unverifiable": 0
+   },
+   "reason": "The documentation of the public interface names no parameter that a signature could confirm or contradict",
+   "omitted": 0
+  },
+  {
+   "indicator": "library.documentation.parameters-exist",
+   "version": 2,
+   "origin": "claimed",
+   "scope": {
+    "kind": "component",
+    "id": "packages/library"
+   },
+   "status": "not_applicable",
+   "value": null,
+   "counts": {
+    "claims": 0,
+    "confirmed": 0,
+    "contradicted": 0,
+    "unverifiable": 0
+   },
+   "reason": "The documentation of the public interface names no parameter that a signature could confirm or contradict",
+   "omitted": 0
+  },
+  {
+   "indicator": "library.documentation.parameters-exist",
+   "version": 2,
+   "origin": "claimed",
+   "scope": {
+    "kind": "component",
+    "id": "packages/plugin"
+   },
+   "status": "not_applicable",
+   "value": null,
+   "counts": {
+    "claims": 0,
+    "confirmed": 0,
+    "contradicted": 0,
+    "unverifiable": 0
+   },
+   "reason": "The documentation of the public interface names no parameter that a signature could confirm or contradict",
+   "omitted": 0
+  },
+  {
+   "indicator": "library.documentation.parameters-exist",
+   "version": 2,
+   "origin": "claimed",
+   "scope": {
+    "kind": "component",
+    "id": "packages/scientific"
+   },
+   "status": "not_applicable",
+   "value": null,
+   "counts": {
+    "claims": 0,
+    "confirmed": 0,
+    "contradicted": 0,
+    "unverifiable": 0
+   },
+   "reason": "The documentation of the public interface names no parameter that a signature could confirm or contradict",
+   "omitted": 0
+  },
+  {
+   "indicator": "library.documentation.parameters-exist",
+   "version": 2,
+   "origin": "claimed",
+   "scope": {
+    "kind": "component",
+    "id": "packages/server"
+   },
+   "status": "not_applicable",
+   "value": null,
+   "counts": {
+    "claims": 0,
+    "confirmed": 0,
+    "contradicted": 0,
+    "unverifiable": 0
+   },
+   "reason": "The documentation of the public interface names no parameter that a signature could confirm or contradict",
+   "omitted": 0
+  },
+  {
+   "indicator": "library.documentation.parameters-exist",
+   "version": 2,
+   "origin": "claimed",
+   "scope": {
+    "kind": "component",
+    "id": "packages/site"
+   },
+   "status": "not_applicable",
+   "value": null,
+   "counts": {
+    "claims": 0,
+    "confirmed": 0,
+    "contradicted": 0,
+    "unverifiable": 0
+   },
+   "reason": "The documentation of the public interface names no parameter that a signature could confirm or contradict",
+   "omitted": 0
+  },
+  {
+   "indicator": "library.documentation.parameters-exist",
+   "version": 2,
+   "origin": "claimed",
+   "scope": {
+    "kind": "component",
+    "id": "packages/software"
+   },
+   "status": "not_applicable",
+   "value": null,
+   "counts": {
+    "claims": 0,
+    "confirmed": 0,
+    "contradicted": 0,
+    "unverifiable": 0
+   },
+   "reason": "The documentation of the public interface names no parameter that a signature could confirm or contradict",
+   "omitted": 0
+  },
+  {
+   "indicator": "library.documentation.parameters-exist",
+   "version": 2,
+   "origin": "claimed",
+   "scope": {
+    "kind": "component",
+    "id": "packages/sources"
+   },
+   "status": "not_applicable",
+   "value": null,
+   "counts": {
+    "claims": 0,
+    "confirmed": 0,
+    "contradicted": 0,
+    "unverifiable": 0
+   },
+   "reason": "The documentation of the public interface names no parameter that a signature could confirm or contradict",
+   "omitted": 0
+  },
+  {
+   "indicator": "library.documentation.parameters-exist",
+   "version": 2,
+   "origin": "claimed",
+   "scope": {
+    "kind": "component",
+    "id": "packages/syntax"
+   },
+   "status": "not_applicable",
+   "value": null,
+   "counts": {
+    "claims": 0,
+    "confirmed": 0,
+    "contradicted": 0,
+    "unverifiable": 0
+   },
+   "reason": "The documentation of the public interface names no parameter that a signature could confirm or contradict",
+   "omitted": 0
+  },
+  {
+   "indicator": "plugin.packaging.installable-skills",
+   "version": 1,
+   "origin": "extracted",
+   "scope": {
+    "kind": "repository"
+   },
+   "status": "measured",
+   "value": 1,
+   "counts": {
+    "skills": 3,
+    "installable": 3,
+    "plugins": 1
+   },
+   "omitted": 0
+  },
+  {
+   "indicator": "plugin.packaging.skill-names",
+   "version": 1,
+   "origin": "claimed",
+   "scope": {
+    "kind": "repository"
+   },
+   "status": "measured",
+   "value": 1,
+   "counts": {
+    "names": 3,
+    "confirmed": 3,
+    "contradicted": 0
+   },
+   "omitted": 0,
+   "standards": [
+    {
+     "standard": "Agent Skills specification",
+     "url": "https://agentskills.io/specification",
+     "clause": "Must match the parent directory name",
+     "asks": 1,
+     "read": "2026-12-06"
+    }
+   ]
+  }
+ ]
+}
