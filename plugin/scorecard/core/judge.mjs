@@ -59,13 +59,16 @@ export function evaluate(s, subject, measureKey, periodText) {
   // A period is read by the measure as it stood when the period began, as it is by the criterion:
   // re-versioning a measure mid-period never changes how that period reads.
   const measure = versionBefore(s, measureKey, period(periodText).start.toISOString());
-  const lost = criterion && measure && criterion.rules.flatMap((r) => (r.op === 'in' ? r.value : [r.value])).find((v) => misfit(measure, v));
-  const unread = criterion && measure && rulesMisfit(measure, criterion.rules);
-  const unfit = !criterion ? null : !measure ? `${measureKey} was defined after ${periodText} began` : lost !== undefined ? `criterion ${criterion.id} names ${lost}, which ${measureKey} no longer has` : unread ? `criterion ${criterion.id} cannot read ${measureKey} as it stood when ${periodText} began: ${unread}` : null;
-  const results = [];
   // What a measure means, as against how it is titled or described.
   const MEANING = ['method', 'scale', 'unit', 'direction', 'levels', 'formula', 'source'];
   const sameMeaning = (a, b) => MEANING.every((f) => JSON.stringify(a?.[f]) === JSON.stringify(b?.[f]));
+  // A bar is read in the meaning it was fixed for: a bar in minutes never judges hours.
+  const fixedFor = criterion && s.defs.get(measureKey)?.versions.filter((v) => v.id < criterion.id).at(-1);
+  const drifted = criterion && measure && fixedFor && !sameMeaning(fixedFor, measure);
+  const lost = criterion && measure && criterion.rules.flatMap((r) => (r.op === 'in' ? r.value : [r.value])).find((v) => misfit(measure, v));
+  const unread = criterion && measure && rulesMisfit(measure, criterion.rules);
+  const unfit = !criterion ? null : !measure ? `${measureKey} was defined after ${periodText} began` : lost !== undefined ? `criterion ${criterion.id} names ${lost}, which ${measureKey} no longer has` : unread ? `criterion ${criterion.id} cannot read ${measureKey} as it stood when ${periodText} began: ${unread}` : drifted ? `criterion ${criterion.id} was fixed for ${measureKey} before it changed its meaning; a person fixes the bar again` : null;
+  const results = [];
   for (const [instance, { item, observation }] of [...latest].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
     const r = {
       ...(instance ? { instance } : {}),
