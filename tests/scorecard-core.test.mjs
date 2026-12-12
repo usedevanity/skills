@@ -1,0 +1,343 @@
+// FASE-D D1: the core of Devanity is a registry of scorecards. Each test is a scenario of
+// docs/evolution/FASE-D.md §2 (S1–S8) or the report's T2, written as what a person or an agent sees.
+import { test, describe, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import {
+  openRegistry, readScorecard, series, history, list, verify, load, loadAt, floor, period, validate, digestOf, RegistryError, ReadError, fold,
+} from '../plugin/scorecard/core/index.mjs';
+
+const ana = { kind: 'human', id: 'ana' };
+const bia = { kind: 'human', id: 'bia' };
+const bot = { kind: 'agent', id: 'claude-code' };
+const ci = { kind: 'tool', id: 'ci' };
+
+let temp;
+before(() => { temp = mkdtempSync(join(tmpdir(), 'devanity-scorecard-')); });
+after(() => { rmSync(temp, { recursive: true, force: true }); });
+let n = 0;
+const fresh = () => join(temp, `r${++n}`);
+const day = (d, h = 12) => new Date(`${d}T${String(h).padStart(2, '0')}:00:00.000Z`);
+
+// A clinic's scorecard: one perspective, one objective, one measure.
+function clinic(reg = openRegistry(fresh())) {
+  reg.write({ kind: 'subject', key: 'clinic', name: 'The clinic', operators: ['human:bia'] }, ana, day('2026-01-01', 1));
+  reg.write({ kind: 'scorecard', key: 'clinic.card', subject: 'clinic', title: 'Clinic 2026', cadence: 'month' }, ana, day('2026-01-01', 2));
+  reg.write({ kind: 'element', key: 'p.patients', scorecard: 'clinic.card', type: 'perspective', title: 'Patients' }, ana, day('2026-01-01', 3));
+  reg.write({ kind: 'element', key: 'o.wait', scorecard: 'clinic.card', type: 'objective', title: 'Patients wait little', parent: 'p.patients' }, ana, day('2026-01-01', 4));
+  reg.write({ kind: 'measure', key: 'm.wait', title: 'Median wait', method: 'objective', scale: 'ratio', unit: 'min', direction: 'down' }, ana, day('2026-01-01', 5));
+  reg.write({ kind: 'link', key: 'l.wait', type: 'measures', from: 'm.wait', to: 'o.wait' }, ana, day('2026-01-01', 6));
+  return reg;
+}
+const waitCriterion = (reg, by = ana, when = day('2026-01-01', 7), bar = 30) => reg.write({
+  kind: 'criterion', key: 'c.wait', subject: 'clinic', measure: 'm.wait',
+  rules: [{ status: 'met', op: 'le', value: bar }, { status: 'watch', op: 'le', value: bar * 1.5 }], else: 'missed',
+}, by, when);
+const observe = (reg, periodText, value, when, by = ci, extra = {}) => reg.write({
+  kind: 'observation', subject: 'clinic', period: periodText, activity: { name: 'queue-export', version: '1' }, origin: 'extracted',
+  items: [{ measure: 'm.wait', ...(value === null ? { missing: 'the queue system keeps no arrival time' } : { value }) }], ...extra,
+}, by, when);
+const statusOf = (reg, periodText, asOf) => readScorecard(reg.state(asOf), 'clinic.card', { period: periodText }).perspectives[0].children[0].measures[0].results[0];
+
+describe('S1: whoever is measured never sets the bar', () => {
+  test('an agent cannot define; it proposes, and the proposal waits for a person', () => {
+    const reg = clinic();
+    assert.throws(() => waitCriterion(reg, bot), (e) => e instanceof RegistryError && /only a person defines a criterion; an agent proposes it/.test(e.message));
+    const p = reg.write({ kind: 'proposal', proposes: { kind: 'criterion', key: 'c.wait', subject: 'clinic', measure: 'm.wait', rules: [{ status: 'met', op: 'le', value: 90 }], else: 'missed' }, rationale: 'a bar I can meet' }, bot, day('2026-01-02'));
+    const read = readScorecard(reg.state(), 'clinic.card', { period: '2026-02' });
+    assert.deepEqual(read.proposals.map((x) => x.id), [p.id]);
+    const accepted = reg.write({ kind: 'criterion', key: 'c.wait', subject: 'clinic', measure: 'm.wait', rules: [{ status: 'met', op: 'le', value: 30 }], else: 'missed', accepts: p.id }, ana, day('2026-01-03'));
+    assert.equal(accepted.supersedes, null);
+    assert.deepEqual(readScorecard(reg.state(), 'clinic.card', { period: '2026-02' }).proposals, []);
+    assert.throws(() => reg.write({ kind: 'criterion', key: 'c.wait', subject: 'clinic', measure: 'm.wait', rules: [{ status: 'met', op: 'le', value: 31 }], else: 'missed', accepts: p.id }, ana, day('2026-01-04')), /already accepted/);
+  });
+
+  test('a person who operates the subject cannot fix its criterion either', () => {
+    const reg = clinic();
+    assert.throws(() => waitCriterion(reg, bia), /human:bia operates clinic, and whoever is measured never sets the bar/);
+    assert.doesNotThrow(() => waitCriterion(reg, ana));
+  });
+
+  test('an agent observes, never attests, never judges, never reviews', () => {
+    const reg = clinic();
+    assert.doesNotThrow(() => observe(reg, '2026-02', 20, day('2026-03-01'), bot, { origin: 'claimed' }));
+    assert.throws(() => observe(reg, '2026-02', 20, day('2026-03-02'), bot, { origin: 'attested' }), /an agent never attests/);
+    assert.throws(() => reg.write({ kind: 'judgment', subject: 'clinic', measure: 'm.wait', period: '2026-02', status: 'met', reason: 'looks fine' }, bot, day('2026-03-03')), /only a person judges/);
+    assert.throws(() => reg.write({ kind: 'review', scorecard: 'clinic.card', held: '2026-03-03', periods: ['2026-02'], decisions: [] }, bot, day('2026-03-03')), /only people hold a review/);
+  });
+
+  test('a record written by hand around the writer is never counted', () => {
+    const reg = clinic();
+    const forged = { schema: 'devanity.scorecard/1', kind: 'criterion', key: 'c.wait', supersedes: null, subject: 'clinic', measure: 'm.wait', rules: [{ status: 'met', op: 'le', value: 999 }], else: 'met', at: '2026-01-05T00:00:00.000Z', by: bot };
+    forged.id = '20260105T000000000Z-0badf00d';
+    forged.digest = digestOf(forged);
+    const path = join(reg.dir, 'records', '2026', '01', `${forged.id}.json`);
+    writeFileSync(path, JSON.stringify(forged));
+    observe(reg, '2026-02', 500, day('2026-03-01'));
+    const s = reg.state();
+    assert.equal(readScorecard(s, 'clinic.card', { period: '2026-02' }).perspectives[0].children[0].measures[0].results[0].status, 'unjudged');
+    assert.deepEqual(verify(reg.load().records).map((p) => p.split(':')[0]), [forged.id]);
+    assert.match(verify(reg.load().records)[0], /only a person defines a criterion/);
+  });
+});
+
+describe('S2 and T2: the past does not change in silence', () => {
+  test('renaming an objective and changing a criterion leave every past period as it read', () => {
+    const reg = clinic();
+    waitCriterion(reg);
+    observe(reg, '2026-02', 40, day('2026-03-01'));
+    const then = readScorecard(reg.state(), 'clinic.card', { period: '2026-02' });
+    assert.equal(then.perspectives[0].children[0].measures[0].results[0].status, 'watch');
+    const asOf = '2026-03-01T23:59:59.999Z';
+    reg.write({ kind: 'element', key: 'o.wait', scorecard: 'clinic.card', type: 'objective', title: 'Nobody waits', parent: 'p.patients' }, ana, day('2026-03-10'));
+    waitCriterion(reg, ana, day('2026-03-10', 13), 60);
+    const now = readScorecard(reg.state(), 'clinic.card', { period: '2026-02' });
+    assert.equal(now.perspectives[0].children[0].measures[0].results[0].status, 'watch', 'February keeps the bar fixed before February began');
+    assert.equal(now.perspectives[0].children[0].title, 'Nobody waits');
+    const asItWas = readScorecard(reg.state(asOf), 'clinic.card', { period: '2026-02' });
+    assert.deepEqual(asItWas, { ...then, asOf });
+    observe(reg, '2026-04', 40, day('2026-05-01'));
+    assert.equal(statusOf(reg, '2026-04').status, 'met', 'April is judged by the bar fixed in March');
+    assert.equal(history(reg.state(), 'c.wait').versions.length, 2);
+  });
+
+  test('a version names the one it supersedes, and a stale one is refused', () => {
+    const reg = clinic();
+    const first = waitCriterion(reg);
+    waitCriterion(reg, ana, day('2026-01-08'), 25);
+    assert.throws(() => reg.write({ kind: 'criterion', key: 'c.wait', supersedes: first.id, subject: 'clinic', measure: 'm.wait', rules: [{ status: 'met', op: 'le', value: 1 }], else: 'missed' }, ana, day('2026-01-09')), /supersedes must name .* the version of c.wait in force/);
+    assert.throws(() => reg.write({ kind: 'measure', key: 'c.wait', title: 'x', method: 'objective', scale: 'ratio' }, ana, day('2026-01-09')), /key c.wait names a criterion/);
+  });
+
+  test('a retired key stays retired and is never reused', () => {
+    const reg = clinic();
+    reg.write({ kind: 'link', key: 'l.wait', type: 'measures', from: 'm.wait', to: 'o.wait', retired: true }, ana, day('2026-01-09'));
+    assert.throws(() => reg.write({ kind: 'link', key: 'l.wait', type: 'measures', from: 'm.wait', to: 'o.wait' }, ana, day('2026-01-10')), /retired, and a key is never reused/);
+    assert.equal(readScorecard(reg.state(), 'clinic.card', { period: '2026-02' }).perspectives[0].children[0].measures, undefined);
+  });
+});
+
+describe('S3: a bar fixed during a period never judges it', () => {
+  test('the period stays unjudged and says why; the next one is judged', () => {
+    const reg = clinic();
+    waitCriterion(reg, ana, day('2026-03-15'));
+    observe(reg, '2026-03', 10, day('2026-03-20'));
+    const march = statusOf(reg, '2026-03');
+    assert.equal(march.status, 'unjudged');
+    assert.match(march.note, /was fixed after 2026-03 began, so it judges only the periods after it/);
+    observe(reg, '2026-04', 10, day('2026-05-01'));
+    assert.equal(statusOf(reg, '2026-04').status, 'met');
+  });
+
+  test('a record never lands in the past of the registry', () => {
+    const reg = clinic();
+    assert.throws(() => waitCriterion(reg, ana, day('2025-12-01')), /a record never lands in the past/);
+  });
+});
+
+describe('S4: the default view is a distribution, worst first', () => {
+  test('one missed among met is in plain sight, and only the floor gives one verdict', () => {
+    const reg = clinic();
+    reg.write({ kind: 'measure', key: 'm.falls', title: 'Falls per 1000 days', method: 'objective', scale: 'ratio', direction: 'down' }, ana, day('2026-01-01', 8));
+    reg.write({ kind: 'link', key: 'l.falls', type: 'measures', from: 'm.falls', to: 'o.wait' }, ana, day('2026-01-01', 9));
+    reg.write({ kind: 'criterion', key: 'c.falls', subject: 'clinic', measure: 'm.falls', rules: [{ status: 'met', op: 'lt', value: 1 }], else: 'missed' }, ana, day('2026-01-01', 10));
+    waitCriterion(reg, ana, day('2026-01-01', 11));
+    reg.write({ kind: 'observation', subject: 'clinic', period: '2026-02', activity: { name: 'wards' }, origin: 'extracted', items: [
+      { measure: 'm.falls', instance: 'ward-a', value: 0.2 }, { measure: 'm.falls', instance: 'ward-b', value: 0.4 }, { measure: 'm.falls', instance: 'ward-c', value: 3 },
+      { measure: 'm.wait', value: 10 },
+    ] }, ci, day('2026-03-01'));
+    const read = readScorecard(reg.state(), 'clinic.card', { period: '2026-02' });
+    assert.equal(read.distribution.met, 3);
+    assert.equal(read.distribution.missed, 1);
+    assert.deepEqual(read.worst.map((w) => [w.measure, w.instance, w.status]), [['m.falls', 'ward-c', 'missed']]);
+    assert.equal('score' in read, false);
+    assert.equal(floor(read.distribution), 'missed');
+  });
+
+  test('a person judges beside the rule, never over it', () => {
+    const reg = clinic();
+    waitCriterion(reg);
+    observe(reg, '2026-02', 100, day('2026-03-01'));
+    reg.write({ kind: 'judgment', subject: 'clinic', measure: 'm.wait', period: '2026-02', status: 'watch', reason: 'the strike week skews the median' }, ana, day('2026-03-02'));
+    const r = statusOf(reg, '2026-02');
+    assert.equal(r.status, 'watch');
+    assert.equal(r.source, 'judgment');
+    assert.equal(r.rule, 'missed');
+  });
+});
+
+describe('S5: what cannot be measured is never a failure', () => {
+  test('a missing observation names what is missing; an absent one says so', () => {
+    const reg = clinic();
+    waitCriterion(reg);
+    observe(reg, '2026-02', null, day('2026-03-01'));
+    const r = statusOf(reg, '2026-02');
+    assert.equal(r.status, 'not-measurable');
+    assert.equal(r.missing, 'the queue system keeps no arrival time');
+    assert.equal(statusOf(reg, '2026-05').status, 'absent');
+    assert.equal(floor(readScorecard(reg.state(), 'clinic.card', { period: '2026-02' }).distribution), 'unjudged');
+  });
+});
+
+describe('S6 and S7: concurrent writers and an append-only history', () => {
+  const git = (cwd, ...a) => {
+    const r = spawnSync('git', a, { cwd, encoding: 'utf8' });
+    if (r.status !== 0) throw new Error(r.stderr);
+    return r.stdout;
+  };
+  const commit = (cwd, m) => { git(cwd, 'add', '-A'); git(cwd, '-c', 'user.email=a@b', '-c', 'user.name=a', 'commit', '-qm', m); };
+
+  test('two branches that version the same key merge cleanly and verify names the fork', () => {
+    const repo = fresh();
+    mkdirSync(repo);
+    git(repo, 'init', '-q', '-b', 'main');
+    const dir = join(repo, '.devanity', 'registry');
+    const reg = clinic(openRegistry(dir));
+    waitCriterion(reg);
+    commit(repo, 'base');
+    git(repo, 'checkout', '-qb', 'one');
+    waitCriterion(reg, ana, day('2026-02-01'), 20);
+    commit(repo, 'one');
+    git(repo, 'checkout', '-q', 'main');
+    git(repo, 'checkout', '-qb', 'two');
+    waitCriterion(reg, ana, day('2026-02-02'), 40);
+    commit(repo, 'two');
+    git(repo, 'merge', '-q', '--no-edit', 'one');
+    const problems = verify(load(dir).records, { base: loadAt(dir, 'main').records });
+    assert.equal(problems.length, 1);
+    assert.match(problems[0], /not admitted: supersedes must name .* the version of c.wait in force/);
+  });
+
+  test('a record changed or removed after the base, or written into its past, is refused', () => {
+    const repo = fresh();
+    mkdirSync(repo);
+    git(repo, 'init', '-q', '-b', 'main');
+    const dir = join(repo, 'reg');
+    const reg = clinic(openRegistry(dir));
+    const c = waitCriterion(reg);
+    commit(repo, 'base');
+    assert.deepEqual(verify(load(dir).records, { base: loadAt(dir, 'main').records }), []);
+    const path = join(dir, 'records', '2026', '01', `${c.id}.json`);
+    const changed = JSON.parse(readFileSync(path, 'utf8'));
+    changed.rules[0].value = 300;
+    writeFileSync(path, JSON.stringify(changed));
+    assert.match(verify(load(dir).records, { base: loadAt(dir, 'main').records }).join('\n'), /digest: does not match the content/);
+    assert.match(verify(load(dir).records, { base: loadAt(dir, 'main').records }).join('\n'), /changed after it was written/);
+    rmSync(path);
+    assert.match(verify(load(dir).records, { base: loadAt(dir, 'main').records }).join('\n'), /removed, and a registry only grows/);
+    assert.throws(() => loadAt(dir, 'nope'), /nope is not a commit/);
+  });
+
+  test('a file that is not a record where it lives is named', () => {
+    const dir = fresh();
+    const reg = clinic(openRegistry(dir));
+    const anyRecord = reg.load().records[0];
+    writeFileSync(join(dir, 'records', '2026', '01', 'stray.json'), JSON.stringify(anyRecord));
+    writeFileSync(join(dir, 'records', '2026', '01', 'broken.json'), '{');
+    const { problems } = load(dir);
+    assert.equal(problems.length, 2);
+    assert.match(problems.join('\n'), /broken.json: not JSON/);
+    assert.match(problems.join('\n'), /stray.json: a record lives at/);
+  });
+});
+
+describe('S8: nothing individual fits in a value', () => {
+  test('a value is a number, a boolean or a declared level; a structure is refused', () => {
+    const reg = clinic();
+    assert.throws(() => observe(reg, '2026-02', { patient: 'x', wait: 10 }, day('2026-03-01')), /must be a number, a boolean or a short string/);
+    assert.throws(() => observe(reg, '2026-02', 'ten minutes', day('2026-03-01')), /m.wait takes a number/);
+    waitCriterion(reg);
+    reg.write({ kind: 'measure', key: 'm.triage', title: 'Triage protocol', method: 'subjective', scale: 'ordinal', levels: ['absent', 'partial', 'full'] }, ana, day('2026-01-02'));
+    reg.write({ kind: 'link', key: 'l.triage', type: 'measures', from: 'm.triage', to: 'o.wait' }, ana, day('2026-01-02', 13));
+    reg.write({ kind: 'criterion', key: 'c.triage', subject: 'clinic', measure: 'm.triage', rules: [{ status: 'met', op: 'ge', value: 'full' }, { status: 'watch', op: 'eq', value: 'partial' }], else: 'missed' }, ana, day('2026-01-02', 14));
+    assert.throws(() => reg.write({ kind: 'criterion', key: 'c.triage2', subject: 'clinic', measure: 'm.wait', rules: [{ status: 'met', op: 'le', value: 1 }], else: 'missed' }, ana, day('2026-01-02', 15)), /criterion c.wait|already judges/);
+    reg.write({ kind: 'observation', subject: 'clinic', period: '2026-02', activity: { name: 'audit' }, origin: 'judged', items: [{ measure: 'm.triage', value: 'partial' }] }, ana, day('2026-03-01'));
+    assert.throws(() => reg.write({ kind: 'observation', subject: 'clinic', period: '2026-02', activity: { name: 'audit' }, origin: 'judged', items: [{ measure: 'm.triage', value: 'none' }] }, ana, day('2026-03-02')), /takes one of its levels/);
+    const triage = readScorecard(reg.state(), 'clinic.card', { period: '2026-02' }).perspectives[0].children[0].measures.find((m) => m.key === 'm.triage');
+    assert.equal(triage.results[0].status, 'watch');
+  });
+});
+
+describe('the record grammar', () => {
+  test('periods name half-open UTC intervals and nothing else', () => {
+    assert.equal(period('2026-Q4').start.toISOString(), '2026-10-01T00:00:00.000Z');
+    assert.equal(period('2026-W01').start.toISOString(), '2025-12-29T00:00:00.000Z');
+    assert.equal(period('2027-W53'), null);
+    assert.equal(period('2026-W53').end.toISOString(), '2027-01-04T00:00:00.000Z');
+    assert.equal(period('2026-W00'), null);
+    assert.equal(period('2026-02-29'), null);
+    assert.equal(period('2026-13'), null);
+    assert.equal(period('2026').end.toISOString(), '2027-01-01T00:00:00.000Z');
+    assert.equal(period('2026-12-31').end.toISOString(), '2027-01-01T00:00:00.000Z');
+    assert.equal(period('soon'), null);
+  });
+
+  test('a malformed draft is refused with every reason, in its own terms', () => {
+    const reg = clinic();
+    const e = (() => { try { reg.write({ kind: 'measure', key: 'Bad Key', method: 'guess', scale: 'ordinal', extra: 1 }, ana, day('2026-02-01')); } catch (x) { return x; } })();
+    assert.ok(e instanceof RegistryError);
+    for (const why of ['key: must be a key', 'title: is required', 'method: must be one of', 'levels: is required for an ordinal scale', 'extra: is not a field']) assert.match(e.message, new RegExp(why));
+    assert.throws(() => reg.write({ kind: 'subject', key: 'x', name: 'x', id: 'mine' }, ana, day('2026-02-01')), /written by the registry/);
+    assert.throws(() => reg.write({ kind: 'subject', key: 'x', name: 'x' }, { kind: 'robot', id: 'r' }, day('2026-02-01')), /by: must be a principal/);
+    assert.throws(() => reg.write({ kind: 'link', key: 'l.h', type: 'hypothesis', from: 'm.wait', to: 'o.wait', sign: '+', rationale: 'x', status: 'supported' }, ana, day('2026-02-01')), /status: must be one of declared/);
+    assert.throws(() => reg.write({ kind: 'link', key: 'l.bad', type: 'measures', from: 'o.wait', to: 'm.wait' }, ana, day('2026-02-01')), /a measures link runs from a measure to an objective/);
+    assert.deepEqual(validate([]), ['the record must be an object']);
+    assert.match(validate({ schema: 'x', kind: 'nope' }).join(), /kind: must be one of/);
+  });
+
+  test('an element keeps to its scorecard and a tree never loops', () => {
+    const reg = clinic();
+    reg.write({ kind: 'subject', key: 'other', name: 'Other' }, ana, day('2026-02-01'));
+    reg.write({ kind: 'scorecard', key: 'other.card', subject: 'other', title: 'Other' }, ana, day('2026-02-01', 13));
+    assert.throws(() => reg.write({ kind: 'element', key: 'o.x', scorecard: 'other.card', type: 'objective', title: 'x', parent: 'p.patients' }, ana, day('2026-02-02')), /parent p.patients is not a live element of other.card/);
+    assert.throws(() => reg.write({ kind: 'element', key: 'p.patients', scorecard: 'clinic.card', type: 'perspective', title: 'Patients', parent: 'o.wait' }, ana, day('2026-02-02')), /its own ancestor/);
+    assert.throws(() => reg.write({ kind: 'subject', key: 'clinic', name: 'The clinic', parent: 'clinic' }, ana, day('2026-02-02')), /its own ancestor/);
+  });
+});
+
+describe('hypotheses move only in a review', () => {
+  test('a declared arrow is read as declared until a review supports or refutes it', () => {
+    const reg = clinic();
+    reg.write({ kind: 'element', key: 'o.staff', scorecard: 'clinic.card', type: 'objective', title: 'Staff is enough', parent: 'p.patients' }, ana, day('2026-01-02'));
+    reg.write({ kind: 'element', key: 'i.hire', scorecard: 'clinic.card', type: 'initiative', title: 'Hire two nurses', owner: 'bia' }, ana, day('2026-01-02', 13));
+    reg.write({ kind: 'link', key: 'l.hire', type: 'supports', from: 'i.hire', to: 'o.staff' }, ana, day('2026-01-02', 14));
+    reg.write({ kind: 'link', key: 'h.staff-wait', type: 'hypothesis', from: 'o.staff', to: 'o.wait', sign: '+', lag: 'quarter', rationale: 'more staff, shorter waits' }, ana, day('2026-01-02', 15));
+    let read = readScorecard(reg.state(), 'clinic.card', { period: '2026-02' });
+    assert.deepEqual(read.hypotheses.map((h) => [h.key, h.status]), [['h.staff-wait', 'declared']]);
+    assert.deepEqual(read.perspectives[0].children.find((c) => c.key === 'o.staff').initiatives, [{ key: 'i.hire', title: 'Hire two nurses', owner: 'bia' }]);
+    const p = reg.write({ kind: 'proposal', proposes: { kind: 'measure', key: 'm.staff', title: 'Nurses per shift', method: 'objective', scale: 'ratio' }, rationale: 'the objective has no measure' }, bot, day('2026-04-01'));
+    reg.write({ kind: 'review', scorecard: 'clinic.card', held: '2026-04-02', periods: ['2026-Q1'], participants: ['ana', 'bia'],
+      hypotheses: [{ link: 'h.staff-wait', status: 'refuted', evidence: 'waits rose while staff grew, Q1' }],
+      decisions: [{ action: 'decline', text: 'staff is counted elsewhere', refs: [p.id] }, { action: 'reaffirm', text: 'keep the wait bar', refs: ['c.wait'] }] }, ana, day('2026-04-02'));
+    read = readScorecard(reg.state(), 'clinic.card', { period: '2026-02' });
+    assert.deepEqual(read.hypotheses.map((h) => [h.key, h.status, h.evidence]), [['h.staff-wait', 'refuted', 'waits rose while staff grew, Q1']]);
+    assert.deepEqual(read.proposals, []);
+    assert.equal(readScorecard(reg.state('2026-04-01T23:00:00.000Z'), 'clinic.card', { period: '2026-02' }).hypotheses[0].status, 'declared');
+    assert.throws(() => reg.write({ kind: 'review', scorecard: 'clinic.card', held: '2026-04-03', periods: ['2026-Q1'], hypotheses: [{ link: 'l.hire', status: 'supported', evidence: 'x' }], decisions: [] }, ana, day('2026-04-03')), /not a live hypothesis/);
+  });
+});
+
+describe('reading', () => {
+  test('a series runs oldest first, and lists filter by what records name', () => {
+    const reg = clinic();
+    waitCriterion(reg);
+    observe(reg, '2026-03', 20, day('2026-04-01'));
+    observe(reg, '2026-02', 50, day('2026-04-02'));
+    assert.deepEqual(series(reg.state(), 'clinic', 'm.wait').map((p) => [p.period, p.results[0].status]), [['2026-02', 'missed'], ['2026-03', 'met']]);
+    assert.equal(list(reg.state(), { kind: 'observation', measure: 'm.wait' }).length, 2);
+    assert.equal(list(reg.state(), { scorecard: 'clinic.card' }).length, 3);
+    assert.throws(() => readScorecard(reg.state(), 'nope', { period: '2026-02' }), ReadError);
+    assert.throws(() => readScorecard(reg.state(), 'clinic.card', { period: 'Feb' }), /is not a period/);
+    assert.throws(() => series(reg.state(), 'clinic', 'nope'), ReadError);
+    assert.throws(() => history(reg.state(), 'nope'), ReadError);
+  });
+
+  test('an empty registry reads as empty', () => {
+    const s = openRegistry(fresh()).state();
+    assert.equal(s.defs.size, 0);
+    assert.equal(fold([]).rejected.length, 0);
+  });
+});

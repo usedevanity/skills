@@ -37,8 +37,10 @@ Every mode reads and writes the same objects: [`vocabulary.md`](plugin/skills/de
 ```text
 plugin/              the installable unit, and all the marketplace ships:
   skills/devanity/   the skill: SKILL.md (kernel), modes/ (one file per mode; lead.md is the route `/devanity [goal]` reads), reference/
+  skills/scorecard/  the registry's skill: how an agent reads, observes and proposes without writing the bar
   agents/            worker (evidence) and verifier (independent proof)
   hooks/             kernel injection, commands, guard, proof oracle, ledger
+  scorecard/         the registry of scorecards, the core: core/ (records, state, verdicts, authority), providers/ (Balance), packs/ (patterns as data), cli.mjs
   scripts/           the reference CI job, and the computations the modes run (hotspots, calibrate, surfaces)
   templates/         the workflow a consumer copies (init proposes it)
   .claude-plugin/    the plugin manifest; LICENCE, a copy of the root one

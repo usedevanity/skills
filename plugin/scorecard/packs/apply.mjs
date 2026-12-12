@@ -1,0 +1,48 @@
+// A pack is a scorecard pattern as data. Applying it writes through the registry like any other
+// writer: a person defines, an agent or a tool proposes. Criteria are a separate act: a pack only
+// suggests them, and they are written only when asked for.
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+export class PackError extends Error {}
+
+/** A pack by name (one shipped beside this file) or by path. */
+export function readPack(nameOrPath, shipped) {
+  const path = existsSync(nameOrPath) ? nameOrPath : join(shipped, `${nameOrPath}.json`);
+  if (!/^[a-z0-9-]+$/.test(nameOrPath) && !existsSync(nameOrPath)) throw new PackError(`${nameOrPath}: no such pack or file`);
+  if (!existsSync(path)) throw new PackError(`${nameOrPath}: no such pack`);
+  const pack = JSON.parse(readFileSync(path, 'utf8'));
+  for (const field of ['pack', 'scorecard', 'elements', 'measures', 'links']) if (pack[field] === undefined) throw new PackError(`${path}: a pack declares ${field}`);
+  return pack;
+}
+
+/** The definition drafts a pack makes for one subject, in the order their references need. */
+export function draftsOf(pack, { subject, scorecard, criteria = false }) {
+  const card = scorecard ?? `${subject}.${pack.pack}`;
+  const local = new Set(pack.elements.map((e) => e.key));
+  const name = (k) => (local.has(k) ? `${card}.${k}` : k);
+  const drafts = [{ kind: 'scorecard', key: card, subject, title: pack.scorecard.title, ...(pack.scorecard.cadence ? { cadence: pack.scorecard.cadence } : {}), ...(pack.scorecard.mission ? { mission: pack.scorecard.mission } : {}), note: `from pack ${pack.pack} version ${pack.version}` }];
+  for (const e of pack.elements) drafts.push({ kind: 'element', ...e, key: name(e.key), scorecard: card, ...(e.parent ? { parent: name(e.parent) } : {}) });
+  for (const m of pack.measures) drafts.push({ kind: 'measure', ...m });
+  for (const l of pack.links) drafts.push({ kind: 'link', ...l, key: `${card}.${l.key}`, from: name(l.from), to: name(l.to) });
+  if (criteria) for (const c of pack.criteria ?? []) drafts.push({ kind: 'criterion', key: `${subject}.${c.measure}`, subject, ...c, note: `suggested by pack ${pack.pack} version ${pack.version}` });
+  return drafts;
+}
+
+/**
+ * Write a pack for a subject. A definition already in force is left as it is, so applying twice
+ * changes nothing; a person writes definitions, anyone else writes proposals.
+ */
+export function applyPack(registry, pack, { subject, scorecard, criteria = false, by, now = () => new Date() }) {
+  const s = registry.state();
+  const subj = s.defs.get(subject);
+  if (by.kind === 'human' && (!subj || subj.kind !== 'subject' || subj.head.retired)) throw new PackError(`${subject} is not a live subject: define it first, with who operates it`);
+  const open = new Set([...s.proposals.values()].filter((p) => !p.closed).map((p) => `${p.record.proposes.kind}\u0000${p.record.proposes.key}`));
+  const written = [];
+  for (const draft of draftsOf(pack, { subject, scorecard, criteria })) {
+    if (s.defs.has(draft.key)) continue;
+    if (by.kind === 'human') written.push(registry.write(draft, by, now()));
+    else if (!open.has(`${draft.kind}\u0000${draft.key}`)) written.push(registry.write({ kind: 'proposal', proposes: draft, rationale: `pack ${pack.pack} version ${pack.version}` }, by, now()));
+  }
+  return written;
+}

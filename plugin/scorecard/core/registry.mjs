@@ -1,0 +1,114 @@
+// The registry on disk: one file per record, never rewritten. A file per record is what lets two
+// branches add to the same registry and merge with no conflict, and what makes "append only" a
+// property git can check.
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { join, relative, sep } from 'node:path';
+import { admit } from './authority.mjs';
+import { DEFINITIONS, RecordError, seal, validate } from './records.mjs';
+import { fold } from './state.mjs';
+
+export const DEFAULT_DIR = '.devanity/registry';
+
+export class RegistryError extends Error {}
+
+/** Where a record lives under the registry: records/<year>/<month>/<id>.json. */
+export const pathOf = (id) => join('records', id.slice(0, 4), id.slice(4, 6), `${id}.json`);
+
+function parse(text, where) {
+  try {
+    return JSON.parse(text);
+  } catch (e) {
+    return { problem: `${where}: not JSON (${e.message})` };
+  }
+}
+
+/** Every record file under a registry directory, and every file that is not one. */
+export function load(dir) {
+  const records = [];
+  const problems = [];
+  const root = join(dir, 'records');
+  if (!existsSync(root)) return { records, problems };
+  const walk = (d) => {
+    for (const name of readdirSync(d).sort()) {
+      const path = join(d, name);
+      if (statSync(path).isDirectory()) walk(path);
+      else {
+        const rel = relative(dir, path).split(sep).join('/');
+        const r = parse(readFileSync(path, 'utf8'), rel);
+        if (r.problem) problems.push(r.problem);
+        else if (typeof r.id !== 'string' || pathOf(r.id).split(sep).join('/') !== rel) problems.push(`${rel}: a record lives at ${typeof r.id === 'string' ? pathOf(r.id) : 'records/<year>/<month>/<id>.json'}`);
+        else records.push(r);
+      }
+    }
+  };
+  walk(root);
+  return { records, problems };
+}
+
+/** The records of a registry as a git revision holds them, read without touching the work tree. */
+export function loadAt(dir, ref) {
+  const git = (...args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8', maxBuffer: 1 << 30, stdio: ['ignore', 'pipe', 'pipe'] });
+  let prefix;
+  try {
+    prefix = git('rev-parse', '--show-prefix').trim();
+    git('rev-parse', '--verify', '--quiet', `${ref}^{commit}`);
+  } catch {
+    throw new RegistryError(`${ref} is not a commit of the repository that holds ${dir}`);
+  }
+  const records = [];
+  const problems = [];
+  const names = git('ls-tree', '-r', '--full-name', '--name-only', ref, '--', 'records').split('\n').filter(Boolean);
+  for (const name of names) {
+    const rel = name.slice(prefix.length);
+    const r = parse(git('show', `${ref}:${name}`), `${ref}:${rel}`);
+    if (r.problem) problems.push(r.problem);
+    else records.push(r);
+  }
+  return { records, problems };
+}
+
+/** A registry directory: read it at any instant, write to it only what its state admits. */
+export function openRegistry(dir = DEFAULT_DIR) {
+  const registry = {
+    dir,
+    load: () => load(dir),
+    state(asOf) {
+      const { records } = load(dir);
+      return fold(records.filter((r) => validate(r).length === 0), asOf);
+    },
+    /**
+     * Seal a draft as `by` and add it. A definition that names no `supersedes` supersedes the version
+     * in force; an observation item that names no `definition` is read by the measure in force.
+     */
+    write(draft, by, now = new Date()) {
+      const all = load(dir).records.filter((r) => validate(r).length === 0);
+      const s = fold(all);
+      const d = { ...draft };
+      if (DEFINITIONS.includes(d.kind) && d.supersedes === undefined) d.supersedes = s.defs.get(d.key)?.head.id ?? null;
+      if (d.kind === 'observation' && Array.isArray(d.items)) {
+        d.items = d.items.map((i) => (i && i.definition === undefined && s.defs.get(i.measure) ? { ...i, definition: s.defs.get(i.measure).head.id } : i));
+      }
+      // Two writes in the same millisecond would sort by their random suffix, not by the order they
+      // were made; a clock a moment behind the last record is nudged past it instead.
+      const last = all.reduce((m, r) => (r.at > m ? r.at : m), '');
+      let when = now;
+      if (last && when.toISOString() <= last && Date.parse(last) - when.getTime() < 1000) when = new Date(Date.parse(last) + 1);
+      let record;
+      try {
+        record = seal(d, by, when);
+      } catch (e) {
+        if (e instanceof RecordError) throw new RegistryError(e.message);
+        throw e;
+      }
+      if (record.at < last) throw new RegistryError(`the clock reads ${record.at}, before the last record (${last}); a record never lands in the past`);
+      const reason = admit(record, s);
+      if (reason) throw new RegistryError(reason);
+      const path = join(dir, pathOf(record.id));
+      mkdirSync(join(path, '..'), { recursive: true });
+      writeFileSync(path, `${JSON.stringify(record, null, 2)}\n`, { flag: 'wx' });
+      return record;
+    },
+  };
+  return registry;
+}
