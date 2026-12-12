@@ -444,9 +444,10 @@ function commandWrites(c) {
 const DIFF_MAX = 8 << 20;
 const APPLY = {
   git: { short: 'pC', long: [['directory', 1], ['include', 1], ['exclude', 1], ['whitespace', 1], ['build-fake-ancestor', 1], ['patch-format', 1],
-    ['resolvemsg', 1], ['check', 0], ['stat', 0], ['numstat', 0], ['summary', 0], ['apply', 0]] },
+    ['resolvemsg', 1], ['show-current-patch', 0], ['check', 0], ['stat', 0], ['numstat', 0], ['summary', 0], ['apply', 0]] },
   patch: { short: 'pdioDFrBVYzg', long: [['strip', 1], ['directory', 1], ['input', 1], ['output', 1], ['reject-file', 1], ['ifdef', 1], ['fuzz', 1],
-    ['prefix', 1], ['suffix', 1], ['basename-prefix', 1], ['version-control', 1], ['get', 1], ['quoting-style', 1], ['reject-format', 1], ['dry-run', 0]] },
+    ['prefix', 1], ['suffix', 1], ['basename-prefix', 1], ['version', 0], ['help', 0], ['version-control', 1], ['get', 1],
+    ['quoting-style', 1], ['reject-format', 1], ['dry-run', 0]] },
 };
 // Options as getopt reads them: short clusters (`-Np1`), a value attached or next, long names by any
 // unique prefix (`--dir=x`), operands after `--`.
@@ -486,6 +487,7 @@ function unquote(raw) {
 }
 // `diff --git A B`: both names when they can be told apart (quoted, or equal past their first segment).
 function gitHeaderNames(rest) {
+  if (rest.length > 2 * PATH_MAX + 8) return [];   // no name past PATH_MAX is written; its --- and +++ lines still name it
   if (rest.startsWith('"')) { const a = unquote(rest); const e = rest.indexOf('" ', 1); return a === null || e < 0 ? [] : [a, unquote(rest.slice(e + 2))]; }
   for (let s = rest.indexOf(' '); s > 0; s = rest.indexOf(' ', s + 1)) {
     const a = rest.slice(0, s); const b = rest.slice(s + 1);
@@ -512,12 +514,16 @@ function diffNames(text, strip, prefix) {
     names.add(prefix ? `${prefix.replace(/\/+$/, '')}/${kept}` : kept);
   };
   for (let j = 0; j < lines.length; j++) {
-    const l = lines[j].replace(/\r$/, '');
+    if (j % 4096 === 0) inBudget();
+    // patch reads an indented diff (a mail quoted it): a header is read past its blanks, a hunk past the indent of its `@@`
+    const indent = /^[ \t]*/.exec(lines[j])[0];
+    const l = lines[j].slice(indent.length).replace(/\r$/, '');
     const hunk = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/.exec(l);
     if (hunk) {
       let old = hunk[1] === undefined ? 1 : Number(hunk[1]); let neu = hunk[2] === undefined ? 1 : Number(hunk[2]);
-      while ((old > 0 || neu > 0) && j + 1 < lines.length && /^(?:[ +\-\\]|\r?$)/.test(lines[j + 1])) {
-        const h = lines[++j][0];
+      const body = (t) => (t.startsWith(indent) ? t.slice(indent.length) : t);
+      while ((old > 0 || neu > 0) && j + 1 < lines.length && /^(?:[ +\-\\]|\r?$)/.test(body(lines[j + 1]))) {
+        const h = body(lines[++j])[0];
         if (h === '-') old--; else if (h === '+') neu--; else if (h !== '\\') { old--; neu--; }
       }
       continue;
@@ -548,7 +554,10 @@ function diffText(cmds, k, src, dir) {
       const w = cmds[j];
       const name = path.posix.basename(String((w.words[w.at] || {}).value || ''));
       const named = [...w.words.map((x) => x.value), ...w.writes, ...w.reads].some((x) => String(x).includes(path.posix.basename(f)));
-      if (!named && !APPLIES(w)) continue;
+      // a write it makes that may land on f: an expansion, the same name, or a directory holding f
+      const lands = [...commandWrites(w)].some((t) => UNRESOLVED.test(t) || path.posix.basename(t) === path.posix.basename(f)
+        || f.startsWith(`${t.replace(/\/\.?$/, '')}/`) || WHOLE.test(t));
+      if (!named && !lands && !APPLIES(w)) continue;
       const cat = name === 'cat' && w.words.length === w.at + 1 && !w.reads.some(Boolean);
       return cat && w.writes.length === 1 && w.writes[0] === f && typeof w.stdin === 'string' ? w.stdin : null;
     }
@@ -586,19 +595,24 @@ function diffWrites(cmds, k, dir) {
   const into = (base, to) => (!base || !to || UNRESOLVED.test(to) ? null : path.isAbsolute(to) ? to : `${base}${path.sep}${to}`);
   if (tool === 'git') {
     if (v.slice(0, c.at).some((a) => /^GIT_(?:DIR|WORK_TREE)=/.test(a))) tree = false;
+    // configuration given on the command line may define an alias for any subcommand
+    const configured = v.slice(0, c.at).some((a) => /^GIT_CONFIG_(?:COUNT|PARAMETERS|KEY_\d+)=/.test(a));
     let j = 0;
     for (; j < args.length && args[j].startsWith('-'); j++) {
       if (args[j] === '-C') dir = into(dir, args[++j]);
-      else if (args[j] === '-c') { const a = /^alias\.([^=]+)=/.exec(args[++j] || ''); if (a) aliases.add(a[1]); }
+      else if (args[j] === '-c' || args[j] === '--config-env') { const a = /^alias\.([^=]+)=/.exec(args[++j] || ''); if (a) aliases.add(a[1]); }
+      else if (/^--config-env=alias\./.test(args[j])) aliases.add(/^--config-env=alias\.([^=]+)=/.exec(args[j])?.[1]);
       else if (/^--(?:git-dir|work-tree|namespace)$/.test(args[j])) { j++; tree = false; }
       else if (/^--(?:git-dir|work-tree)=/.test(args[j])) tree = false;
     }
     // an alias named in the command may run anything, an apply included: not read (one from git's config is not seen)
-    if (aliases.has(args[j])) return [{ path: `<diff: git ${args[j]}>`, certain: false }];
+    if (aliases.has(args[j]) || (configured && !/^(?:apply|am)$/.test(args[j] || ''))) return [{ path: `<diff: git ${args[j]}>`, certain: false }];
     if (args[j] !== 'apply' && args[j] !== 'am') return [];
     args = args.slice(j + 1);
   } else if (tool !== 'patch') return [];
   const o = readOpts(args, APPLY[tool].short, APPLY[tool].long);
+  // a version, help or the patch in progress shown: nothing applied
+  if (o.has('--help', '-h', '--show-current-patch') || (tool === 'patch' && o.has('--version', '-v'))) return [];
   // reading, never writing: a check, a dry run, git's statistics; --apply or any --no-* may turn the apply back on
   const reads = o.has('--check', '--stat', '--numstat', '--summary') && !o.has('--apply') && !o.all.some((n) => n.startsWith('--no-'));
   if (tool === 'git' && reads) return [];
@@ -628,7 +642,9 @@ function diffWrites(cmds, k, dir) {
   const out = [...extra];
   for (const src of sources) {
     const text = strip === null ? null : diffText(cmds, k, src, dir);
-    const read = text === null ? null : diffNames(text, strip, tool === 'git' ? o.last('--directory') : null);
+    // a mail `git am` decodes first: its encoded text names what the guard cannot read
+    const encoded = text !== null && /^content-transfer-encoding:\s*(?:quoted-printable|base64)/im.test(text);
+    const read = text === null || encoded ? null : diffNames(text, strip, tool === 'git' ? o.last('--directory') : null);
     if (!read || !read.ok) { out.push({ path: `<diff: ${src === '-' ? 'stdin' : src}>`, certain: false }); continue; }
     out.push(...at(read.paths, base));
     // a diff with no `diff --git` header is applied from the directory git runs in, not the tree's top

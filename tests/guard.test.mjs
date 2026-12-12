@@ -1254,6 +1254,11 @@ describe('guard: a diff applied is a write on every path it names (PLAN item 2)'
     writeFileSync(join(d, 'ws.diff'), '---  billing/x.py\n+++  billing/x.py\n@@ -1 +1 @@\n-a\n+b\n');
     writeFileSync(join(d, 'q.diff'), diff('src/x.py'));
     writeFileSync(join(d, 'meta.diff'), diff('q.diff'));
+    writeFileSync(join(d, 'ind.diff'), diff('src/x.py') + diff('billing/x.py').replace(/^/gm, '  '));
+    writeFileSync(join(d, 'qp.mbox'), 'From 0 Mon Sep 17 00:00:00 2001\nSubject: x\nContent-Transfer-Encoding: quoted-printable\n\n---\n'
+      + 'diff --git a/bil=\nling/x.py b/bil=\nling/x.py\n--- a/bil=\nling/x.py\n+++ b/bil=\nling/x.py\n@@ -1 +1 @@\n-a\n+b\n');
+    mkdirSync(join(d, 'pd'), { recursive: true }); writeFileSync(join(d, 'pd', 'x.diff'), diff('billing/x.py'));
+    writeFileSync(join(d, 'pad.diff'), `diff --git ${'a '.repeat(750000)}\n${diff('billing/x.py')}`);
     writeFileSync(join(d, 'ctx.diff'), '*** billing/x.py\n--- billing/x.py\n***************\n*** 1 ****\n! a\n--- 1 ----\n! b\n');
   };
 
@@ -1267,10 +1272,13 @@ describe('guard: a diff applied is a write on every path it names (PLAN item 2)'
       'git apply src.diff p.diff', 'git apply - p.diff < src.diff', 'git am src.mbox p.mbox', 'git apply --check --apply p.diff',
       'git apply --check --no-check p.diff', 'git apply --stat --no-stat p.diff', 'git -C billing apply ../plain.diff',
       'cd ./billing && git apply ../plain.diff', 'patch -p0 < ws.diff', 'patch -b -B billing/ -p1 < src.diff', 'patch -p1 -r billing/r.rej < src.diff',
+      // verifier round 2: an indented diff (patch reads it), a 1.5 MB header line read inside the hook budget
+      'patch -p1 < ind.diff', 'git apply pad.diff',
       'patch -p1 < p.diff', 'patch -p1 -i p.diff', 'patch --strip=1 --input=p.diff', 'patch < p0.diff -p0', 'cd ./billing && patch -p2 < ../p.diff',
       'patch billing/x.py p.diff', `cat > q.diff <<'EOF'\n${diff('billing/x.py')}EOF\ngit apply q.diff`, 'sudo git apply p.diff'];
     for (const c of blocks) {
       const r = await run(GUARD, { input: bash(d, c), cwd: d });
+      assert.ok(r.ms < HOOK_BUDGET_MS, `${c}: ${r.ms} ms`);
       assertBlocked(r, 'billing/', '/devanity allow billing/**');
       assert.ok(r.stderr.startsWith('devanity: blocked Bash on billing/'), `${c}: ${r.stderr}`);
     }
@@ -1288,7 +1296,10 @@ describe('guard: a diff applied is a write on every path it names (PLAN item 2)'
       'printf x > p.diff && git apply p.diff', 'patch -p1 < ctx.diff', 'cd /tmp; git apply p.diff', 'git apply',
       // verifier round 1: text the shell expands, a patch file something earlier in the command may rewrite, a directory or alias not followed
       `git apply <<EOF\n${diff('src/x.py')}$(cat p.diff)\nEOF`, `git apply <<< "$(cat p.diff)"`, 'git apply meta.diff && git apply q.diff',
-      'perl -pi -e s/src/billing/g q.diff && git apply q.diff', 'env -C billing patch -p2 < p.diff', 'git -c alias.ap=apply ap p.diff'];
+      'perl -pi -e s/src/billing/g q.diff && git apply q.diff', 'env -C billing patch -p2 < p.diff', 'git -c alias.ap=apply ap p.diff',
+      // verifier round 2: a mail git decodes, aliases from the command line, a patch file an earlier write may land on
+      'git am qp.mbox', 'A=apply git --config-env=alias.x=A x p.diff', 'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.x GIT_CONFIG_VALUE_0=apply git x p.diff',
+      'f=src.dif && cp p.diff ${f}f && git apply src.diff', 'cp -r pd/. qd && git apply qd/x.diff'];
     for (const withCeiling of [false, true]) {
       const d = repo();
       files(d);
@@ -1304,6 +1315,8 @@ describe('guard: a diff applied is a write on every path it names (PLAN item 2)'
         assert.equal(events(d).filter((e) => e.kind === 'unresolved_write').length, before + 1, `${c} (ceiling: ${withCeiling}) is traced`);
       }
       assert.equal(events(d).filter((e) => e.kind === 'guard_error').length, 0, 'the guard never failed open');
+      // asking a tool its version or help applies nothing (verifier round 2)
+      for (const c of ['patch --version', 'git apply -h', 'git am --show-current-patch']) assertAllowed(await run(GUARD, { input: bash(d, c), cwd: d }));
     }
   });
 

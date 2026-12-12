@@ -20,11 +20,12 @@ Companheiro de [SPEC.md](SPEC.md): a SPEC diz o que o devanity é; este arquivo 
    - **O ato grava onde é pedido.** *Entregue (#97).* Um caminho absoluto grava no ledger do repositório que o contém; o bloqueio de uma escrita em outro repositório nomeia esse caminho inteiro. O glob relativo vale só onde foi digitado (G-203).
 2. **Escritas que o guard não vê.** *Entregue.* Um comando que aplica um diff (`git apply`, `git am`, `patch`) é julgado como
    escrita em cada caminho que o diff nomeia, com as regras e mensagens de um Edit ali, `write: oracle` incluído. O guard lê cada diff
-   onde o comando o lê (todo operando, `-i`, `<`, heredoc ou here-string sem expansão, `cat f |`, um `cat > f <<'EOF'` anterior no
+   onde o comando o lê, indentado ou não (todo operando, `-i`, `<`, heredoc ou here-string sem expansão, `cat f |`, um `cat > f <<'EOF'` anterior no
    mesmo comando), com `-p`, `-d`, `-C`, `--directory`, a árvore do git (e o subdiretório, para um diff sem `diff --git`) e os arquivos
    laterais do `patch` (`-r`, `-B`, `-o`); `--check` e `--stat` só não escrevem sem `--apply` nem `--no-*`, e `--dry-run` não escreve.
    Um diff que ele não lê (ausente, de um pipe ou de uma expansão, nomeado ou aplicado antes por outro comando da mesma linha, diff de
-   contexto, diretório ou alias que ele não segue) é escrita não resolvida: registrada e presa ao escopo aprovado. `sed -i` em caminho
+   contexto, mail que o `git am` decodifica, diretório ou alias que ele não segue) é escrita não resolvida:
+   registrada e presa ao escopo aprovado. `sed -i` em caminho
    nomeado já era escrita nesse caminho e continua. **Fronteira:** um programa arbitrário (`node x.js`, `python x.py`, um binário, um
    alias do git vindo da configuração) não é lido: o que ele escreve é julgado pelo `Stop` sobre o diff da sessão e pelo CI no PR, nunca
    antes da escrita; um diff tão grande que o guard não julga no orçamento do hook é bloqueado inteiro.
