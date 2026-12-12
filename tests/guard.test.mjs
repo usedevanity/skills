@@ -1272,6 +1272,8 @@ describe('guard: a diff applied is a write on every path it names (PLAN item 2)'
     writeFileSync(join(d, 'flowed.mbox'), 'From 0 Mon Sep 17 00:00:00 2001\nSubject: x\nContent-Type: text/plain; charset=UTF-8; format=flowed; delsp=yes\n'
       + 'Content-Transfer-Encoding: 7bit\n\n---\ndiff --git a/bil \nling/x.py b/bil \nling/x.py\n'
       + '--- a/bil \nling/x.py\n+++ b/bil \nling/x.py\n@@ -1 +1 @@\n-a\n+b\n');
+    writeFileSync(join(d, 'hid.diff'), `${diff('src/x.py')}  @@ -1,2 +1,2 @@\n--- a/billing/x.py\n+++ b/billing/x.py\n@@ -1 +1 @@\n-a\n+b\n`);
+    writeFileSync(join(d, 'sp.diff'), '--- a/billing/x.py /../../src/x.py\n+++ b/billing/x.py /../../src/x.py\n@@ -1 +1 @@\n-a\n+b\n');
     writeFileSync(join(d, 'ctx.diff'), '*** billing/x.py\n--- billing/x.py\n***************\n*** 1 ****\n! a\n--- 1 ----\n! b\n');
   };
 
@@ -1286,7 +1288,7 @@ describe('guard: a diff applied is a write on every path it names (PLAN item 2)'
       'git apply --check --no-check p.diff', 'git apply --stat --no-stat p.diff', 'git -C billing apply ../plain.diff',
       'cd ./billing && git apply ../plain.diff', 'patch -p0 < ws.diff', 'patch -b -B billing/ -p1 < src.diff', 'patch -p1 -r billing/r.rej < src.diff',
       // verifier round 2: an indented diff (patch reads it), a 1.5 MB header line read inside the hook budget
-      'patch -p1 < ind.diff', 'git apply pad.diff',
+      'git apply pad.diff',
       // verifier round 3: every `patch` option that takes a value, doubled slashes
       'patch --read-only ignore billing/x.py < p.diff',
       'patch -x 1 billing/x.py < p.diff', 'patch --debug 1 billing/x.py < p.diff', 'patch -p1 < dd.diff',
@@ -1337,7 +1339,13 @@ describe('guard: a diff applied is a write on every path it names (PLAN item 2)'
       `cat >> p.diff <<'EOF'\n${diff('src/x.py')}EOF\ngit apply p.diff`, 'patch -d src -d .. -p1 -i p.diff', 'patch -b -Y ../billing/ -p1 -i src.diff',
       'git am cte.mbox',
       // verifier round 7: a mail git am rejoins, a reader that writes with --output, a heredoc write that may fail before an apply that still runs
-      'git am flowed.mbox', 'git diff --output=p.diff HEAD -- billing; git apply p.diff', `cat > q.diff <<'EOF'\n${diff('src/x.py')}EOF\ngit apply q.diff`];
+      'git am flowed.mbox',
+      // verifier round 8: lines at another indent, two stdins for the writer, a background job, a name with a blank, a variable set
+      // by a builtin, a reader named by a path, an indented diff (patch reads it, git does not)
+      'git apply hid.diff', 'patch -p1 -i hid.diff', `cat > n.diff <<'EOF' <<< "$(cat p.diff)" && git apply n.diff\n${diff('src/x.py')}EOF`,
+      "git apply q.diff & sed -i 's/src/billing/g' q.diff; wait", 'patch -p1 -i sp.diff',
+      'printf -v GIT_WORK_TREE %s billing && export GIT_WORK_TREE && git apply src.diff', './ls && git apply q.diff', 'patch -p1 < ind.diff',
+      'git diff --output=p.diff HEAD -- billing; git apply p.diff', `cat > q.diff <<'EOF'\n${diff('src/x.py')}EOF\ngit apply q.diff`];
     for (const withCeiling of [false, true]) {
       const d = repo();
       files(d);

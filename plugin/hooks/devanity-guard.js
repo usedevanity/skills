@@ -511,11 +511,13 @@ function diffNames(text, strip, prefix, strict = false) {
   inBudget();
   const names = new Set(); let ok = true; let found = false; let git = false;
   let current = null; let link = false;   // the file the hunks below change, and whether git makes it a link
+  const indents = new Set();   // git reads only unindented headers, patch any: one indent across them, or not read
   const lines = text.split('\n');
   const add = (raw, p) => {
     const name = unquote(raw.replace(/\r$/, ''));
     if (name === null) { ok = false; return; }
     if (name === '/dev/null') return;
+    if (strict && /\s/.test(name)) { ok = false; return; }   // patch may cut a name at a blank
     found = true;
     const parts = name.replace(/\/{2,}/g, '/').split('/');   // patch folds a run of slashes into one
     const kept = (p === Infinity ? parts.slice(-1) : parts.slice(p)).join('/');
@@ -528,6 +530,7 @@ function diffNames(text, strip, prefix, strict = false) {
     // patch reads an indented diff (a mail quoted it): a header is read past its blanks, a hunk past the indent of its `@@`
     const indent = /^[ \t]*/.exec(lines[j])[0];
     const l = lines[j].slice(indent.length).replace(/\r$/, '');
+    if (/^(?:@@ |diff --git |--- |\+\+\+ )/.test(l)) indents.add(indent);
     const hunk = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/.exec(l);
     if (hunk) {
       let old = hunk[1] === undefined ? 1 : Number(hunk[1]); let neu = hunk[2] === undefined ? 1 : Number(hunk[2]);
@@ -553,7 +556,7 @@ function diffNames(text, strip, prefix, strict = false) {
     else if ((m = /^(?:rename|copy) (?:from|to) (.+)$/.exec(l))) { add(m[1], strip); add(m[1], Math.max(strip - 1, 0)); }   // git strips one less
     else if ((m = /^diff --git (.+)$/.exec(l))) { git = true; link = false; current = null; gitHeaderNames(m[1]).forEach((n) => add(n, strip)); }
   }
-  return { ok: ok && found, git, paths: [...names] };
+  return { ok: ok && found && indents.size <= 1, git, paths: [...names] };
 }
 // The working tree git applies a diff's names in: the nearest directory holding `.git`, else dir.
 function treeOf(dir) {
@@ -570,8 +573,9 @@ const GIT_READERS = /^(?:status|diff|log|show|rev-parse|ls-files)$/;
 const readsOnly = (w) => {
   if (w.writes.some((t) => t !== '/dev/null')) return false;
   const v = w.words.map((x) => x.value);
-  const name = path.posix.basename(String(v[w.at] || ''));
+  const name = String(v[w.at] || '');   // by name, never a path: `./ls` is a program of the repository
   if (w.at >= v.length) return true;   // assignments alone
+  if (name === 'printf' && v.includes('-v')) return false;   // sets a variable
   if (name === 'git') {
     const sub = v.slice(w.at + 1).find((a) => !a.startsWith('-'));
     return GIT_READERS.test(sub || '') && !v.some((a) => a === '-c' || /^--o/.test(a));   // --output= writes a file
@@ -583,12 +587,17 @@ const readsOnly = (w) => {
 // in this one only reads, or is the `cat > f <<'EOF'` that wrote the very file; a name the shell expands is not read.
 function diffText(cmds, k, src, dir, shell) {
   const c = cmds[k];
+  // names the line redefines (PATH, a function, an alias) make no command a known reader
+  if (cmds.some((x) => x.words.some((w) => /^(?:PATH|BASH_ENV|ENV)=|\($|^(?:alias|function|enable|hash)$/.test(w.value)))) return null;
+  // a background job or a pipeline runs beside the apply: then nothing else in the line may write
+  const beside = cmds.some((x) => x.op === '&') || /^\|/.test(c.op) || /^\|/.test((cmds[k + 1] || {}).op || '');
+  if (beside && cmds.some((x, j) => j !== k && !readsOnly(x))) return null;
   const readFile = (f, base, until = k) => {
     if (!f || UNRESOLVED.test(f) || /[{]/.test(f) || /^[<>]\(/.test(f) || (!path.isAbsolute(f) && !base)) return null;
     let written = null;
     for (let j = 0; j < until; j++) {
       const w = cmds[j];
-      const cat = path.posix.basename(String((w.words[w.at] || {}).value || '')) === 'cat' && w.words.length === w.at + 1 && !w.reads.some(Boolean);
+      const cat = String((w.words[w.at] || {}).value || '') === 'cat' && w.words.length === w.at + 1 && w.reads.length === 1 && w.reads[0] === '';
       // its text is what is applied only if the apply runs after it succeeded: every command from it to the apply joined by `&&`
       const joined = cmds.slice(j + 1, until + 1).every((x) => x.op === '&&');
       if (cat && joined && !w.appends && w.writes.length === 1 && w.writes[0] === f && typeof w.stdin === 'string' && base === shell) written = w.stdin;
@@ -608,7 +617,7 @@ function diffText(cmds, k, src, dir, shell) {
   if (piped) {
     const p = cmds[k - 1];
     const v = p ? p.words.map((x) => x.value) : [];
-    const cat = p && path.posix.basename(String(v[p.at] || '')) === 'cat' && v.length === p.at + 2 && !p.reads.length && !p.writes.length;
+    const cat = p && String(v[p.at] || '') === 'cat' && v.length === p.at + 2 && !p.reads.length && !p.writes.length;
     return cat ? readFile(v[p.at + 1], shell, k - 1) : null;
   }
   const from = c.reads[c.reads.length - 1];
@@ -617,12 +626,6 @@ function diffText(cmds, k, src, dir, shell) {
   for (let j = 0; j < k; j++) if (!readsOnly(cmds[j])) return null;   // a heredoc's text is certain; a write before it still may change the tree
   return typeof c.stdin === 'string' && c.stdin.length <= DIFF_MAX ? c.stdin : null;
 }
-// A command that may apply a diff (its own reading is diffWrites).
-const APPLIES = (c) => {
-  const v = c.words.map((x) => x.value);
-  const name = path.posix.basename(String(v[c.at] || ''));
-  return name === 'patch' || (name === 'git' && v.slice(c.at + 1).some((a) => /^(?:apply|am)$|^alias\./.test(a)));
-};
 // The writes of command k when it applies a diff: [{path, certain}], absolute where certain.
 function diffWrites(cmds, k, dir) {
   const c = cmds[k];
@@ -637,8 +640,9 @@ function diffWrites(cmds, k, dir) {
   if (tool === 'git') {
     // set before git or exported earlier in the command: a tree placed elsewhere, configuration that may define an alias
     const env = [...v.slice(0, c.at), ...cmds.slice(0, k).flatMap((x) => x.words.map((w) => w.value))];
-    if (env.some((a) => /^GIT_(?:DIR|WORK_TREE)=/.test(a))) tree = false;
-    const configured = env.some((a) => /^GIT_CONFIG(?:_COUNT|_PARAMETERS|_KEY_\d+)?=/.test(a));
+    // any GIT_ variable named before git (set, exported, read, printed into): a tree or configuration the guard does not follow
+    const configured = env.some((a) => /GIT_/.test(a));
+    if (configured) tree = false;
     let j = 0;
     for (; j < args.length && args[j].startsWith('-'); j++) {
       if (args[j] === '-C') dir = into(dir, args[++j]);
