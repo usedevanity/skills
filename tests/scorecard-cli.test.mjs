@@ -235,3 +235,18 @@ describe('verifier round 3, at the command line', () => {
     assert.match(v.stdout, /records: unreadable/);
   });
 });
+
+describe('verifier round 4, at the command line', () => {
+  test('an instant past year 9999 is refused, and a read says what it could not count', () => {
+    const cwd = fresh();
+    subject(cwd);
+    const r = cli(cwd, person, ['list', '--as-of', '10000-01-01']);
+    assert.equal(r.code, 2);
+    assert.match(r.stderr, /--as-of/);
+    json(cli(cwd, person, ['pack', 'apply', 'software-architecture', '--subject', 'balance', '--json']));
+    writeFileSync(join(cwd, '.devanity', 'registry', 'records', 'junk.json'), '{bad');
+    const read = cli(cwd, person, ['read', 'balance.software-architecture', '--period', '2026-12']);
+    assert.equal(read.code, 0);
+    assert.match(read.stdout, /1 file\(s\) unreadable and not counted/);
+  });
+});

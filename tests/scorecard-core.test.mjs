@@ -9,6 +9,7 @@ import { spawnSync } from 'node:child_process';
 import {
   openRegistry, readScorecard, series, history, list, verify, load, loadAt, floor, period, validate, digestOf, RegistryError, ReadError, fold, pathOf,
 } from '../plugin/scorecard/core/index.mjs';
+import { observationsFromBalance } from '../plugin/scorecard/providers/balance.mjs';
 
 const ana = { kind: 'human', id: 'ana' };
 const bia = { kind: 'human', id: 'bia' };
@@ -475,5 +476,59 @@ describe('verifier round 3', () => {
     const at = loadAt(repo, 'HEAD');
     assert.equal(at.records.length, 6);
     assert.match(at.problems.join(), /é\.json: not JSON/);
+  });
+});
+
+describe('verifier round 4', () => {
+  test('a link in records is named, never followed', () => {
+    const dir = fresh();
+    clinic(openRegistry(dir));
+    symlinkSync('/dev/zero', join(dir, 'records', '2026', '01', '20260101T000000000Z-00000000.json'));
+    symlinkSync('.', join(dir, 'records', '2026', 'a'));
+    const { records, problems } = load(dir);
+    assert.equal(records.length, 6);
+    assert.match(problems.join('\n'), /20260101T000000000Z-00000000.json: unreadable \(a symbolic link/);
+    assert.match(problems.join('\n'), /records\/2026\/a: unreadable \(a symbolic link/);
+  });
+
+  test('a review judges the arrow it saw: a reversed arrow is declared again', () => {
+    const reg = clinic();
+    reg.write({ kind: 'element', key: 'o.staff', scorecard: 'clinic.card', type: 'objective', title: 'Staff is enough', parent: 'p.patients' }, ana, day('2026-01-02'));
+    reg.write({ kind: 'link', key: 'h.sw', type: 'hypothesis', from: 'o.staff', to: 'o.wait', sign: '-', rationale: 'more staff, shorter waits' }, ana, day('2026-01-02', 15));
+    reg.write({ kind: 'review', scorecard: 'clinic.card', held: '2026-04-02', periods: ['2026-Q1'], hypotheses: [{ link: 'h.sw', status: 'supported', evidence: 'r=-0.6' }], decisions: [] }, ana, day('2026-04-02'));
+    reg.write({ kind: 'link', key: 'h.sw', type: 'hypothesis', from: 'o.staff', to: 'o.wait', sign: '-', rationale: 'reworded' }, ana, day('2026-04-03'));
+    assert.equal(readScorecard(reg.state(), 'clinic.card', { period: '2026-04' }).hypotheses[0].status, 'supported', 'new words are the same arrow');
+    reg.write({ kind: 'link', key: 'h.sw', type: 'hypothesis', from: 'o.staff', to: 'o.wait', sign: '+', rationale: 'more staff, longer waits' }, ana, day('2026-04-04'));
+    const h = readScorecard(reg.state(), 'clinic.card', { period: '2026-04' }).hypotheses[0];
+    assert.equal(h.status, 'declared');
+    assert.equal(h.evidence, undefined);
+  });
+
+  test('two measures on one Balance indicator are both observed', () => {
+    const reg = clinic();
+    reg.write({ kind: 'measure', key: 'm.a', title: 'A', method: 'objective', scale: 'ratio', source: 'balance:x@1' }, ana, day('2026-01-02'));
+    reg.write({ kind: 'measure', key: 'm.b', title: 'B', method: 'objective', scale: 'ratio', source: 'balance:x@1' }, ana, day('2026-01-02', 13));
+    const draft = observationsFromBalance({ measurements: [{ indicator: 'x', version: 1, status: 'measured', value: 0.9 }] }, reg.state(), { subject: 'clinic', period: '2026-01' });
+    assert.deepEqual(draft.items.map((i) => i.measure).sort(), ['m.a', 'm.b']);
+  });
+
+  test('retiring a parent never hides a live child: it reads as a root, its verdict counted', () => {
+    const reg = clinic();
+    waitCriterion(reg);
+    observe(reg, '2026-03', 90, day('2026-03-02'));
+    assert.equal(readScorecard(reg.state(), 'clinic.card', { period: '2026-03' }).distribution.missed, 1);
+    reg.write({ kind: 'element', key: 'p.patients', scorecard: 'clinic.card', type: 'perspective', title: 'Patients', retired: true }, ana, day('2026-03-03'));
+    const read = readScorecard(reg.state(), 'clinic.card', { period: '2026-03' });
+    assert.equal(read.distribution.missed, 1);
+    assert.equal(read.worst[0].measure, 'm.wait');
+    assert.equal(read.perspectives.find((p) => p.key === 'o.wait').detached, 'p.patients');
+  });
+
+  test('a read names the files it could not count', () => {
+    const dir = fresh();
+    const reg = clinic(openRegistry(dir));
+    writeFileSync(join(dir, 'records', '2026', '01', 'junk.json'), '{bad');
+    const read = readScorecard(reg.state(), 'clinic.card', { period: '2026-01' });
+    assert.match(read.unreadable.join(), /junk.json: not JSON/);
   });
 });

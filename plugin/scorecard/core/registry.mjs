@@ -2,7 +2,7 @@
 // branches add to the same registry and merge with no conflict, and what makes "append only" a
 // property git can check.
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { admit } from './authority.mjs';
 import { DEFINITIONS, RecordError, seal, validate } from './records.mjs';
@@ -44,8 +44,18 @@ export function load(dir) {
       const rel = relative(dir, path).split(sep).join('/');
       let text;
       try {
-        if (statSync(path).isDirectory()) {
+        // A link is never followed: one to /dev/zero or back to its own directory would never end.
+        const kind = lstatSync(path);
+        if (kind.isSymbolicLink()) {
+          problems.push(`${rel}: unreadable (a symbolic link, which a record never is)`);
+          continue;
+        }
+        if (kind.isDirectory()) {
           walk(path);
+          continue;
+        }
+        if (!kind.isFile()) {
+          problems.push(`${rel}: unreadable (not a file)`);
           continue;
         }
         text = readFileSync(path, 'utf8');
@@ -100,9 +110,17 @@ export function openRegistry(dir = DEFAULT_DIR) {
   const registry = {
     dir,
     load: () => load(dir),
+    // A file that cannot be read, or a record that is not well formed, is never counted, and a
+    // reader is told so rather than shown a scorecard that silently lacks it.
     state(asOf) {
-      const { records } = load(dir);
-      return fold(records.filter((r) => validate(r).length === 0), asOf);
+      const { records, problems } = load(dir);
+      const s = fold(records.filter((r) => validate(r).length === 0), asOf);
+      for (const r of records) {
+        const why = validate(r);
+        if (why.length && (!asOf || typeof r.at !== 'string' || r.at <= asOf)) problems.push(`${pathOf(r.id)}: ${why.join('; ')}`);
+      }
+      s.unreadable = problems;
+      return s;
     },
     /**
      * Seal a draft as `by` and add it. A definition that names no `supersedes` supersedes the version

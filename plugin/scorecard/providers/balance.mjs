@@ -13,13 +13,12 @@ export function observationsFromBalance(assessment, state, { subject, period }) 
   for (const d of state.defs.values()) {
     if (d.kind !== 'measure' || d.head.retired) continue;
     const m = SOURCE.exec(d.head.source ?? '');
-    if (m) byIndicator.set(m[1], { key: d.head.key, version: Number(m[2]) });
+    if (m) byIndicator.set(m[1], [...(byIndicator.get(m[1]) ?? []), { key: d.head.key, version: Number(m[2]) }]);
   }
   const items = [];
   for (const [i, x] of assessment.measurements.entries()) {
     if (!x || typeof x !== 'object' || typeof x.indicator !== 'string') throw new ProviderError(`measurements[${i}] is not a measurement: it names no indicator`);
-    const target = byIndicator.get(x.indicator);
-    if (!target) continue;
+    for (const target of byIndicator.get(x.indicator) ?? []) {
     const scope = x.scope ?? { kind: 'repository' };
     const item = { measure: target.key, ...(scope.kind === 'repository' ? {} : { instance: `${scope.kind}:${scope.id}` }) };
     if (x.origin && x.origin !== 'extracted') item.origin = x.origin;
@@ -28,6 +27,7 @@ export function observationsFromBalance(assessment, state, { subject, period }) 
     else if (x.status === 'not_applicable') item.notApplicable = x.reason ?? 'Balance says it does not apply';
     else item.missing = x.remedy ?? x.reason ?? 'Balance could not measure it';
     items.push(item);
+    }
   }
   if (items.length === 0) throw new ProviderError(`no measure of the registry names an indicator this assessment holds; apply a pack, or define a measure whose source is balance:<indicator>@<version>`);
   const analyzer = assessment.analyzer ? `${assessment.analyzer.id}@${assessment.analyzer.version}` : undefined;

@@ -112,6 +112,7 @@ export function renderRead(read, verdict) {
     for (const h of read.hypotheses) out.push(`  ${h.from} → ${h.to} (${h.sign}${h.lag ? `, ${h.lag}` : ''}): ${h.status}${h.evidence ? `, ${h.evidence}` : ''}`);
   }
   if (read.proposals.length) out.push(`${read.proposals.length} open proposal(s): devanity scorecard proposals`);
+  if (read.unreadable) out.push(`${read.unreadable.length} file(s) unreadable and not counted: devanity scorecard verify`);
   if (read.rejected) out.push(`${read.rejected.length} record(s) not admitted and not counted: devanity scorecard verify`);
   return out.join('\n');
 }
@@ -135,7 +136,7 @@ export function run(argv, { env = process.env, cwd = process.cwd(), stdin = () =
       return v;
     };
     const instant = flags['as-of'] === undefined ? undefined : new Date(flags['as-of']);
-    if (instant && Number.isNaN(instant.getTime())) throw new UsageError(`--as-of takes an instant, such as 2026-12-12 or 2026-12-12T15:00:00Z; ${flags['as-of']} is none`);
+    if (instant && (Number.isNaN(instant.getTime()) || instant.getUTCFullYear() > 9999 || instant.getUTCFullYear() < 1)) throw new UsageError(`--as-of takes an instant, such as 2026-12-12 or 2026-12-12T15:00:00Z; ${flags['as-of']} is none`);
     const asOf = instant?.toISOString();
     // Who writes is settled before anything is read, so a refusal costs the caller nothing.
     const by = ['record', 'propose', 'accept', 'pack', 'import'].includes(command) ? principal(env, flags.as) : null;

@@ -37,8 +37,10 @@ export function readScorecard(s, key, { period: periodText, subject } = {}) {
     };
   };
 
+  const reached = new Set();
   const node = (e) => {
-    const children = elements.filter((c) => c.parent === e.key).sort((a, b) => (a.key < b.key ? -1 : 1)).map(node);
+    reached.add(e.key);
+    const children = elements.filter((c) => c.parent === e.key && !reached.has(c.key)).sort((a, b) => (a.key < b.key ? -1 : 1)).map(node);
     const measures = links.filter((l) => l.type === 'measures' && l.to === e.key).map((l) => live(s, l.from)).filter(Boolean).sort((a, b) => (a.key < b.key ? -1 : 1)).map(measureNode);
     const initiatives = links.filter((l) => l.type === 'supports' && l.to === e.key).map((l) => live(s, l.from)).filter(Boolean).map((i) => ({ key: i.key, title: i.title, ...(i.owner ? { owner: i.owner } : {}) }));
     let d = { ...ZERO };
@@ -56,14 +58,27 @@ export function readScorecard(s, key, { period: periodText, subject } = {}) {
     };
   };
 
-  const roots = elements.filter((e) => e.parent === undefined && e.type !== 'initiative').sort((a, b) => (a.key < b.key ? -1 : 1)).map(node);
+  // An element whose parent is retired, an initiative or in a cycle is still read, as a root that
+  // says what it is detached from: a retired parent never hides a child's verdict.
+  const placed = new Set(elements.filter((e) => e.type !== 'initiative').map((e) => e.key));
+  const byKey = (a, b) => (a.key < b.key ? -1 : 1);
+  const roots = elements.filter((e) => e.type !== 'initiative' && (e.parent === undefined || !placed.has(e.parent))).sort(byKey).map(node);
+  for (const e of elements.filter((x) => x.type !== 'initiative').sort(byKey)) if (!reached.has(e.key)) roots.push(node(e));
+  for (const r of roots) {
+    const parent = elements.find((e) => e.key === r.key)?.parent;
+    if (parent !== undefined) r.detached = parent;
+  }
   let total = { ...ZERO };
   for (const r of roots) total = add(total, r.distribution);
   const keys = new Set([...elements.map((e) => e.key), ...links.filter((l) => l.type === 'measures' && elements.some((e) => e.key === l.to)).map((l) => l.from)]);
   const hypotheses = links
     .filter((l) => l.type === 'hypothesis' && (keys.has(l.from) || keys.has(l.to)))
     .map((l) => {
-      const reviewed = s.hypotheses.get(l.key);
+      // A review judged the arrow it saw; a version that redraws the arrow is declared again.
+      const ARROW = ['from', 'to', 'sign', 'lag'];
+      const seen = s.hypotheses.get(l.key);
+      const then = seen && s.defs.get(l.key).versions.find((v) => v.id === seen.version);
+      const reviewed = then && ARROW.every((f) => then[f] === l[f]) ? seen : undefined;
       return {
         key: l.key,
         from: l.from,
@@ -87,6 +102,7 @@ export function readScorecard(s, key, { period: periodText, subject } = {}) {
     perspectives: roots,
     hypotheses,
     proposals: openProposals(s),
+    ...(s.unreadable?.length ? { unreadable: s.unreadable } : {}),
     ...(s.rejected.length ? { rejected: s.rejected.map(({ record, reason }) => ({ id: record.id, kind: record.kind, reason })) } : {}),
   };
 }
