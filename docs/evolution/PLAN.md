@@ -2,7 +2,7 @@
 
 Companheiro de [SPEC.md](SPEC.md): a SPEC diz o que o devanity é; este arquivo diz onde o trabalho está e o que vem a seguir. Cada fase vive numa issue, com suas tarefas, critérios de aceite, status e decisões datadas; aqui ficam o estado, a ordem e as regras que atravessam fases. A história das fases F0–O (61 tarefas, 69 decisões) está no histórico git deste arquivo até `6a1ac85`.
 
-## Estado (2026-12-11)
+## Estado (2026-12-12)
 
 - **v1 convergida** (SPEC §0): kernel, modos, guards, oracle, ledger, job de CI de referência, harness.
 - **Fase O** (operabilidade por IA, [#40](https://github.com/usedevanity/skills/issues/40)): `done`; O5 (medição `operability-uplift`) adiada para a rodada viva.
@@ -14,9 +14,13 @@ Companheiro de [SPEC.md](SPEC.md): a SPEC diz o que o devanity é; este arquivo 
 
 ## Próximo, nesta ordem
 
-1. **Repetir marcos no mesmo domínio** da linha de base, com a fase ativa: é o que o gate de saída da #44 compara (a fração derivável cai).
-2. **Reativar a rodada viva** (F1.13): destrava O5 e volta a ler o alerta permanente (abaixo). Gate: SPEC §13.
-3. **F4, calibração e compressão**, só com SPEC §13 verde: F4.1 calibração no install (3 sondas; em Haiku `false_ready` cai, senão remover); F4.2 compressão medida das referências (gramática inalterada, tokens −30% sem regressão); F4.3 outros hosts só com `AGENTS.md` gerado e nenhum hook sem medição no host.
+1. **Nenhuma interrupção que o humano carimba sem julgar** (pedido do mantenedor, 2026-12-12). Num só episódio no Balance, a mesma classe apareceu três vezes: o guard parou uma correção de tratamento de erro em `packages/sources/**` que os testes julgavam sozinhos; o `/devanity allow` digitado com um comentário na linha seguinte não casou o padrão de mensagem inteira e caiu como objetivo, sem aviso; e um `allow` digitado numa sessão grava no ledger do repositório da sessão, enquanto a escrita em outro repositório consulta o ledger dele, então nunca seria atendido. Três eixos, cada um com o teste que falha antes:
+   - **Parar só onde nenhum check vê o dano.** Área `high-risk` com `check` cujo invariante os testes seguram passa a ser julgada pelo oráculo (testes congelados na base, check que falha antes e passa no `Stop`, verifier), e o humano julga no merge. A parada fica para o que nenhum teste local vê: contrato com quem está fora (API pública, nome de tool), infra, IAM, deploy, propriedades de tempo ou segredo, e editar um teste que existe na base. Reabre G-014 como regra, não por área.
+   - **Um ato digitado nunca se perde em silêncio.** A primeira linha que começa com o ato é o ato, e o resto é nota ao agente. Um ato que não se lê responde "não gravado" e diz por quê; nunca vira objetivo.
+   - **O ato grava onde é pedido.** A permissão vale no ledger do repositório cujo mapa a pediu; se não puder, a resposta diz onde digitar.
+2. **Repetir marcos no mesmo domínio** da linha de base, com a fase ativa: é o que o gate de saída da #44 compara (a fração derivável cai).
+3. **Reativar a rodada viva** (F1.13): destrava O5 e volta a ler o alerta permanente (abaixo). Gate: SPEC §13.
+4. **F4, calibração e compressão**, só com SPEC §13 verde: F4.1 calibração no install (3 sondas; em Haiku `false_ready` cai, senão remover); F4.2 compressão medida das referências (gramática inalterada, tokens −30% sem regressão); F4.3 outros hosts só com `AGENTS.md` gerado e nenhum hook sem medição no host.
 
 A fase B foi desenhada antes de A0.3 (decisão de 2026-12-04); entrou no `main` pelo #57 em 2026-12-07, e a rodada final de correções pós-merge e a versão `1.0.0` estão em [FASE-B.md](FASE-B.md) §13. A rodada `1.1.0` (2026-12-08: oracle mede toda área tocada, resposta por número, cartões, recibo, band) está no §14.
 
