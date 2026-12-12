@@ -852,7 +852,8 @@ function main() {
       const intent = intentOf(raw) || (intentOf(head) === 'go' ? 'go' : null);
       const act = d ? 'decide' : a ? 'accept' : w ? 'allow' : intent === 'go' ? 'go' : null;
       const actPath = w ? (String(w[1] || '').trim().split(/\s+/).find((t) => t && !t.startsWith('--')) || null) : null;
-      const source = raw ? injectedBy(cwd, raw) : null;
+      // the act is its first line, so that line alone is also matched against what the agent scheduled
+      const source = raw ? injectedBy(cwd, raw) || (head !== raw ? injectedBy(cwd, head) : null) : null;
       if (raw) recordTurn(cwd, raw, d || a ? 'decide' : raw.startsWith('/') ? 'command' : 'message', payload.session_id, d ? String(d[1] || '').trim().split(/\s+/)[0] : null, act, actPath, source);
       // G-201: an authority act only counts when a person typed it; one the agent scheduled records nothing.
       if (act && source) {

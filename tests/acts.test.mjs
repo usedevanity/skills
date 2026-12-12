@@ -76,6 +76,16 @@ describe('a message that begins with an act is that act', () => {
     assert.equal(granted(d).length, 0);
   });
 
+  // G-201: the act is read from the first line, so the first line alone is what the agent may have
+  // scheduled; a note after it never turns a scheduled act into a typed one.
+  test('an act the agent scheduled stays not typed when a note follows it', async () => {
+    const d = repo();
+    ledger.append(d, 'events', { kind: 'scheduled_prompt', hashes: [ledger.promptHash('/devanity allow billing/**')] }, 's1');
+    const r = await say(d, '/devanity allow billing/**\nextra');
+    assert.match(r.stdout, /not recorded/, r.stdout);
+    assert.equal(granted(d).length, 0);
+  });
+
   test('an act it cannot read says so; it never becomes a goal for the router', async () => {
     const d = repo();
     const r = await say(d, '/devanity allow\nplease');
