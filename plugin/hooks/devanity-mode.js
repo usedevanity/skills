@@ -16,6 +16,8 @@
 // (c) 2026 DietrichGebert, MIT License), rewritten for this contract.
 
 const { spawnSync } = require('child_process');
+const fs = require('fs');
+const path = require('path');
 const rt = require('./devanity-runtime');
 const ledger = require('./devanity-ledger');
 const rulesMod = require('./devanity-rules');
@@ -256,12 +258,49 @@ function isPlaceholder(known, answer) {
   return !labels.includes(a) && !labels.includes(canon(m[1]));
 }
 
+const realOr = (p) => { try { return p ? fs.realpathSync(p) : null; } catch (e) { return null; } };
+
+// The repository that holds an absolute path, and the glob relative to its root: asked of git at
+// the deepest directory that exists before the first wildcard. Null when no repository holds it.
+function ownerOf(abs) {
+  const norm = path.normalize(abs);
+  const parts = norm.split(path.sep);
+  const wild = parts.findIndex((p) => /[*?[{]/.test(p));
+  let dir = parts.slice(0, wild < 0 ? parts.length : wild).join(path.sep) || path.sep;
+  while (!fs.existsSync(dir)) {
+    if (dir === path.dirname(dir)) return null;
+    dir = path.dirname(dir);
+  }
+  if (!fs.statSync(dir).isDirectory()) dir = path.dirname(dir);
+  const root = realOr(rt.gitToplevel(dir));
+  if (!root) return null;
+  // what lies past the directory that exists, wildcards included, is kept as typed
+  const rel = path.join(path.relative(root, fs.realpathSync(dir)), path.relative(dir, norm));
+  // outside the root is a `..` segment, never a name that only begins with two dots (`..cache`)
+  if (!rel || rel === '.' || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return null;
+  return { root, glob: rel.split(path.sep).join('/') };
+}
+
 // `/devanity allow <glob> [--standing]`: authority, not a choice. A human names what may be edited,
 // for the open change (the default, as `decide --path`) or for good (`--standing`, never expiring).
 // It is `decide` with a `yes` under an `A-` id, so the one writer of by:'human' stays one.
 function allow(args, cwd, sessionId) {
-  const { glob, standing } = rt.allowArgs(args);
-  if (!glob) return 'DEVANITY ALLOW: usage is `/devanity allow <glob> [--standing]`.';
+  const { glob: typed, standing } = rt.allowArgs(args);
+  if (!typed) return 'DEVANITY ALLOW: usage is `/devanity allow <glob> [--standing]`.';
+  // A path written whole names the repository that holds it: the grant goes to that repository's
+  // ledger, the one its guard reads. A relative glob counts only where it was typed (G-203).
+  if (path.isAbsolute(typed)) {
+    const owner = ownerOf(typed);
+    if (!owner) {
+      return `DEVANITY ALLOW: not recorded: no git repository holds ${rt.clip(typed, 200)}. `
+        + 'Name a path inside one, or a glob relative to this one.';
+    }
+    const flag = standing ? ' --standing' : '';
+    const here = realOr(rt.gitToplevel(cwd));
+    if (owner.root === here) return allow(`${owner.glob}${flag}`, cwd, sessionId);
+    return `${allow(`${owner.glob}${flag}`, owner.root, sessionId)} Recorded in the ledger of ${rt.clip(owner.root, 200)}.`;
+  }
+  const glob = typed;
   // One id per glob: the ledger folds records by id, so a second glob under an id already taken
   // would replace the first grant's path and revoke it without a word.
   const base = `A-${glob.split('/')[0].replace(/\.[^.]+$/, '').replace(/[^A-Za-z0-9_-]+/g, '-') || 'path'}`;
@@ -804,10 +843,13 @@ function main() {
       SESSION = typeof payload.session_id === 'string' && payload.session_id ? payload.session_id : null;
       const raw = String(payload.prompt || '').trim();
       const cwd = payload.cwd && String(payload.cwd).trim() ? String(payload.cwd) : process.cwd();
-      const d = DECIDE.exec(raw);
-      const a = ACCEPT.exec(raw);
-      const w = ALLOW.exec(raw);
-      const intent = intentOf(raw);
+      // A message that begins with an act is that act: its first line; the rest is a note to the
+      // agent. A message that only quotes an act after other text never is.
+      const head = raw.split(/\r?\n/, 1)[0].trim();
+      const d = DECIDE.exec(head);
+      const a = ACCEPT.exec(head);
+      const w = ALLOW.exec(head);
+      const intent = intentOf(raw) || (intentOf(head) === 'go' ? 'go' : null);
       const act = d ? 'decide' : a ? 'accept' : w ? 'allow' : intent === 'go' ? 'go' : null;
       const actPath = w ? (String(w[1] || '').trim().split(/\s+/).find((t) => t && !t.startsWith('--')) || null) : null;
       const source = raw ? injectedBy(cwd, raw) : null;

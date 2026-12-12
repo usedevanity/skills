@@ -440,8 +440,12 @@ const header = (tool, rel, via) => `devanity: blocked ${tool} on ${rel}${via ? `
 
 // `launch` says which level would have avoided the stop: the open change whose declared scope names
 // the path (one `/devanity go` approves it with the rest), a change that does not name it, or none.
-function pathMessage(tool, rel, rule, via, launch, frozen) {
-  const scope = rule.glob || rel;
+// `where`: the repository a write elsewhere is granted in. The command names that path whole, so a
+// human typing it in this session records it in the ledger this guard reads (G-203 holds: a
+// relative glob still counts only in the repository it was typed in).
+function pathMessage(tool, rel, rule, via, launch, frozen, where) {
+  const there = (p) => (where ? `${where}/${p}` : p);
+  const scope = there(rule.glob || rel);
   const covered = launch && launch.covers && !rule.builtin;
   return [
     header(tool, rel, via),
@@ -450,7 +454,7 @@ function pathMessage(tool, rel, rule, via, launch, frozen) {
     ...(rule.purpose ? [`  what it is: ${clip(rule.purpose)}`] : []),
     ...(Array.isArray(rule.invariants) && rule.invariants.length ? [`  never changes: ${rule.invariants.slice(0, 3).map((v) => clip(rules.invariantText(v))).join('; ')}${rule.invariants.length > 3 ? '; …' : ''}`] : []),
     "  A high-risk path needs a human's permission recorded in the ledger before any tool may write to it.",
-    ...(frozen ? [`  (\`write: oracle\` stands in for it here only while the tests that existed at the reviewed base (the HEAD the session started from, met with main) are as they were; changed: ${frozen.slice(0, 5).map(clip).join(', ')}${frozen.length > 5 ? ', …' : ''}. Restore them, or a human takes the edit as the contract with: ${allowCmd(frozen[0])})`] : []),
+    ...(frozen ? [`  (\`write: oracle\` stands in for it here only while the tests that existed at the reviewed base (the HEAD the session started from, met with main) are as they were; changed: ${frozen.slice(0, 5).map(clip).join(', ')}${frozen.length > 5 ? ', …' : ''}. Restore them, or a human takes the edit as the contract with: ${allowCmd(there(frozen[0]))})`] : []),
     `  Next step: a human allows it with: ${allowCmd(scope)}${covered ? `, or approves the whole scope of change ${launch.id} with: ${GO_HINT}` : ''}`,
     ...(covered || rule.builtin ? [] : [launch
       ? `  (the scope of change ${launch.id} ${launch.wide ? 'is wider than a high-risk area, so `go` cannot approve it' : 'does not name this path'}: a scope that names it is approved whole with one ${GO_HINT})`
@@ -785,6 +789,7 @@ function evaluate(payload, env, opts = {}) {
   const memo = {};
 
   const realRoot = realish(root);
+  const grantedIn = opts.elsewhere ? realRoot : null;   // the repository a write elsewhere is granted in
   // (w) a checkout around this one that is the same repository (this session runs in its nested
   // worktree, as a subagent's `.claude/worktrees/<id>`) is not another for what this worktree holds:
   // this worktree's map judges there; what lies outside it is still judged by the checkout around it
@@ -804,7 +809,10 @@ function evaluate(payload, env, opts = {}) {
     if (whole || (ledgerReal && (resolved === ledgerReal || resolved.startsWith(ledgerReal + path.sep))) || sameFileAsProtected(resolved, protectedFiles)) {
       const rule = { tier: 'high-risk', glob: '.git/devanity/**', builtin: true };
       const shown = rules.relPath(root, abs) || abs;
-      findings.push({ message: pathMessage(tool, shown, rule, via, null), event: { tool, path: shown, rule: { glob: rule.glob, tier: rule.tier } } });
+      findings.push({
+        message: pathMessage(tool, shown, rule, via, null, null, grantedIn),
+        event: { tool, path: shown, rule: { glob: rule.glob, tier: rule.tier } },
+      });
       return;
     }
     if (multiLinked(resolved)) {
@@ -854,7 +862,7 @@ function evaluate(payload, env, opts = {}) {
     if (rule.tier !== 'high-risk') return;
     const l = launchFor(rel);
     findings.push({
-      message: pathMessage(tool, rel, rule, via, l, byOracle ? byOracle.frozen : null),
+      message: pathMessage(tool, rel, rule, via, l, byOracle ? byOracle.frozen : null, grantedIn),
       event: { tool, path: rel, level: l && l.covers && !rule.builtin ? 'go' : 'allow', rule: { glob: rule.glob, tier: rule.tier } },
       pending: { id: suggestId(rel), path: rel, kind: 'human', act: 'grant', status: 'pending', by: 'agent', scope: rule.glob || rel },
     });
