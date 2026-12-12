@@ -598,8 +598,9 @@ function diffText(cmds, k, src, dir, shell) {
     for (let j = 0; j < until; j++) {
       const w = cmds[j];
       const cat = String((w.words[w.at] || {}).value || '') === 'cat' && w.words.length === w.at + 1 && w.reads.length === 1 && w.reads[0] === '';
-      // its text is what is applied only if the apply runs after it succeeded: every command from it to the apply joined by `&&`
-      const joined = cmds.slice(j + 1, until + 1).every((x) => x.op === '&&');
+      // its text is what is applied only if the apply runs only after it ran and succeeded: every command of the line, from the
+      // first to the apply, joined by `&&` (no `||`, branch or group that may skip the writer)
+      const joined = cmds.slice(1, until + 1).every((x) => x.op === '&&') && cmds.slice(0, until + 1).every((x) => !x.compound);
       if (cat && joined && !w.appends && w.writes.length === 1 && w.writes[0] === f && typeof w.stdin === 'string' && base === shell) written = w.stdin;
       else if (!readsOnly(w)) return null;
     }

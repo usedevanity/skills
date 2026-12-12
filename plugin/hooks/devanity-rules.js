@@ -495,7 +495,8 @@ function shellCommands(src) {
   // raw, every datum read as a command: for the authority patterns only, never as a local write
   const runsRemote = out.some((c) => c.ssh && (c.remote || c.reads.length || c.op === '|' || c.op === '|&'));
   const remote = [...out.filter((c) => c.remote).map((c) => c.remote), ...(runsRemote ? [...new Set(out.data)].map((d) => d.replace(/\\n/g, '\n')) : [])];
-  const commands = out.map(({ op, words, at, writes, reads, shown, stdin, appends }) => ({ op, words, at, writes, reads, shown, stdin, appends }));
+  const commands = out.map(({ op, words, at, writes, reads, shown, stdin, appends, compound }) => ({ op, words, at, writes, reads, shown, stdin,
+    appends, compound }));
   const result = { dynamic: dynamic || runsRemote, remote, commands };
   lastRead = { text, result };
   return result;
@@ -625,11 +626,14 @@ function readShell(s, i, inner, out) {
     if (!word) return;
     const r = redirect; redirect = null;
     if (word.quoted) out.data.push(word.value);
-    if (!r) { if (word.quoted || (cmd && cmd.words.length) || !RESERVED.has(word.value)) startCmd().words.push(word); }
+    if (!r) {
+      if (word.quoted || (cmd && cmd.words.length) || !RESERVED.has(word.value)) startCmd().words.push(word);
+      else startCmd().compound = true;   // after `!`, `if`, `then`, `else`, `{`…: whether it runs, or what its status means, is the shell's
+    }
     else if (r === 'write' || r === 'append') { startCmd().writes.push(word.value); if (r === 'append') cmd.appends = true; }   // `>>` keeps what was there
     else if (r === 'in') startCmd().reads.push(word.value);
-    else if (r === 'herestring') {   // its text, unless the shell expands or decodes something in it (`$'a\nb'`)
-      startCmd().reads.push(''); startCmd().stdin = /[$`\\]/.test(word.value) ? undefined : `${word.value}\n`; out.data.push(word.value);
+    else if (r === 'herestring') {   // its text, unless the shell expands or decodes something in it (`$'a\nb'`, `~/x`)
+      startCmd().reads.push(''); startCmd().stdin = /[$`\\~]/.test(word.value) ? undefined : `${word.value}\n`; out.data.push(word.value);
     }
     else { startCmd().reads.push(''); heredocs.push({ delim: word.value, strip: r === 'heredoc-', expand: !word.quoted, cmd: startCmd() }); }
     word = null;

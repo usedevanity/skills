@@ -1345,6 +1345,10 @@ describe('guard: a diff applied is a write on every path it names (PLAN item 2)'
       'git apply hid.diff', 'patch -p1 -i hid.diff', `cat > n.diff <<'EOF' <<< "$(cat p.diff)" && git apply n.diff\n${diff('src/x.py')}EOF`,
       "git apply q.diff & sed -i 's/src/billing/g' q.diff; wait", 'patch -p1 -i sp.diff',
       'printf -v GIT_WORK_TREE %s billing && export GIT_WORK_TREE && git apply src.diff', './ls && git apply q.diff', 'patch -p1 < ind.diff',
+      // verifier round 9: a here-string the shell expands from ~, a heredoc writer that may not run before the apply
+      `git apply <<< ~/"\n${diff('src/x.py')}"`, `true || cat > q.diff <<'EOF' && git apply q.diff\n${diff('src/x.py')}EOF`,
+      `if true; then :; else cat > q.diff <<'EOF'\n${diff('src/x.py')}EOF\nfi && git apply q.diff`,
+      `! cat > q.diff <<'EOF' && git apply q.diff\n${diff('src/x.py')}EOF`,
       'git diff --output=p.diff HEAD -- billing; git apply p.diff', `cat > q.diff <<'EOF'\n${diff('src/x.py')}EOF\ngit apply q.diff`];
     for (const withCeiling of [false, true]) {
       const d = repo();
