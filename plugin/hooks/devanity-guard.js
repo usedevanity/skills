@@ -572,7 +572,10 @@ const readsOnly = (w) => {
   const v = w.words.map((x) => x.value);
   const name = path.posix.basename(String(v[w.at] || ''));
   if (w.at >= v.length) return true;   // assignments alone
-  if (name === 'git') { const sub = v.slice(w.at + 1).find((a) => !a.startsWith('-')); return GIT_READERS.test(sub || '') && !v.some((a) => a === '-c'); }
+  if (name === 'git') {
+    const sub = v.slice(w.at + 1).find((a) => !a.startsWith('-'));
+    return GIT_READERS.test(sub || '') && !v.some((a) => a === '-c' || /^--o/.test(a));   // --output= writes a file
+  }
   return READERS.has(name);
 };
 // The text of the diff command k reads from `src` (`-`: its stdin), or null unless the guard is certain of it: the
@@ -586,7 +589,9 @@ function diffText(cmds, k, src, dir, shell) {
     for (let j = 0; j < until; j++) {
       const w = cmds[j];
       const cat = path.posix.basename(String((w.words[w.at] || {}).value || '')) === 'cat' && w.words.length === w.at + 1 && !w.reads.some(Boolean);
-      if (cat && !w.appends && w.writes.length === 1 && w.writes[0] === f && typeof w.stdin === 'string' && base === shell) written = w.stdin;
+      // its text is what is applied only if the apply runs after it succeeded: every command from it to the apply joined by `&&`
+      const joined = cmds.slice(j + 1, until + 1).every((x) => x.op === '&&');
+      if (cat && joined && !w.appends && w.writes.length === 1 && w.writes[0] === f && typeof w.stdin === 'string' && base === shell) written = w.stdin;
       else if (!readsOnly(w)) return null;
     }
     if (written !== null) return written;
@@ -692,7 +697,9 @@ function diffWrites(cmds, k, dir) {
     const text = strip === null ? null : diffText(cmds, k, src, dir, shell);
     // a mail `git am` decodes first: its encoded text names what the guard cannot read
     // a mail `git am` decodes first, or a series of patch files it opens itself: what it applies is not this text
+    const plain = (m) => /^\s*text\/plain\s*(?:;\s*charset="?(?:utf-8|us-ascii)"?\s*)?$/i.test(m[1]);   // anything else git am may rewrite
     const encoded = text !== null && ([...text.matchAll(/^content-transfer-encoding:(.*)$/gim)].some((m) => !/^\s*(?:7bit|8bit|binary)\s*$/i.test(m[1]))
+      || [...text.matchAll(/^content-type:(.*)$/gim)].some((m) => !plain(m))
       || (tool === 'git' && (/^# This series applies on GIT commit/m.test(text) || /stgit-series/.test(String(o.last('--patch-format'))))));
     const read = text === null || encoded ? null : diffNames(text, strip, tool === 'git' ? o.last('--directory') : null, tool === 'patch');
     if (!read || !read.ok) { out.push({ path: `<diff: ${src === '-' ? 'stdin' : src}>`, certain: false }); continue; }

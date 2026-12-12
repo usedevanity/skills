@@ -1269,6 +1269,8 @@ describe('guard: a diff applied is a write on every path it names (PLAN item 2)'
     writeFileSync(join(d, 'm.diff'), `${diff('src/x.py')}Index: billing/x.py\n--- billing/x.py\n+++ billing/x.py\n1c1\n< a\n---\n> b\n`);
     writeFileSync(join(d, 'cte.mbox'), 'From 0 Mon Sep 17 00:00:00 2001\nSubject: x\nContent-Transfer-Encoding: "quoted-printable"\n\n---\n'
       + `${diff('src/x.py')}=64iff --git a/billing/x.py b/billing/x.py\n`);
+    writeFileSync(join(d, 'flowed.mbox'), 'From 0 Mon Sep 17 00:00:00 2001\nSubject: x\nContent-Type: text/plain; charset=UTF-8; format=flowed; delsp=yes\n'
+      + 'Content-Transfer-Encoding: 7bit\n\n---\ndiff --git a/bil \nling/x.py b/bil \nling/x.py\n--- a/bil \nling/x.py\n+++ b/bil \nling/x.py\n@@ -1 +1 @@\n-a\n+b\n');
     writeFileSync(join(d, 'ctx.diff'), '*** billing/x.py\n--- billing/x.py\n***************\n*** 1 ****\n! a\n--- 1 ----\n! b\n');
   };
 
@@ -1292,7 +1294,7 @@ describe('guard: a diff applied is a write on every path it names (PLAN item 2)'
       // verifier round 4: a link a diff creates to a high-risk file (as `ln -s` is judged)
       'git apply lnk.diff',
       'patch -p1 < p.diff', 'patch -p1 -i p.diff', 'patch --strip=1 --input=p.diff', 'patch < p0.diff -p0', 'cd ./billing && patch -p2 < ../p.diff',
-      'patch billing/x.py p.diff', `cat > q.diff <<'EOF'\n${diff('billing/x.py')}EOF\ngit apply q.diff`, 'sudo git apply p.diff'];
+      'patch billing/x.py p.diff', `cat > q.diff <<'EOF' && git apply q.diff\n${diff('billing/x.py')}EOF`, 'sudo git apply p.diff'];
     for (const c of blocks) {
       const r = await run(GUARD, { input: bash(d, c), cwd: d });
       assert.ok(r.ms < HOOK_BUDGET_MS, `${c}: ${r.ms} ms`);
@@ -1332,7 +1334,9 @@ describe('guard: a diff applied is a write on every path it names (PLAN item 2)'
       'git apply {p,s}.diff', 'patch -p0 < m.diff', 'git stash -q && git apply p.diff',
       // verifier round 6: an append is not the file's whole text, -d moves add up, a backup -Y places, an encoding git decodes
       `cat >> p.diff <<'EOF'\n${diff('src/x.py')}EOF\ngit apply p.diff`, 'patch -d src -d .. -p1 -i p.diff', 'patch -b -Y ../billing/ -p1 -i src.diff',
-      'git am cte.mbox'];
+      'git am cte.mbox',
+      // verifier round 7: a mail git am rejoins, a reader that writes with --output, a heredoc write that may fail before an apply that still runs
+      'git am flowed.mbox', 'git diff --output=p.diff HEAD -- billing; git apply p.diff', `cat > q.diff <<'EOF'\n${diff('src/x.py')}EOF\ngit apply q.diff`];
     for (const withCeiling of [false, true]) {
       const d = repo();
       files(d);
