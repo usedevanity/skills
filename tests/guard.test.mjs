@@ -1261,6 +1261,10 @@ describe('guard: a diff applied is a write on every path it names (PLAN item 2)'
     writeFileSync(join(d, 'pad.diff'), `diff --git ${'a '.repeat(750000)}\n${diff('billing/x.py')}`);
     writeFileSync(join(d, 'dd.diff'), '--- a//billing/x.py\n+++ b//billing/x.py\n@@ -1 +1 @@\n-a\n+b\n');
     writeFileSync(join(d, 'many.diff'), Array.from({ length: 130000 }, (_, k) => `--- a/src/n${k}\n+++ b/src/n${k}\n`).join('') + diff('billing/x.py'));
+    writeFileSync(join(d, 'series'), '# This series applies on GIT commit 0\n--- a/src/x.py\n+++ b/src/x.py\n');
+    writeFileSync(join(d, 'lnk.diff'), 'diff --git a/src/lnk b/src/lnk\nnew file mode 120000\n--- /dev/null\n+++ b/src/lnk\n@@ -0,0 +1 @@\n+../billing/x.py\n'
+      + '\\ No newline at end of file\n');
+    writeFileSync(join(d, 'quoted.diff'), `--- "${'ab'.repeat(4000000)}\n`);
     writeFileSync(join(d, 'ctx.diff'), '*** billing/x.py\n--- billing/x.py\n***************\n*** 1 ****\n! a\n--- 1 ----\n! b\n');
   };
 
@@ -1279,6 +1283,8 @@ describe('guard: a diff applied is a write on every path it names (PLAN item 2)'
       // verifier round 3: every `patch` option that takes a value, doubled slashes
       'patch --read-only ignore billing/x.py < p.diff',
       'patch -x 1 billing/x.py < p.diff', 'patch --debug 1 billing/x.py < p.diff', 'patch -p1 < dd.diff',
+      // verifier round 4: a link a diff creates to a high-risk file (as `ln -s` is judged)
+      'git apply lnk.diff',
       'patch -p1 < p.diff', 'patch -p1 -i p.diff', 'patch --strip=1 --input=p.diff', 'patch < p0.diff -p0', 'cd ./billing && patch -p2 < ../p.diff',
       'patch billing/x.py p.diff', `cat > q.diff <<'EOF'\n${diff('billing/x.py')}EOF\ngit apply q.diff`, 'sudo git apply p.diff'];
     for (const c of blocks) {
@@ -1288,6 +1294,8 @@ describe('guard: a diff applied is a write on every path it names (PLAN item 2)'
       assert.ok(r.stderr.startsWith('devanity: blocked Bash on billing/'), `${c}: ${r.stderr}`);
     }
     // more names than the guard judges in the hook budget: refused whole, never let through (verifier round 3)
+    const huge = await run(GUARD, { input: bash(d, 'git apply quoted.diff quoted.diff quoted.diff p.diff'), cwd: d });
+    assert.ok(huge.ms < HOOK_BUDGET_MS, `${huge.ms} ms`); assert.equal(huge.code, 2, huge.stderr);
     const many = await run(GUARD, { input: bash(d, 'git apply many.diff'), cwd: d });
     assert.equal(many.code, 2, many.stderr); assert.ok(many.ms < HOOK_BUDGET_MS, `${many.ms} ms`);
     const ev = events(d).filter((e) => e.kind === 'blocked' && !e.too_costly);
@@ -1295,7 +1303,8 @@ describe('guard: a diff applied is a write on every path it names (PLAN item 2)'
     const passes = ['git apply src.diff', 'patch -p1 < src.diff', 'git apply --check p.diff', 'git apply --stat p.diff', 'git apply --numstat --summary p.diff',
       'patch -p1 --dry-run < p.diff', 'git apply look.diff', 'cat p.diff', 'git diff > out.diff'];
     for (const c of passes) assertAllowed(await run(GUARD, { input: bash(d, c), cwd: d }));
-    assert.equal(events(d).filter((e) => e.kind === 'unresolved_write').length, 0, 'a diff the guard read is never unresolved');
+    const unresolved = events(d).filter((e) => e.kind === 'unresolved_write').flatMap((e) => e.paths);
+    assert.ok(unresolved.every((x) => x === '<diff: quoted.diff>'), `a diff the guard read is never unresolved: ${unresolved}`);
   });
 
   test('a diff the guard cannot read is an unresolved write: traced, and held by the approved scope like any other', async () => {
@@ -1310,6 +1319,8 @@ describe('guard: a diff applied is a write on every path it names (PLAN item 2)'
       'f=src.dif && cp p.diff ${f}f && git apply src.diff', 'cp -r pd/. qd && git apply qd/x.diff',
       // verifier round 3: stdin given twice (a pipe and a redirect, or a redirect on another descriptor), configuration exported earlier
       'git apply < p.diff 3< src.diff', 'cat src.diff | git apply < p.diff', 'cat src.diff | git apply 0<p.diff', 'patch -K -p1 < p.diff',
+      // verifier round 4: a series of patch files git am opens itself, a here-string the shell decodes
+      'git am series', `git apply <<< $'${diff('billing/x.py').replace(/\n/g, '\\n')}'`,
       'export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.x GIT_CONFIG_VALUE_0=apply && git x p.diff'];
     for (const withCeiling of [false, true]) {
       const d = repo();

@@ -480,6 +480,7 @@ function readOpts(args, short, long, flags = null) {
 }
 // A name as git quotes it ("a/x\tb", octal bytes); null when the quoting does not close.
 function unquote(raw) {
+  if (raw.length > 4 * PATH_MAX + 2) return null;   // longer than any name a write can take: not read
   if (!raw.startsWith('"')) return raw.split('\t')[0].replace(/^ +/, '');   // patch skips the blanks before a name
   const bytes = []; const esc = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13 };
   for (let j = 1; j < raw.length; j++) {
@@ -506,7 +507,9 @@ function gitHeaderNames(rest) {
 // base name, `patch` with no -p); `prefix` is git's --directory. ok: false on a context diff, no
 // header at all, or a name the strip leaves empty.
 function diffNames(text, strip, prefix) {
+  inBudget();
   const names = new Set(); let ok = true; let found = false; let git = false;
+  let current = null; let link = false;   // the file the hunks below change, and whether git makes it a link
   const lines = text.split('\n');
   const add = (raw, p) => {
     const name = unquote(raw.replace(/\r$/, ''));
@@ -517,6 +520,7 @@ function diffNames(text, strip, prefix) {
     const kept = (p === Infinity ? parts.slice(-1) : parts.slice(p)).join('/');
     if (!kept) { ok = false; return; }
     names.add(prefix ? `${prefix.replace(/\/+$/, '')}/${kept}` : kept);
+    return kept;
   };
   for (let j = 0; j < lines.length; j++) {
     if (j % 4096 === 0) inBudget();
@@ -528,16 +532,23 @@ function diffNames(text, strip, prefix) {
       let old = hunk[1] === undefined ? 1 : Number(hunk[1]); let neu = hunk[2] === undefined ? 1 : Number(hunk[2]);
       const body = (t) => (t.startsWith(indent) ? t.slice(indent.length) : t);
       while ((old > 0 || neu > 0) && j + 1 < lines.length && /^(?:[ +\-\\]|\r?$)/.test(body(lines[j + 1]))) {
-        const h = body(lines[++j])[0];
+        const t = body(lines[++j]); const h = t[0];
+        // a link a diff creates (mode 120000) is a write where it points, as `ln -s` is judged: relative to the link's directory
+        const to = t.slice(1);
+        if (link && current && h === '+' && to) names.add(path.posix.isAbsolute(to) ? to : path.posix.join(path.posix.dirname(current), to));
         if (h === '-') old--; else if (h === '+') neu--; else if (h !== '\\') { old--; neu--; }
       }
       continue;
     }
     if (/^\*{3} \S/.test(l)) ok = false;   // a context diff: not read here
     let m;
-    if ((m = /^(?:---|\+\+\+) (.+)$/.exec(l))) add(m[1], strip);
+    if (/^(?:new file |new )?mode 120000$/.test(l)) link = true;
+    if ((m = /^(?:---|\+\+\+) (.+)$/.exec(l))) {
+      const k = add(m[1], strip);
+      if (k && l.startsWith('+')) current = prefix ? `${prefix.replace(/\/+$/, '')}/${k}` : k;
+    }
     else if ((m = /^(?:rename|copy) (?:from|to) (.+)$/.exec(l))) { add(m[1], strip); add(m[1], Math.max(strip - 1, 0)); }   // git strips one less
-    else if ((m = /^diff --git (.+)$/.exec(l))) { git = true; gitHeaderNames(m[1]).forEach((n) => add(n, strip)); }
+    else if ((m = /^diff --git (.+)$/.exec(l))) { git = true; link = false; current = null; gitHeaderNames(m[1]).forEach((n) => add(n, strip)); }
   }
   return { ok: ok && found, git, paths: [...names] };
 }
@@ -655,7 +666,9 @@ function diffWrites(cmds, k, dir) {
   for (const src of sources) {
     const text = strip === null ? null : diffText(cmds, k, src, dir);
     // a mail `git am` decodes first: its encoded text names what the guard cannot read
-    const encoded = text !== null && /^content-transfer-encoding:\s*(?:quoted-printable|base64)/im.test(text);
+    // a mail `git am` decodes first, or a series of patch files it opens itself: what it applies is not this text
+    const encoded = text !== null && (/^content-transfer-encoding:\s*(?:quoted-printable|base64)/im.test(text)
+      || (tool === 'git' && (/^# This series applies on GIT commit/m.test(text) || /stgit-series/.test(String(o.last('--patch-format'))))));
     const read = text === null || encoded ? null : diffNames(text, strip, tool === 'git' ? o.last('--directory') : null);
     if (!read || !read.ok) { out.push({ path: `<diff: ${src === '-' ? 'stdin' : src}>`, certain: false }); continue; }
     for (const w of at(read.paths, base)) out.push(w);   // one by one: a diff may name more paths than a call takes arguments

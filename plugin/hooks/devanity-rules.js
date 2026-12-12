@@ -628,8 +628,8 @@ function readShell(s, i, inner, out) {
     if (!r) { if (word.quoted || (cmd && cmd.words.length) || !RESERVED.has(word.value)) startCmd().words.push(word); }
     else if (r === 'write') startCmd().writes.push(word.value);
     else if (r === 'in') startCmd().reads.push(word.value);
-    else if (r === 'herestring') {   // its text, unless the shell expands something in it
-      startCmd().reads.push(''); startCmd().stdin = /[$`]/.test(word.value) ? undefined : `${word.value}\n`; out.data.push(word.value);
+    else if (r === 'herestring') {   // its text, unless the shell expands or decodes something in it (`$'a\nb'`)
+      startCmd().reads.push(''); startCmd().stdin = /[$`\\]/.test(word.value) ? undefined : `${word.value}\n`; out.data.push(word.value);
     }
     else { startCmd().reads.push(''); heredocs.push({ delim: word.value, strip: r === 'heredoc-', expand: !word.quoted, cmd: startCmd() }); }
     word = null;
