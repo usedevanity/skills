@@ -1270,7 +1270,8 @@ describe('guard: a diff applied is a write on every path it names (PLAN item 2)'
     writeFileSync(join(d, 'cte.mbox'), 'From 0 Mon Sep 17 00:00:00 2001\nSubject: x\nContent-Transfer-Encoding: "quoted-printable"\n\n---\n'
       + `${diff('src/x.py')}=64iff --git a/billing/x.py b/billing/x.py\n`);
     writeFileSync(join(d, 'flowed.mbox'), 'From 0 Mon Sep 17 00:00:00 2001\nSubject: x\nContent-Type: text/plain; charset=UTF-8; format=flowed; delsp=yes\n'
-      + 'Content-Transfer-Encoding: 7bit\n\n---\ndiff --git a/bil \nling/x.py b/bil \nling/x.py\n--- a/bil \nling/x.py\n+++ b/bil \nling/x.py\n@@ -1 +1 @@\n-a\n+b\n');
+      + 'Content-Transfer-Encoding: 7bit\n\n---\ndiff --git a/bil \nling/x.py b/bil \nling/x.py\n'
+      + '--- a/bil \nling/x.py\n+++ b/bil \nling/x.py\n@@ -1 +1 @@\n-a\n+b\n');
     writeFileSync(join(d, 'ctx.diff'), '*** billing/x.py\n--- billing/x.py\n***************\n*** 1 ****\n! a\n--- 1 ----\n! b\n');
   };
 
