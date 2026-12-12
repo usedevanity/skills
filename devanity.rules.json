@@ -99,7 +99,8 @@
             "G-004-2"
           ]
         }
-      ]
+      ],
+      "write": "oracle"
     },
     "scripts/**": {
       "tier": "high-risk",
@@ -115,7 +116,8 @@
             "A-scripts"
           ]
         }
-      ]
+      ],
+      "write": "oracle"
     },
     "plugin/scripts/**": {
       "tier": "high-risk",
@@ -124,7 +126,8 @@
       "invariants": [
         "dependency-free",
         "observation never changes the verdict"
-      ]
+      ],
+      "write": "oracle"
     },
     ".claude-plugin/**": {
       "tier": "high-risk",
@@ -148,7 +151,8 @@
     "plugin/templates/**": {
       "tier": "high-risk",
       "check": "node --test tests/rules-ci.test.mjs",
-      "purpose": "the consumers' reference CI job, copied by init"
+      "purpose": "the consumers' reference CI job, copied by init",
+      "write": "oracle"
     },
     "evals/harness/**": {
       "tier": "normal",
