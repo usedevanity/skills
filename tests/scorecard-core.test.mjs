@@ -616,3 +616,23 @@ describe('verifier round 6', () => {
     assert.throws(() => observationsFromBalance({ measurements: [{ indicator: 'x', version: 1, status: 'measured', value: 3, scope: { kind: 'repository', id: 'one' } }] }, reg.state(), { subject: 'clinic', period: '2026-01' }), /scope/);
   });
 });
+
+describe('verifier round 7', () => {
+  test('a write never lands through a link anywhere on its path', () => {
+    const dir = fresh();
+    const outside = fresh();
+    mkdirSync(join(dir, 'records'), { recursive: true });
+    mkdirSync(outside, { recursive: true });
+    symlinkSync(outside, join(dir, 'records', '2026'));
+    assert.throws(() => openRegistry(dir).write({ kind: 'subject', key: 'x', name: 'x', operators: [] }, ana, day('2026-03-01')), /records\/2026 is not a directory a registry owns/);
+  });
+
+  test('a Balance assessment with a malformed analyzer or commit is refused', () => {
+    const reg = clinic();
+    reg.write({ kind: 'measure', key: 'm.a', title: 'A', method: 'objective', scale: 'ratio', source: 'balance:x@1' }, ana, day('2026-01-02'));
+    const m = [{ indicator: 'x', version: 1, status: 'measured', value: 3 }];
+    for (const extra of [{ analyzer: 'balance' }, { analyzer: {} }, { snapshot: { commit: { sha: 'abc' } } }]) {
+      assert.throws(() => observationsFromBalance({ measurements: m, ...extra }, reg.state(), { subject: 'clinic', period: '2026-01' }), /analyzer|commit/);
+    }
+  });
+});

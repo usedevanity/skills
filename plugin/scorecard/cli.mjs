@@ -38,11 +38,14 @@ function parseArgs(argv) {
   const positional = [];
   const flags = {};
   const booleans = new Set(['json', 'floor', 'with-criteria', 'help']);
+  // A flag nobody reads is a typo, and a typo in --registry would write somewhere else in silence.
+  const valued = new Set(['as', 'as-of', 'base', 'kind', 'measure', 'period', 'rationale', 'registry', 'scorecard', 'subject']);
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (!a.startsWith('--')) positional.push(a);
+    if (!a.startsWith('--') || a === '-') positional.push(a);
     else if (booleans.has(a.slice(2))) flags[a.slice(2)] = true;
-    else if (i + 1 >= argv.length) throw new UsageError(`${a} needs a value`);
+    else if (!valued.has(a.slice(2))) throw new UsageError(`${a} is no flag\n\n${USAGE}`);
+    else if (i + 1 >= argv.length || argv[i + 1] === '') throw new UsageError(`${a} needs a value`);
     else flags[a.slice(2)] = argv[++i];
   }
   return { positional, flags };
@@ -81,7 +84,8 @@ function instantOf(text) {
   const m = INSTANT.exec(text);
   if (!m) return null;
   const d = new Date(text.length === 10 ? `${text}T00:00:00.000Z` : text);
-  const calendar = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  const calendar = new Date(0);
+  calendar.setUTCFullYear(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
   if (Number.isNaN(d.getTime()) || calendar.getUTCMonth() !== Number(m[2]) - 1 || calendar.getUTCDate() !== Number(m[3])) return null;
   return d;
 }

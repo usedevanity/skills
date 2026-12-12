@@ -164,6 +164,17 @@ export function openRegistry(dir = DEFAULT_DIR) {
       const reason = admit(record, s);
       if (reason) throw new RegistryError(reason);
       const path = join(dir, pathOf(record.id));
+      // Every directory on the way is the registry's own, or the record would land where no read finds it.
+      for (const part of ['records', join('records', record.id.slice(0, 4)), join('records', record.id.slice(0, 4), record.id.slice(4, 6))]) {
+        let st;
+        try {
+          st = lstatSync(join(dir, part));
+        } catch (e) {
+          if (e.code === 'ENOENT') break;
+          throw new RegistryError(`${part.split(sep).join('/')} cannot be read (${e.code ?? e.message})`);
+        }
+        if (!st.isDirectory()) throw new RegistryError(`${part.split(sep).join('/')} is not a directory a registry owns`);
+      }
       try {
         mkdirSync(join(path, '..'), { recursive: true });
         writeFileSync(path, `${JSON.stringify(record, null, 2)}\n`, { flag: 'wx' });

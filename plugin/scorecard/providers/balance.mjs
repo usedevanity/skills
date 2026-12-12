@@ -31,8 +31,11 @@ export function observationsFromBalance(assessment, state, { subject, period }) 
     }
   }
   if (items.length === 0) throw new ProviderError(`no measure of the registry names an indicator this assessment holds; apply a pack, or define a measure whose source is balance:<indicator>@<version>`);
-  const analyzer = assessment.analyzer ? `${assessment.analyzer.id}@${assessment.analyzer.version}` : undefined;
+  const a = assessment.analyzer;
+  if (a !== undefined && (!a || typeof a !== 'object' || typeof a.id !== 'string' || !['string', 'number'].includes(typeof a.version))) throw new ProviderError('analyzer must be { id, version }');
   const commit = assessment.snapshot?.commit;
+  if (commit !== undefined && (typeof commit !== 'string' || !/^[0-9a-f]{7,64}$/.test(commit))) throw new ProviderError('snapshot.commit must be a commit id');
+  const analyzer = a ? `${a.id}@${a.version}` : undefined;
   return {
     kind: 'observation',
     subject,

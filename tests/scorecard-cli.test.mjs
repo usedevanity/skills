@@ -300,3 +300,21 @@ describe('verifier round 6, at the command line', () => {
     assert.match(two.stderr, /record takes 1 argument/);
   });
 });
+
+describe('verifier round 7, at the command line', () => {
+  test('a pack entry never names its own kind, and a flag nobody knows or an empty registry is refused', () => {
+    const cwd = fresh();
+    subject(cwd);
+    const sly = join(cwd, 'sly.json');
+    writeFileSync(sly, JSON.stringify({ pack: 'p', version: 1, scorecard: { title: 'P' }, elements: [], measures: [{ key: 'other.m', kind: 'criterion', subject: 'other', measure: 'm', rules: [], else: 'met' }], links: [] }));
+    const p = cli(cwd, person, ['pack', 'apply', sly, '--subject', 'balance']);
+    assert.equal(p.code, 1);
+    assert.match(p.stderr, /measures\[0\] names a kind/);
+    const typo = cli(cwd, person, ['list', '--regsitry', 'x']);
+    assert.equal(typo.code, 2);
+    assert.match(typo.stderr, /--regsitry is no flag/);
+    const empty = cli(cwd, person, ['list', '--registry', '']);
+    assert.equal(empty.code, 2);
+    assert.match(empty.stderr, /--registry needs a value/);
+  });
+});
