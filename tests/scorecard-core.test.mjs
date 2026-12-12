@@ -419,9 +419,12 @@ describe('verifier round 2', () => {
     const r = statusOf(reg, '2026-02');
     assert.equal(r.status, 'unjudged');
     assert.match(r.note, /observed under a version of m.wait that changed its meaning after 2026-02 began/);
-    reg.write({ kind: 'measure', key: 'm.wait', title: 'Mean wait in hours', method: 'objective', scale: 'ratio', unit: 'h', direction: 'down' }, ana, day('2026-03-10'));
     observe(reg, '2026-03', 0.2, day('2026-03-11'));
-    assert.equal(statusOf(reg, '2026-03').status, 'met', 'a new title is no new meaning');
+    assert.match(statusOf(reg, '2026-03').note, /criterion .* was fixed for m.wait before it changed its meaning/, 'a bar in minutes never reads hours');
+    reg.write({ kind: 'criterion', key: 'c.wait', subject: 'clinic', measure: 'm.wait', rules: [{ status: 'met', op: 'le', value: 0.5 }], else: 'missed' }, ana, day('2026-03-20'));
+    reg.write({ kind: 'measure', key: 'm.wait', title: 'Mean wait in hours', method: 'objective', scale: 'ratio', unit: 'h', direction: 'down' }, ana, day('2026-03-21'));
+    observe(reg, '2026-04', 0.2, day('2026-04-11'));
+    assert.equal(statusOf(reg, '2026-04').status, 'met', 'a new title is no new meaning');
   });
 
   test('verify refuses a new record dated at the base last instant, not only before it', () => {
@@ -696,5 +699,18 @@ describe('verifier round 9', () => {
     const read = readScorecard(fold([...records, twin]), 'clinic.card', { period: '2026-03' });
     assert.equal(read.distribution.missed, 1);
     assert.equal(read.worst.length, 1);
+  });
+});
+
+describe('a criterion reads the measure it was fixed for', () => {
+  test('reordered levels, a new unit or a reversed direction leave the period unjudged until a person re-fixes the bar', () => {
+    const reg = clinic();
+    reg.write({ kind: 'measure', key: 'm.tier', title: 'Tier', method: 'subjective', scale: 'ordinal', levels: ['low', 'mid', 'high'] }, ana, day('2026-01-02'));
+    reg.write({ kind: 'criterion', key: 'c.tier', subject: 'clinic', measure: 'm.tier', rules: [{ status: 'met', op: 'ge', value: 'mid' }], else: 'missed' }, ana, day('2026-01-02', 13));
+    reg.write({ kind: 'measure', key: 'm.tier', title: 'Tier', method: 'subjective', scale: 'ordinal', levels: ['high', 'mid', 'low'] }, ana, day('2026-03-01'));
+    reg.write({ kind: 'observation', subject: 'clinic', period: '2026-04', activity: { name: 'x' }, origin: 'extracted', items: [{ measure: 'm.tier', value: 'high' }] }, ci, day('2026-04-02'));
+    const r = series(reg.state(), 'clinic', 'm.tier')[0].results[0];
+    assert.equal(r.status, 'unjudged');
+    assert.match(r.note, /criterion .* was fixed for m.tier before it changed its meaning/);
   });
 });
