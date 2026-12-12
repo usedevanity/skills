@@ -1,6 +1,6 @@
 // What a reader sees. The default view of any node is the distribution of its children's statuses,
 // worst first: a mean would let a met hide a missed.
-import { add, distribution, evaluate, STATUSES } from './judge.mjs';
+import { distribution, evaluate, STATUSES } from './judge.mjs';
 import { period } from './records.mjs';
 
 const ZERO = Object.fromEntries(STATUSES.map((k) => [k, 0]));
@@ -22,11 +22,24 @@ export function readScorecard(s, key, { period: periodText, subject } = {}) {
   const elements = liveOf(s, 'element').filter((e) => e.scorecard === key);
   const links = liveOf(s, 'link');
   const worst = [];
+  // A node's distribution counts each verdict once, however many paths lead to it: a measure under
+  // two objectives shows in both, and once in whatever holds them both.
+  const held = new WeakMap();
+  const evaluated = new Map();
+  const tally = (verdicts) => {
+    const d = { ...ZERO };
+    for (const status of verdicts.values()) d[status] += 1;
+    return d;
+  };
 
   const measureNode = (m) => {
-    const results = evaluate(s, who, m.key, periodText);
-    for (const r of results) if (['missed', 'watch'].includes(r.status)) worst.push({ measure: m.key, ...r });
-    return {
+    let results = evaluated.get(m.key);
+    if (!results) {
+      results = evaluate(s, who, m.key, periodText);
+      evaluated.set(m.key, results);
+      for (const r of results) if (['missed', 'watch'].includes(r.status)) worst.push({ measure: m.key, ...r });
+    }
+    const out = {
       key: m.key,
       title: m.title,
       ...(m.unit ? { unit: m.unit } : {}),
@@ -35,6 +48,8 @@ export function readScorecard(s, key, { period: periodText, subject } = {}) {
       results,
       distribution: distribution(results),
     };
+    held.set(out, new Map(results.map((r, i) => [`${m.key}\u0000${r.instance ?? ''}\u0000${r.instance === undefined ? i : ''}`, r.status])));
+    return out;
   };
 
   const reached = new Set();
@@ -42,21 +57,23 @@ export function readScorecard(s, key, { period: periodText, subject } = {}) {
     reached.add(e.key);
     // An initiative is shown by what it supports, never as a child, so what sits under one is a root.
     const children = elements.filter((c) => c.parent === e.key && c.type !== 'initiative' && !reached.has(c.key)).sort((a, b) => (a.key < b.key ? -1 : 1)).map(node);
-    const measures = links.filter((l) => l.type === 'measures' && l.to === e.key).map((l) => live(s, l.from)).filter(Boolean).sort((a, b) => (a.key < b.key ? -1 : 1)).map(measureNode);
+    const measures = [...new Set(links.filter((l) => l.type === 'measures' && l.to === e.key).map((l) => l.from))].map((k) => live(s, k)).filter(Boolean).sort((a, b) => (a.key < b.key ? -1 : 1)).map(measureNode);
     const initiatives = links.filter((l) => l.type === 'supports' && l.to === e.key).map((l) => live(s, l.from)).filter(Boolean).map((i) => ({ key: i.key, title: i.title, ...(i.owner ? { owner: i.owner } : {}) }));
-    let d = { ...ZERO };
-    for (const x of [...children, ...measures]) d = add(d, x.distribution);
-    return {
+    const verdicts = new Map();
+    for (const x of [...children, ...measures]) for (const [id, status] of held.get(x)) verdicts.set(id, status);
+    const out = {
       key: e.key,
       type: e.type,
       title: e.title,
       ...(e.owner ? { owner: e.owner } : {}),
       version: e.id,
-      distribution: d,
+      distribution: tally(verdicts),
       ...(measures.length ? { measures } : {}),
       ...(initiatives.length ? { initiatives } : {}),
       ...(children.length ? { children } : {}),
     };
+    held.set(out, verdicts);
+    return out;
   };
 
   // An element whose parent is retired, an initiative or in a cycle is still read, as a root that
@@ -70,8 +87,9 @@ export function readScorecard(s, key, { period: periodText, subject } = {}) {
     const parent = elements.find((e) => e.key === r.key)?.parent;
     if (parent !== undefined) r.detached = parent;
   }
-  let total = { ...ZERO };
-  for (const r of roots) total = add(total, r.distribution);
+  const all = new Map();
+  for (const r of roots) for (const [id, status] of held.get(r)) all.set(id, status);
+  const total = tally(all);
   const keys = new Set([...elements.map((e) => e.key), ...links.filter((l) => l.type === 'measures' && elements.some((e) => e.key === l.to)).map((l) => l.from)]);
   const hypotheses = links
     .filter((l) => l.type === 'hypothesis' && (keys.has(l.from) || keys.has(l.to)))

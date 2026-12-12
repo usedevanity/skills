@@ -667,3 +667,34 @@ describe('verifier round 8', () => {
     assert.match(at.problems.join('\n'), /elsewhere.json: a record lives at/);
   });
 });
+
+describe('verifier round 9', () => {
+  test('a link drawn twice is refused, and a measure under two objectives counts once above them', () => {
+    const reg = clinic();
+    waitCriterion(reg);
+    assert.throws(() => reg.write({ kind: 'link', key: 'l.again', type: 'measures', from: 'm.wait', to: 'o.wait' }, ana, day('2026-01-02')), /l.wait already links m.wait to o.wait/);
+    reg.write({ kind: 'element', key: 'o.flow', scorecard: 'clinic.card', type: 'objective', title: 'Flow', parent: 'p.patients' }, ana, day('2026-01-02', 13));
+    reg.write({ kind: 'link', key: 'l.flow', type: 'measures', from: 'm.wait', to: 'o.flow' }, ana, day('2026-01-02', 14));
+    observe(reg, '2026-03', 90, day('2026-03-02'));
+    const read = readScorecard(reg.state(), 'clinic.card', { period: '2026-03' });
+    const p = read.perspectives[0];
+    assert.deepEqual(p.children.map((c) => c.distribution.missed), [1, 1], 'each objective shows the verdict');
+    assert.equal(p.distribution.missed, 1, 'the perspective counts it once');
+    assert.equal(read.distribution.missed, 1);
+    assert.equal(read.worst.length, 1);
+  });
+
+  test('a link drawn twice on two branches and merged is counted once', () => {
+    const reg = clinic();
+    waitCriterion(reg);
+    observe(reg, '2026-03', 90, day('2026-03-02'));
+    const records = reg.load().records;
+    const link = records.find((r) => r.key === 'l.wait');
+    const twin = { ...link, id: `${link.id.slice(0, 19)}-0000beef`, key: 'l.twin' };
+    delete twin.digest;
+    twin.digest = digestOf(twin);
+    const read = readScorecard(fold([...records, twin]), 'clinic.card', { period: '2026-03' });
+    assert.equal(read.distribution.missed, 1);
+    assert.equal(read.worst.length, 1);
+  });
+});

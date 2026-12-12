@@ -119,6 +119,8 @@ A sétima rodada (7 sondas, 2 resistiram) achou: um link no ano ou no mês de `r
 
 A oitava rodada (7 sondas, 5 resistiram; autoridade, bifurcação, revisão entre ramos e fronteiras de período resistiram) achou: um objetivo sob uma iniciativa aninhada era lido duas vezes, seu `missed` contado em dobro; `loadAt` contava um link guardado no git como registro. Agora uma iniciativa nunca é filha na árvore, e o que fica sob ela é raiz desligada, lida uma vez; `loadAt` lê pelo modo do git e confere o caminho pelo id, como `load`.
 
+A nona rodada (7 sondas, 5 resistiram) achou que o mesmo veredito podia contar duas vezes: dois vínculos `measures` iguais, ou uma medida sob dois objetivos somada no nó que os contém. Agora um vínculo igual a outro vivo é recusado, e cada nó conta cada veredito (medida, instância) uma vez, por quantos caminhos chegue a ele. O diretório do registro é o que quem chama nomeia; dentro dele, a escrita nunca segue um link.
+
 Esta fase **não afirma** que um scorecard melhora alguma coisa. Os testes T1 (o esquema é agnóstico: três domínios sem código de domínio) e T2 (a história é reprodutível) do relatório viram testes automatizados aqui; T3 a T7 (distribuição contra média com leitores, separação de escrita contra trapaça, setas que predizem, controle estatístico, revisões que mudam decisões) exigem dados reais e ficam para depois de dois ciclos de revisão do primeiro scorecard.
 
 ## 7. Fatias

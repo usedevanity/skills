@@ -118,7 +118,12 @@ function referencesProblem(r, s) {
         cascades: 'an objective to an objective of another scorecard',
         hypothesis: 'a measure or an objective to a measure or an objective',
       }[r.type];
-      return ok ? null : `a ${r.type} link runs from ${shape}`;
+      if (!ok) return `a ${r.type} link runs from ${shape}`;
+      // One arrow, one link: a second would count the same verdict twice.
+      for (const d of s.defs.values()) {
+        if (d.kind === 'link' && d.head.key !== r.key && !d.head.retired && d.head.type === r.type && d.head.from === r.from && d.head.to === r.to) return `${d.head.key} already links ${r.from} to ${r.to}`;
+      }
+      return null;
     }
     case 'criterion':
       return criterionProblem(r, s);
