@@ -195,7 +195,7 @@ describe('S6 and S7: concurrent writers and an append-only history', () => {
     const repo = fresh();
     mkdirSync(repo);
     git(repo, 'init', '-q', '-b', 'main');
-    const dir = join(repo, '.devanity', 'registry');
+    const dir = join(repo, '.scorecard');
     const reg = clinic(openRegistry(dir));
     waitCriterion(reg);
     commit(repo, 'base');

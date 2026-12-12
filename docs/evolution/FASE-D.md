@@ -87,7 +87,7 @@ plugin/skills/scorecard/  a segunda capacidade: como um agente usa o registro se
 ```
 
 - `core/` não importa `providers/`, `packs/` nem `cli.mjs` (um teste lê os imports). Um pacote é dado, nunca código: aplicá-lo grava propostas (agente) ou definições (humano) pelo mesmo caminho de qualquer escrita.
-- O registro vive no repositório de quem o usa, por padrão em `.devanity/registry/`, um arquivo por registro em `records/AAAA/MM/<id>.json`, versionado pelo git. Um arquivo por registro faz o merge nunca conflitar e o "só acréscimo" ser verificável (`verify --base <ref>`).
+- O registro vive no repositório de quem o usa, por padrão em `.scorecard/` (fora de `.devanity/`, que guarda o que agente nunca grava: no registro o agente grava observações e propostas, e `admit` decide o que cada um pode acrescentar), um arquivo por registro em `records/AAAA/MM/<id>.json`, versionado pelo git. Um arquivo por registro faz o merge nunca conflitar e o "só acréscimo" ser verificável (`verify --base <ref>`).
 - `deferred:` a leitura dobra todos os registros a cada chamada, O(registros); um índice por chave quando um registro passar de ~10⁵ registros ou a leitura passar de 1 s.
 
 ## 5. O que muda fora deste repositório
