@@ -1259,6 +1259,8 @@ describe('guard: a diff applied is a write on every path it names (PLAN item 2)'
       + 'diff --git a/bil=\nling/x.py b/bil=\nling/x.py\n--- a/bil=\nling/x.py\n+++ b/bil=\nling/x.py\n@@ -1 +1 @@\n-a\n+b\n');
     mkdirSync(join(d, 'pd'), { recursive: true }); writeFileSync(join(d, 'pd', 'x.diff'), diff('billing/x.py'));
     writeFileSync(join(d, 'pad.diff'), `diff --git ${'a '.repeat(750000)}\n${diff('billing/x.py')}`);
+    writeFileSync(join(d, 'dd.diff'), '--- a//billing/x.py\n+++ b//billing/x.py\n@@ -1 +1 @@\n-a\n+b\n');
+    writeFileSync(join(d, 'many.diff'), Array.from({ length: 130000 }, (_, k) => `--- a/src/n${k}\n+++ b/src/n${k}\n`).join('') + diff('billing/x.py'));
     writeFileSync(join(d, 'ctx.diff'), '*** billing/x.py\n--- billing/x.py\n***************\n*** 1 ****\n! a\n--- 1 ----\n! b\n');
   };
 
@@ -1274,6 +1276,9 @@ describe('guard: a diff applied is a write on every path it names (PLAN item 2)'
       'cd ./billing && git apply ../plain.diff', 'patch -p0 < ws.diff', 'patch -b -B billing/ -p1 < src.diff', 'patch -p1 -r billing/r.rej < src.diff',
       // verifier round 2: an indented diff (patch reads it), a 1.5 MB header line read inside the hook budget
       'patch -p1 < ind.diff', 'git apply pad.diff',
+      // verifier round 3: every `patch` option that takes a value, doubled slashes
+      'patch --read-only ignore billing/x.py < p.diff',
+      'patch -x 1 billing/x.py < p.diff', 'patch --debug 1 billing/x.py < p.diff', 'patch -p1 < dd.diff',
       'patch -p1 < p.diff', 'patch -p1 -i p.diff', 'patch --strip=1 --input=p.diff', 'patch < p0.diff -p0', 'cd ./billing && patch -p2 < ../p.diff',
       'patch billing/x.py p.diff', `cat > q.diff <<'EOF'\n${diff('billing/x.py')}EOF\ngit apply q.diff`, 'sudo git apply p.diff'];
     for (const c of blocks) {
@@ -1282,7 +1287,10 @@ describe('guard: a diff applied is a write on every path it names (PLAN item 2)'
       assertBlocked(r, 'billing/', '/devanity allow billing/**');
       assert.ok(r.stderr.startsWith('devanity: blocked Bash on billing/'), `${c}: ${r.stderr}`);
     }
-    const ev = events(d).filter((e) => e.kind === 'blocked');
+    // more names than the guard judges in the hook budget: refused whole, never let through (verifier round 3)
+    const many = await run(GUARD, { input: bash(d, 'git apply many.diff'), cwd: d });
+    assert.equal(many.code, 2, many.stderr); assert.ok(many.ms < HOOK_BUDGET_MS, `${many.ms} ms`);
+    const ev = events(d).filter((e) => e.kind === 'blocked' && !e.too_costly);
     assert.ok(ev.length >= blocks.length && ev.every((e) => e.rule && e.rule.glob === 'billing/**'), JSON.stringify(ev));
     const passes = ['git apply src.diff', 'patch -p1 < src.diff', 'git apply --check p.diff', 'git apply --stat p.diff', 'git apply --numstat --summary p.diff',
       'patch -p1 --dry-run < p.diff', 'git apply look.diff', 'cat p.diff', 'git diff > out.diff'];
@@ -1299,7 +1307,10 @@ describe('guard: a diff applied is a write on every path it names (PLAN item 2)'
       'perl -pi -e s/src/billing/g q.diff && git apply q.diff', 'env -C billing patch -p2 < p.diff', 'git -c alias.ap=apply ap p.diff',
       // verifier round 2: a mail git decodes, aliases from the command line, a patch file an earlier write may land on
       'git am qp.mbox', 'A=apply git --config-env=alias.x=A x p.diff', 'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.x GIT_CONFIG_VALUE_0=apply git x p.diff',
-      'f=src.dif && cp p.diff ${f}f && git apply src.diff', 'cp -r pd/. qd && git apply qd/x.diff'];
+      'f=src.dif && cp p.diff ${f}f && git apply src.diff', 'cp -r pd/. qd && git apply qd/x.diff',
+      // verifier round 3: stdin given twice (a pipe and a redirect, or a redirect on another descriptor), configuration exported earlier
+      'git apply < p.diff 3< src.diff', 'cat src.diff | git apply < p.diff', 'cat src.diff | git apply 0<p.diff', 'patch -K -p1 < p.diff',
+      'export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.x GIT_CONFIG_VALUE_0=apply && git x p.diff'];
     for (const withCeiling of [false, true]) {
       const d = repo();
       files(d);
@@ -1316,7 +1327,8 @@ describe('guard: a diff applied is a write on every path it names (PLAN item 2)'
       }
       assert.equal(events(d).filter((e) => e.kind === 'guard_error').length, 0, 'the guard never failed open');
       // asking a tool its version or help applies nothing (verifier round 2)
-      for (const c of ['patch --version', 'git apply -h', 'git am --show-current-patch']) assertAllowed(await run(GUARD, { input: bash(d, c), cwd: d }));
+      for (const c of ['patch --version', 'git apply -h', 'git am --show-current-patch', 'git am --quit', 'git apply --check --no-add p.diff',
+        'git apply --summary --no-recount p.diff']) assertAllowed(await run(GUARD, { input: bash(d, c), cwd: d }));
     }
   });
 

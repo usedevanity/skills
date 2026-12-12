@@ -445,33 +445,38 @@ const DIFF_MAX = 8 << 20;
 const APPLY = {
   git: { short: 'pC', long: [['directory', 1], ['include', 1], ['exclude', 1], ['whitespace', 1], ['build-fake-ancestor', 1], ['patch-format', 1],
     ['resolvemsg', 1], ['show-current-patch', 0], ['check', 0], ['stat', 0], ['numstat', 0], ['summary', 0], ['apply', 0]] },
-  patch: { short: 'pdioDFrBVYzg', long: [['strip', 1], ['directory', 1], ['input', 1], ['output', 1], ['reject-file', 1], ['ifdef', 1], ['fuzz', 1],
+  patch: { short: 'pdioDFrBVYzgx', flags: 'bcefElnNRstTuvZ', long: [['debug', 1], ['read-only', 1], ['merge', 0], ['backup', 0], ['backup-if-mismatch', 0],
+    ['no-backup-if-mismatch', 0], ['batch', 0], ['binary', 0], ['context', 0], ['ed', 0], ['follow-symlinks', 0], ['force', 0], ['forward', 0],
+    ['ignore-whitespace', 0], ['normal', 0], ['posix', 0], ['quiet', 0], ['silent', 0], ['remove-empty-files', 0], ['reverse', 0], ['set-time', 0],
+    ['set-utc', 0], ['unified', 0], ['verbose', 0], ['strip', 1], ['directory', 1], ['input', 1], ['output', 1], ['reject-file', 1], ['ifdef', 1], ['fuzz', 1],
     ['prefix', 1], ['suffix', 1], ['basename-prefix', 1], ['version', 0], ['help', 0], ['version-control', 1], ['get', 1],
     ['quoting-style', 1], ['reject-format', 1], ['dry-run', 0]] },
 };
 // Options as getopt reads them: short clusters (`-Np1`), a value attached or next, long names by any
 // unique prefix (`--dir=x`), operands after `--`.
-function readOpts(args, short, long) {
+function readOpts(args, short, long, flags = null) {
   const opts = []; const operands = [];
-  const named = (given) => { const n = long.find(([l]) => l === given) || long.find(([l]) => l.startsWith(given)); return n || [given, 0]; };
+  const named = (given) => { const n = long.find(([l]) => l === given) || long.find(([l]) => l.startsWith(given)); return n || [given, 0, true]; };
+  let unknown = false;   // an option the table does not hold: whether it takes a value is not known
   for (let j = 0; j < args.length; j++) {
     const a = args[j];
     if (a === '--') { operands.push(...args.slice(j + 1)); break; }
     if (a === '-' || !a.startsWith('-')) { operands.push(a); continue; }
     if (a.startsWith('--')) {
       const eq = a.indexOf('=');
-      const [l, valued] = named(a.slice(2, eq > 0 ? eq : undefined));
+      const [l, valued, odd] = named(a.slice(2, eq > 0 ? eq : undefined));
+      if (odd) unknown = true;
       opts.push([`--${l}`, eq > 0 ? a.slice(eq + 1) : valued ? args[++j] : true]);
       continue;
     }
     for (let x = 1; x < a.length; x++) {
-      if (!short.includes(a[x])) { opts.push([`-${a[x]}`, true]); continue; }
+      if (!short.includes(a[x])) { if (flags !== null && !flags.includes(a[x])) unknown = true; opts.push([`-${a[x]}`, true]); continue; }
       opts.push([`-${a[x]}`, x + 1 < a.length ? a.slice(x + 1) : args[++j]]);
       break;
     }
   }
   const last = (...names) => { for (let k = opts.length - 1; k >= 0; k--) if (names.includes(opts[k][0])) return opts[k][1]; return undefined; };
-  return { has: (...names) => opts.some(([o]) => names.includes(o)), all: opts.map(([o]) => o), last, operands };
+  return { has: (...names) => opts.some(([o]) => names.includes(o)), all: opts.map(([o]) => o), last, operands, unknown };
 }
 // A name as git quotes it ("a/x\tb", octal bytes); null when the quoting does not close.
 function unquote(raw) {
@@ -508,7 +513,7 @@ function diffNames(text, strip, prefix) {
     if (name === null) { ok = false; return; }
     if (name === '/dev/null') return;
     found = true;
-    const parts = name.split('/');
+    const parts = name.replace(/\/{2,}/g, '/').split('/');   // patch folds a run of slashes into one
     const kept = (p === Infinity ? parts.slice(-1) : parts.slice(p)).join('/');
     if (!kept) { ok = false; return; }
     names.add(prefix ? `${prefix.replace(/\/+$/, '')}/${kept}` : kept);
@@ -568,7 +573,10 @@ function diffText(cmds, k, src, dir) {
     } catch (e) { return null; }
   };
   if (src !== '-' && src !== '/dev/stdin') return readFile(src);
-  if (c.op === '|' || c.op === '|&') {
+  // stdin given twice (a pipe and a redirect, or two redirects: one may be another descriptor) is not read
+  const piped = c.op === '|' || c.op === '|&';
+  if (c.reads.length > 1 || (piped && c.reads.length)) return null;
+  if (piped) {
     const p = cmds[k - 1];
     const v = p ? p.words.map((x) => x.value) : [];
     return p && path.posix.basename(String(v[p.at] || '')) === 'cat' && v.length === p.at + 2 && !p.reads.length ? readFile(v[p.at + 1], k - 1) : null;
@@ -594,9 +602,10 @@ function diffWrites(cmds, k, dir) {
   const aliases = new Set();
   const into = (base, to) => (!base || !to || UNRESOLVED.test(to) ? null : path.isAbsolute(to) ? to : `${base}${path.sep}${to}`);
   if (tool === 'git') {
-    if (v.slice(0, c.at).some((a) => /^GIT_(?:DIR|WORK_TREE)=/.test(a))) tree = false;
-    // configuration given on the command line may define an alias for any subcommand
-    const configured = v.slice(0, c.at).some((a) => /^GIT_CONFIG_(?:COUNT|PARAMETERS|KEY_\d+)=/.test(a));
+    // set before git or exported earlier in the command: a tree placed elsewhere, configuration that may define an alias
+    const env = [...v.slice(0, c.at), ...cmds.slice(0, k).flatMap((x) => x.words.map((w) => w.value))];
+    if (env.some((a) => /^GIT_(?:DIR|WORK_TREE)=/.test(a))) tree = false;
+    const configured = env.some((a) => /^GIT_CONFIG(?:_COUNT|_PARAMETERS|_KEY_\d+)?=/.test(a));
     let j = 0;
     for (; j < args.length && args[j].startsWith('-'); j++) {
       if (args[j] === '-C') dir = into(dir, args[++j]);
@@ -610,11 +619,14 @@ function diffWrites(cmds, k, dir) {
     if (args[j] !== 'apply' && args[j] !== 'am') return [];
     args = args.slice(j + 1);
   } else if (tool !== 'patch') return [];
-  const o = readOpts(args, APPLY[tool].short, APPLY[tool].long);
+  const o = readOpts(args, APPLY[tool].short, APPLY[tool].long, APPLY[tool].flags || null);
   // a version, help or the patch in progress shown: nothing applied
-  if (o.has('--help', '-h', '--show-current-patch') || (tool === 'patch' && o.has('--version', '-v'))) return [];
+  if (o.has('--help', '-h', '--show-current-patch', '--quit') || (tool === 'patch' && o.has('--version', '-v'))) return [];
+  // patch: an option the table does not know may take the next word, which would then read as the file patched
+  if (tool === 'patch' && o.unknown) return [{ path: '<diff: patch with an option not read>', certain: false }];
   // reading, never writing: a check, a dry run, git's statistics; --apply or any --no-* may turn the apply back on
-  const reads = o.has('--check', '--stat', '--numstat', '--summary') && !o.has('--apply') && !o.all.some((n) => n.startsWith('--no-'));
+  const undoes = (n) => n.startsWith('--no-') && ['check', 'stat', 'numstat', 'summary', 'apply'].some((w) => w.startsWith(n.slice(5)));
+  const reads = o.has('--check', '--stat', '--numstat', '--summary') && !o.has('--apply') && !o.all.some(undoes);
   if (tool === 'git' && reads) return [];
   if (tool === 'patch' && o.has('--dry-run')) return [];
   const at = (names, base) => names.map((n) => (base
@@ -646,12 +658,12 @@ function diffWrites(cmds, k, dir) {
     const encoded = text !== null && /^content-transfer-encoding:\s*(?:quoted-printable|base64)/im.test(text);
     const read = text === null || encoded ? null : diffNames(text, strip, tool === 'git' ? o.last('--directory') : null);
     if (!read || !read.ok) { out.push({ path: `<diff: ${src === '-' ? 'stdin' : src}>`, certain: false }); continue; }
-    out.push(...at(read.paths, base));
+    for (const w of at(read.paths, base)) out.push(w);   // one by one: a diff may name more paths than a call takes arguments
     // a diff with no `diff --git` header is applied from the directory git runs in, not the tree's top
-    if (tool === 'git' && !read.git && dir && base !== dir) out.push(...at(read.paths, dir));
+    if (tool === 'git' && !read.git && dir && base !== dir) for (const w of at(read.paths, dir)) out.push(w);
     const backup = tool === 'patch' ? o.last('-B', '--prefix') : undefined;
     if (backup !== undefined) {
-      out.push(...read.paths.map((n) => `${backup}${n}`).flatMap((t) => (UNRESOLVED.test(t) ? [{ path: t, certain: false }] : at([t], base))));
+      for (const n of read.paths) out.push(UNRESOLVED.test(`${backup}${n}`) ? { path: `${backup}${n}`, certain: false } : at([`${backup}${n}`], base)[0]);
     }
   }
   return out;
