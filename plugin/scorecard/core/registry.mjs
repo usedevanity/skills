@@ -8,7 +8,9 @@ import { admit } from './authority.mjs';
 import { DEFINITIONS, RecordError, seal, validate } from './records.mjs';
 import { fold } from './state.mjs';
 
-export const DEFAULT_DIR = '.devanity/registry';
+// Outside .devanity/, which holds what an agent never writes: an agent writes observations and
+// proposals here, and admit() decides what each writer may add.
+export const DEFAULT_DIR = '.scorecard';
 
 export class RegistryError extends Error {}
 

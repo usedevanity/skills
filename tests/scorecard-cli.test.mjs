@@ -136,7 +136,7 @@ describe('verify and the command line', () => {
     const cwd = fresh();
     subject(cwd);
     assert.match(cli(cwd, person, ['verify']).stdout, /1 record\(s\): every one well formed, admitted, and only added to/);
-    const dir = join(cwd, '.devanity', 'registry', 'records', '2026', '11');
+    const dir = join(cwd, '.scorecard', 'records', '2026', '11');
     const file = join(dir, readdirSync(dir)[0]);
     writeFileSync(file, readFileSync(file, 'utf8').replace('"Balance"', '"Other"'));
     const r = cli(cwd, person, ['verify']);
@@ -244,7 +244,7 @@ describe('verifier round 4, at the command line', () => {
     assert.equal(r.code, 2);
     assert.match(r.stderr, /--as-of/);
     json(cli(cwd, person, ['pack', 'apply', 'software-architecture', '--subject', 'balance', '--json']));
-    writeFileSync(join(cwd, '.devanity', 'registry', 'records', 'junk.json'), '{bad');
+    writeFileSync(join(cwd, '.scorecard', 'records', 'junk.json'), '{bad');
     const read = cli(cwd, person, ['read', 'balance.software-architecture', '--period', '2026-12']);
     assert.equal(read.code, 0);
     assert.match(read.stdout, /1 file\(s\) unreadable and not counted/);
@@ -316,5 +316,14 @@ describe('verifier round 7, at the command line', () => {
     const empty = cli(cwd, person, ['list', '--registry', '']);
     assert.equal(empty.code, 2);
     assert.match(empty.stderr, /--registry needs a value/);
+  });
+});
+
+describe('where the registry lives', () => {
+  test('by default outside the state the guard keeps from agents, so an agent proposes without touching it', () => {
+    const cwd = fresh();
+    json(cli(cwd, agent, ['pack', 'apply', 'software-architecture', '--subject', 'balance', '--json']));
+    assert.ok(readdirSync(join(cwd, '.scorecard', 'records')).length > 0);
+    assert.throws(() => readdirSync(join(cwd, '.devanity')), /ENOENT/);
   });
 });

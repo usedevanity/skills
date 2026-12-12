@@ -16,7 +16,7 @@ The registry records what is wanted (definitions: subjects, scorecards, elements
 node "${CLAUDE_PLUGIN_ROOT}/scorecard/cli.mjs" <command> [--json]
 ```
 
-The registry is `.devanity/registry/` of the repository you are in, or `--registry <dir>`. Ask for `--json` and read the fields; `--help` lists every command.
+The registry is `.scorecard/` of the repository you are in, or `--registry <dir>`. Ask for `--json` and read the fields; `--help` lists every command.
 
 ## What you may write
 
