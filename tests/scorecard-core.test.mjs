@@ -205,7 +205,7 @@ describe('S6 and S7: concurrent writers and an append-only history', () => {
     git(repo, 'checkout', '-qb', 'two');
     waitCriterion(reg, ana, day('2026-02-02'), 40);
     commit(repo, 'two');
-    git(repo, 'merge', '-q', '--no-edit', 'one');
+    git(repo, '-c', 'user.email=a@b', '-c', 'user.name=a', 'merge', '-q', '--no-edit', 'one');
     const problems = verify(load(dir).records, { base: loadAt(dir, 'main').records });
     assert.equal(problems.length, 1);
     assert.match(problems[0], /not admitted: supersedes must name .* the version of c.wait in force/);
