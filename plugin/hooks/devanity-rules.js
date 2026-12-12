@@ -495,8 +495,8 @@ function shellCommands(src) {
   // raw, every datum read as a command: for the authority patterns only, never as a local write
   const runsRemote = out.some((c) => c.ssh && (c.remote || c.reads.length || c.op === '|' || c.op === '|&'));
   const remote = [...out.filter((c) => c.remote).map((c) => c.remote), ...(runsRemote ? [...new Set(out.data)].map((d) => d.replace(/\\n/g, '\n')) : [])];
-  const commands = out.map(({ op, words, at, writes, reads, shown, stdin, appends, compound }) => ({ op, words, at, writes, reads, shown, stdin,
-    appends, compound }));
+  const commands = out.map(({ op, words, at, writes, reads, shown, stdin, appends, compound, grouped }) => ({ op, words, at, writes, reads, shown,
+    stdin, appends, compound, grouped }));
   const result = { dynamic: dynamic || runsRemote, remote, commands };
   lastRead = { text, result };
   return result;
@@ -618,17 +618,22 @@ function parseShell(s, i, inner, out) {
 }
 
 function readShell(s, i, inner, out) {
-  let cmd = null; let word = null; let redirect = null; let op = ';'; let depth = 0;
+  let cmd = null; let word = null; let redirect = null; let op = ';'; let depth = 0; let block = 0;
   const heredocs = [];
   const w = () => (word = word || { value: '', shown: '', quoted: false });
-  const startCmd = () => (cmd = cmd || { op, words: [], writes: [], reads: [] });
+  // `grouped`: inside `( )` or a block (`{ }`, if, while, for, case): its output and status are the group's, not its own
+  const startCmd = () => (cmd = cmd || { op, words: [], writes: [], reads: [], grouped: depth > 0 || block > 0 });
   const endWord = () => {
     if (!word) return;
     const r = redirect; redirect = null;
     if (word.quoted) out.data.push(word.value);
     if (!r) {
       if (word.quoted || (cmd && cmd.words.length) || !RESERVED.has(word.value)) startCmd().words.push(word);
-      else startCmd().compound = true;   // after `!`, `if`, `then`, `else`, `{`…: whether it runs, or what its status means, is the shell's
+      else {
+        if (/^(?:if|while|until|for|case|select|\{)$/.test(word.value)) block++;
+        else if (/^(?:fi|done|esac|\})$/.test(word.value)) block = Math.max(0, block - 1);
+        startCmd().compound = true;
+      }   // after `!`, `if`, `then`, `else`, `{`…: whether it runs, or what its status means, is the shell's
     }
     else if (r === 'write' || r === 'append') { startCmd().writes.push(word.value); if (r === 'append') cmd.appends = true; }   // `>>` keeps what was there
     else if (r === 'in') startCmd().reads.push(word.value);

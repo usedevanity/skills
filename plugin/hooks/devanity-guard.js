@@ -554,7 +554,12 @@ function diffNames(text, strip, prefix, strict = false) {
       if (k && l.startsWith('+')) current = prefix ? `${prefix.replace(/\/+$/, '')}/${k}` : k;
     }
     else if ((m = /^(?:rename|copy) (?:from|to) (.+)$/.exec(l))) { add(m[1], strip); add(m[1], Math.max(strip - 1, 0)); }   // git strips one less
-    else if ((m = /^diff --git (.+)$/.exec(l))) { git = true; link = false; current = null; gitHeaderNames(m[1]).forEach((n) => add(n, strip)); }
+    else if ((m = /^diff --git (.+)$/.exec(l))) {
+      git = true; link = false; current = null;
+      const both = gitHeaderNames(m[1]);
+      if (strict && !both.length) ok = false;   // patch reads names from a header whose halves the guard cannot tell apart
+      both.forEach((n) => add(n, strip));
+    }
   }
   return { ok: ok && found && indents.size <= 1, git, paths: [...names] };
 }
@@ -585,17 +590,38 @@ const readsOnly = (w) => {
 // The text of the diff command k reads from `src` (`-`: its stdin), or null unless the guard is certain of it: the
 // operand is read from `dir` (git -C, patch -d), stdin from `shell`, where the shell opens it. Every command before it
 // in this one only reads, or is the `cat > f <<'EOF'` that wrote the very file; a name the shell expands is not read.
+// What a line holds, read once per line however many applies it has (a rescan per apply is quadratic): whether it
+// redefines a name, runs a job in the background, where its first writer is, how many writers it has, where GIT_ is named.
+const LINES = new WeakMap();
+function lineFacts(cmds) {
+  let f = LINES.get(cmds);
+  if (f) return f;
+  f = { untrusted: false, background: false, writers: [], git: Infinity };
+  cmds.forEach((x, j) => {
+    if (j % 1024 === 0) inBudget();
+    if (x.op === '&') f.background = true;
+    if (x.words.some((w) => /^(?:PATH|BASH_ENV|ENV)=|\($|^(?:alias|function|enable|hash)$/.test(w.value))) f.untrusted = true;
+    if (f.git === Infinity && x.words.some((w) => /GIT_/.test(w.value))) f.git = j;
+    if (!readsOnly(x)) f.writers.push(j);
+  });
+  LINES.set(cmds, f);
+  return f;
+}
 function diffText(cmds, k, src, dir, shell) {
   const c = cmds[k];
+  const facts = lineFacts(cmds);
   // names the line redefines (PATH, a function, an alias) make no command a known reader
-  if (cmds.some((x) => x.words.some((w) => /^(?:PATH|BASH_ENV|ENV)=|\($|^(?:alias|function|enable|hash)$/.test(w.value)))) return null;
+  if (facts.untrusted) return null;
   // a background job or a pipeline runs beside the apply: then nothing else in the line may write
-  const beside = cmds.some((x) => x.op === '&') || /^\|/.test(c.op) || /^\|/.test((cmds[k + 1] || {}).op || '');
-  if (beside && cmds.some((x, j) => j !== k && !readsOnly(x))) return null;
+  const beside = facts.background || /^\|/.test(c.op) || /^\|/.test((cmds[k + 1] || {}).op || '');
+  if (beside && facts.writers.some((j) => j !== k)) return null;
+  const firstWriter = facts.writers.length ? facts.writers[0] : Infinity;
   const readFile = (f, base, until = k) => {
     if (!f || UNRESOLVED.test(f) || /[{]/.test(f) || /^[<>]\(/.test(f) || (!path.isAbsolute(f) && !base)) return null;
     let written = null;
-    for (let j = 0; j < until; j++) {
+    // past the first writer, only the one heredoc writer of f may stand before the apply
+    if (firstWriter < until && facts.writers.filter((j) => j < until).length > 1) return null;
+    for (let j = firstWriter; j < until; j++) {
       const w = cmds[j];
       const cat = String((w.words[w.at] || {}).value || '') === 'cat' && w.words.length === w.at + 1 && w.reads.length === 1 && w.reads[0] === '';
       // its text is what is applied only if the apply runs only after it ran and succeeded: every command of the line, from the
@@ -618,14 +644,30 @@ function diffText(cmds, k, src, dir, shell) {
   if (piped) {
     const p = cmds[k - 1];
     const v = p ? p.words.map((x) => x.value) : [];
-    const cat = p && String(v[p.at] || '') === 'cat' && v.length === p.at + 2 && !p.reads.length && !p.writes.length;
+    // one `cat f` alone feeds the pipe: a group or block before the pipe feeds it all its commands' output
+    const cat = p && !p.grouped && !p.compound && String(v[p.at] || '') === 'cat' && v.length === p.at + 2 && !p.reads.length && !p.writes.length;
     return cat ? readFile(v[p.at + 1], shell, k - 1) : null;
   }
   const from = c.reads[c.reads.length - 1];
   if (from === undefined) return null;
   if (from !== '') return readFile(from, shell);
-  for (let j = 0; j < k; j++) if (!readsOnly(cmds[j])) return null;   // a heredoc's text is certain; a write before it still may change the tree
+  if (firstWriter < k) return null;   // a heredoc's text is certain; a write before it still may change the tree
   return typeof c.stdin === 'string' && c.stdin.length <= DIFF_MAX ? c.stdin : null;
+}
+// A mail git am rewrites before applying: a transfer encoding other than 7bit, 8bit or binary, a type other than plain text in
+// utf-8 or ascii, a header folded onto the next line. Read line by line on `\n` alone: a `\r` or a line separator inside a
+// header line is part of it, as git reads it.
+function mailRewrites(text) {
+  const lines = text.split('\n');
+  for (let j = 0; j < lines.length; j++) {
+    const l = lines[j].replace(/\r$/, '');
+    const cte = /^content-transfer-encoding:/i.test(l); const ct = /^content-type:/i.test(l);
+    if (!cte && !ct) { if (/content-(?:transfer-encoding|type)/i.test(l) && !/^[ +\-]/.test(l)) return true; continue; }
+    if (/^[ \t]/.test(lines[j + 1] || '')) return true;
+    if (cte && !/^content-transfer-encoding:[ \t]*(?:7bit|8bit|binary)[ \t]*$/i.test(l)) return true;
+    if (ct && !/^content-type:[ \t]*text\/plain[ \t]*(?:;[ \t]*charset="?(?:utf-8|us-ascii)"?[ \t]*)?$/i.test(l)) return true;
+  }
+  return false;
 }
 // The writes of command k when it applies a diff: [{path, certain}], absolute where certain.
 function diffWrites(cmds, k, dir) {
@@ -640,9 +682,8 @@ function diffWrites(cmds, k, dir) {
   const into = (base, to) => (!base || !to || UNRESOLVED.test(to) || /[{]/.test(to) ? null : path.isAbsolute(to) ? to : `${base}${path.sep}${to}`);
   if (tool === 'git') {
     // set before git or exported earlier in the command: a tree placed elsewhere, configuration that may define an alias
-    const env = [...v.slice(0, c.at), ...cmds.slice(0, k).flatMap((x) => x.words.map((w) => w.value))];
     // any GIT_ variable named before git (set, exported, read, printed into): a tree or configuration the guard does not follow
-    const configured = env.some((a) => /GIT_/.test(a));
+    const configured = lineFacts(cmds).git < k || v.slice(0, c.at).some((a) => /GIT_/.test(a));
     if (configured) tree = false;
     let j = 0;
     for (; j < args.length && args[j].startsWith('-'); j++) {
@@ -660,6 +701,8 @@ function diffWrites(cmds, k, dir) {
   const o = readOpts(args, APPLY[tool].short, APPLY[tool].long, APPLY[tool].flags || null);
   // a version, help or the patch in progress shown: nothing applied
   if (o.has('--help', '-h', '--show-current-patch', '--quit') || (tool === 'patch' && o.has('--version', '-v'))) return [];
+  // git am resuming applies the patch it stored, not what it is given now
+  if (tool === 'git' && o.has('--continue', '--skip', '--resolved', '-r', '--abort', '--retry')) return [{ path: '<diff: git am resumed>', certain: false }];
   // patch: an option the table does not know may take the next word, which would then read as the file patched
   if (tool === 'patch' && o.unknown) return [{ path: '<diff: patch with an option not read>', certain: false }];
   // reading, never writing: a check, a dry run, git's statistics; --apply or any --no-* may turn the apply back on
@@ -702,9 +745,7 @@ function diffWrites(cmds, k, dir) {
     const text = strip === null ? null : diffText(cmds, k, src, dir, shell);
     // a mail `git am` decodes first: its encoded text names what the guard cannot read
     // a mail `git am` decodes first, or a series of patch files it opens itself: what it applies is not this text
-    const plain = (m) => /^\s*text\/plain\s*(?:;\s*charset="?(?:utf-8|us-ascii)"?\s*)?$/i.test(m[1]);   // anything else git am may rewrite
-    const encoded = text !== null && ([...text.matchAll(/^content-transfer-encoding:(.*)$/gim)].some((m) => !/^\s*(?:7bit|8bit|binary)\s*$/i.test(m[1]))
-      || [...text.matchAll(/^content-type:(.*)$/gim)].some((m) => !plain(m))
+    const encoded = text !== null && (mailRewrites(text)
       || (tool === 'git' && (/^# This series applies on GIT commit/m.test(text) || /stgit-series/.test(String(o.last('--patch-format'))))));
     const read = text === null || encoded ? null : diffNames(text, strip, tool === 'git' ? o.last('--directory') : null, tool === 'patch');
     if (!read || !read.ok) { out.push({ path: `<diff: ${src === '-' ? 'stdin' : src}>`, certain: false }); continue; }

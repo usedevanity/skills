@@ -1274,6 +1274,8 @@ describe('guard: a diff applied is a write on every path it names (PLAN item 2)'
       + '--- a/bil \nling/x.py\n+++ b/bil \nling/x.py\n@@ -1 +1 @@\n-a\n+b\n');
     writeFileSync(join(d, 'hid.diff'), `${diff('src/x.py')}  @@ -1,2 +1,2 @@\n--- a/billing/x.py\n+++ b/billing/x.py\n@@ -1 +1 @@\n-a\n+b\n`);
     writeFileSync(join(d, 'sp.diff'), '--- a/billing/x.py /../../src/x.py\n+++ b/billing/x.py /../../src/x.py\n@@ -1 +1 @@\n-a\n+b\n');
+    writeFileSync(join(d, 'hdr.diff'), 'diff --git a/src/x.py b/billing/z.py\nsimilarity index 100%\nrename from src/q\nrename to src/r\n');
+    writeFileSync(join(d, 'cr.mbox'), 'From 0 Mon Sep 17 00:00:00 2001\nSubject: x\nContent-Transfer-Encoding: 7bit\rbase64\n\n---\n' + diff('src/x.py'));
     writeFileSync(join(d, 'ctx.diff'), '*** billing/x.py\n--- billing/x.py\n***************\n*** 1 ****\n! a\n--- 1 ----\n! b\n');
   };
 
@@ -1316,6 +1318,12 @@ describe('guard: a diff applied is a write on every path it names (PLAN item 2)'
     for (const c of passes) assertAllowed(await run(GUARD, { input: bash(d, c), cwd: d }));
     const unresolved = events(d).filter((e) => e.kind === 'unresolved_write').flatMap((e) => e.paths);
     assert.ok(unresolved.every((x) => x === '<diff: quoted.diff>'), `a diff the guard read is never unresolved: ${unresolved}`);
+    // many commands, each an apply of a missing file: judged inside the hook budget, never past it (verifier round 10)
+    const lines = [Array.from({ length: 8000 }, (_, k) => `git apply n${k}.diff`), Array.from({ length: 8000 }, (_, k) => `cat n${k}.diff | git apply`)];
+    for (const line of lines.map((l) => l.join('; '))) {
+      const r = await run(GUARD, { input: bash(d, line), cwd: d });
+      assert.ok(r.ms < HOOK_BUDGET_MS, `${r.ms} ms`); assert.ok(r.code === 0 || r.code === 2, r.stderr);
+    }
   });
 
   test('a diff the guard cannot read is an unresolved write: traced, and held by the approved scope like any other', async () => {
@@ -1348,6 +1356,10 @@ describe('guard: a diff applied is a write on every path it names (PLAN item 2)'
       // verifier round 9: a here-string the shell expands from ~, a heredoc writer that may not run before the apply
       `git apply <<< ~/"\n${diff('src/x.py')}"`, `true || cat > q.diff <<'EOF' && git apply q.diff\n${diff('src/x.py')}EOF`,
       `if true; then :; else cat > q.diff <<'EOF'\n${diff('src/x.py')}EOF\nfi && git apply q.diff`,
+      // verifier round 10: a group feeding the pipe, a header whose names patch reads and the guard cannot split, a stored patch,
+      // an encoding past a carriage return
+      '(cat p.diff; cat src.diff) | git apply', '{ cat p.diff; cat src.diff; } | git apply', 'if true; then cat p.diff; cat src.diff; fi | git apply',
+      'patch -p1 < hdr.diff', 'git am --continue < src.diff', 'git am --skip < src.diff', 'git am cr.mbox',
       `! cat > q.diff <<'EOF' && git apply q.diff\n${diff('src/x.py')}EOF`,
       'git diff --output=p.diff HEAD -- billing; git apply p.diff', `cat > q.diff <<'EOF'\n${diff('src/x.py')}EOF\ngit apply q.diff`];
     for (const withCeiling of [false, true]) {
