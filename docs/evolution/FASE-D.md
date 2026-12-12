@@ -107,6 +107,8 @@ A primeira rodada do verifier de contexto limpo (7 sondas, 1 resistiu) achou: um
 
 A segunda rodada (7 sondas, 1 resistiu) achou que o operador ainda movia a própria régua: levando a chave do critério para outro sujeito, ou tirando-se da lista de operadores. Agora uma chave nomeia uma coisa só (o critério guarda sujeito e medida, o elemento o scorecard, o scorecard o sujeito, o vínculo o tipo); quem opera um sujeito opera tudo abaixo dele e não versiona o sujeito; um valor observado sob uma versão da medida que mudou de significado depois do início do período não é julgado; `verify` recusa registro novo no mesmo instante do último da base; um registro aninhado além do que qualquer registro precisa, um arquivo ilegível e entradas malformadas da CLI viram mensagem.
 
+A terceira rodada (7 sondas, 2 resistiram) achou que um item sem versão da medida, admitido sob a versão vigente, escapava da comparação de significado; agora ele é lido sob a versão em vigor quando foi escrito. Também: um nome de registro que o git cita, `records` como arquivo, um `--registry` que é arquivo e um pacote com `scorecard: null` viram mensagem, nunca pilha.
+
 Esta fase **não afirma** que um scorecard melhora alguma coisa. Os testes T1 (o esquema é agnóstico: três domínios sem código de domínio) e T2 (a história é reprodutível) do relatório viram testes automatizados aqui; T3 a T7 (distribuição contra média com leitores, separação de escrita contra trapaça, setas que predizem, controle estatístico, revisões que mudam decisões) exigem dados reais e ficam para depois de dois ciclos de revisão do primeiro scorecard.
 
 ## 7. Fatias

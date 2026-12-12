@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import {
-  openRegistry, readScorecard, series, history, list, verify, load, loadAt, floor, period, validate, digestOf, RegistryError, ReadError, fold,
+  openRegistry, readScorecard, series, history, list, verify, load, loadAt, floor, period, validate, digestOf, RegistryError, ReadError, fold, pathOf,
 } from '../plugin/scorecard/core/index.mjs';
 
 const ana = { kind: 'human', id: 'ana' };
@@ -440,5 +440,40 @@ describe('verifier round 2', () => {
     clinic(openRegistry(dir));
     symlinkSync(join(dir, 'nowhere'), join(dir, 'records', '2026', '01', '20260101T000000000Z-0000dead.json'));
     assert.match(load(dir).problems.join(), /unreadable/);
+  });
+});
+
+describe('verifier round 3', () => {
+  test('an item that names no measure version is read under the version it was admitted under', () => {
+    const dir = fresh();
+    const reg = clinic(openRegistry(dir));
+    waitCriterion(reg);
+    reg.write({ kind: 'measure', key: 'm.wait', title: 'Mean wait', method: 'objective', scale: 'ratio', unit: 'h', direction: 'down' }, ana, day('2026-02-10'));
+    const o = observe(reg, '2026-02', 1, day('2026-02-11'));
+    const bare = { ...o, items: o.items.map(({ definition, ...i }) => i) };
+    delete bare.digest;
+    bare.digest = digestOf(bare);
+    writeFileSync(join(dir, pathOf(o.id)), `${JSON.stringify(bare, null, 2)}\n`);
+    assert.deepEqual(verify(reg.load().records), []);
+    const r = statusOf(reg, '2026-02');
+    assert.equal(r.status, 'unjudged');
+    assert.match(r.note, /changed its meaning after 2026-02 began/);
+  });
+
+  test('a registry whose records is a file, and a record name git quotes, are named, never thrown', () => {
+    const dir = fresh();
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'records'), 'not a directory');
+    assert.match(load(dir).problems.join(), /records: unreadable/);
+    const repo = fresh();
+    clinic(openRegistry(repo));
+    writeFileSync(join(repo, 'records', '2026', '01', 'é.json'), '{bad');
+    const git = (...a) => spawnSync('git', ['-c', 'user.email=a@b', '-c', 'user.name=a', ...a], { cwd: repo, encoding: 'utf8' });
+    git('init', '-q');
+    git('add', '-A');
+    git('commit', '-qm', 'r');
+    const at = loadAt(repo, 'HEAD');
+    assert.equal(at.records.length, 6);
+    assert.match(at.problems.join(), /é\.json: not JSON/);
   });
 });

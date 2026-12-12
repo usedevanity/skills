@@ -22,7 +22,7 @@ export function readPack(nameOrPath, shipped) {
   for (const field of ['elements', 'measures', 'links', 'criteria']) {
     if (pack[field] !== undefined && (!Array.isArray(pack[field]) || pack[field].some((x) => !x || typeof x !== 'object' || Array.isArray(x)))) throw new PackError(`${path}: ${field} must be a list of objects`);
   }
-  if (typeof pack.scorecard !== 'object' || Array.isArray(pack.scorecard)) throw new PackError(`${path}: scorecard must be an object`);
+  if (!pack.scorecard || typeof pack.scorecard !== 'object' || Array.isArray(pack.scorecard)) throw new PackError(`${path}: scorecard must be an object`);
   return pack;
 }
 

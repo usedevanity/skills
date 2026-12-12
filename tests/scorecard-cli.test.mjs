@@ -212,3 +212,26 @@ describe('verifier round 2, at the command line', () => {
     assert.match(r.stderr, /nested deeper than a record ever is/);
   });
 });
+
+describe('verifier round 3, at the command line', () => {
+  test('a pack with no scorecard object, a registry that is a file, and a records file are messages', () => {
+    const cwd = fresh();
+    subject(cwd);
+    const nul = join(cwd, 'nullpack.json');
+    writeFileSync(nul, JSON.stringify({ pack: 'p', version: 1, scorecard: null, elements: [], measures: [], links: [] }));
+    const p = cli(cwd, person, ['pack', 'apply', nul, '--subject', 'balance']);
+    assert.equal(p.code, 1);
+    assert.match(p.stderr, /scorecard must be an object/);
+    const file = join(cwd, 'afile');
+    writeFileSync(file, 'x');
+    const w = cli(cwd, person, ['record', '-', '--registry', file], { stdin: JSON.stringify({ kind: 'subject', key: 's', name: 's', operators: [] }) });
+    assert.equal(w.code, 1);
+    assert.match(w.stderr, /cannot be written/);
+    const flat = join(cwd, 'flat');
+    mkdirSync(flat);
+    writeFileSync(join(flat, 'records'), 'x');
+    const v = cli(cwd, person, ['verify', '--registry', flat]);
+    assert.equal(v.code, 1);
+    assert.match(v.stdout, /records: unreadable/);
+  });
+});

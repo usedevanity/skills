@@ -32,7 +32,14 @@ export function load(dir) {
   const root = join(dir, 'records');
   if (!existsSync(root)) return { records, problems };
   const walk = (d) => {
-    for (const name of readdirSync(d).sort()) {
+    let names;
+    try {
+      names = readdirSync(d).sort();
+    } catch (e) {
+      problems.push(`${relative(dir, d).split(sep).join('/')}: unreadable (${e.code ?? e.message})`);
+      return;
+    }
+    for (const name of names) {
       const path = join(d, name);
       const rel = relative(dir, path).split(sep).join('/');
       let text;
@@ -70,10 +77,18 @@ export function loadAt(dir, ref) {
   }
   const records = [];
   const problems = [];
-  const names = git('ls-tree', '-r', '--full-name', '--name-only', ref, '--', 'records').split('\n').filter(Boolean);
+  // -z: git otherwise quotes a name with a byte outside ASCII, and the quoted name names no file.
+  const names = git('ls-tree', '-r', '-z', '--full-name', '--name-only', ref, '--', 'records').split('\0').filter(Boolean);
   for (const name of names) {
     const rel = name.slice(prefix.length);
-    const r = parse(git('show', `${ref}:${name}`), `${ref}:${rel}`);
+    let text;
+    try {
+      text = git('show', `${ref}:${name}`);
+    } catch (e) {
+      problems.push(`${ref}:${rel}: unreadable (${e.stderr?.trim() || e.message})`);
+      continue;
+    }
+    const r = parse(text, `${ref}:${rel}`);
     if (r.problem) problems.push(r.problem);
     else records.push(r);
   }
@@ -117,8 +132,12 @@ export function openRegistry(dir = DEFAULT_DIR) {
       const reason = admit(record, s);
       if (reason) throw new RegistryError(reason);
       const path = join(dir, pathOf(record.id));
-      mkdirSync(join(path, '..'), { recursive: true });
-      writeFileSync(path, `${JSON.stringify(record, null, 2)}\n`, { flag: 'wx' });
+      try {
+        mkdirSync(join(path, '..'), { recursive: true });
+        writeFileSync(path, `${JSON.stringify(record, null, 2)}\n`, { flag: 'wx' });
+      } catch (e) {
+        throw new RegistryError(`${path} cannot be written (${e.code ?? e.message})`);
+      }
       return record;
     },
   };

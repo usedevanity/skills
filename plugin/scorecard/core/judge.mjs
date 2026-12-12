@@ -76,7 +76,9 @@ export function evaluate(s, subject, measureKey, periodText) {
     else if (item.notApplicable !== undefined) Object.assign(r, { status: 'not-applicable', reason: item.notApplicable });
     else {
       r.value = item.value;
-      const observedUnder = s.defs.get(measureKey).versions.find((v) => v.id === item.definition);
+      // An item that names no version was admitted under the version in force when it was written.
+      const versions = s.defs.get(measureKey).versions;
+      const observedUnder = item.definition ? versions.find((v) => v.id === item.definition) : versions.filter((v) => v.id < observation.id).at(-1);
       const why = unfit ?? (criterion && observedUnder && !sameMeaning(observedUnder, measure) ? `${item.value} was observed under a version of ${measureKey} that changed its meaning after ${periodText} began` : null) ?? (criterion && misfit(measure, item.value) ? `${item.value} does not fit ${measureKey} as it stood when ${periodText} began` : null);
       if (why) Object.assign(r, { status: 'unjudged', note: why });
       else if (criterion) Object.assign(r, { status: verdict(criterion, item.value, measure), source: 'rule', criterion: criterion.id });
