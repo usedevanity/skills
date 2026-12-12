@@ -586,7 +586,7 @@ function diffText(cmds, k, src, dir, shell) {
     for (let j = 0; j < until; j++) {
       const w = cmds[j];
       const cat = path.posix.basename(String((w.words[w.at] || {}).value || '')) === 'cat' && w.words.length === w.at + 1 && !w.reads.some(Boolean);
-      if (cat && w.writes.length === 1 && w.writes[0] === f && typeof w.stdin === 'string' && base === shell) written = w.stdin;
+      if (cat && !w.appends && w.writes.length === 1 && w.writes[0] === f && typeof w.stdin === 'string' && base === shell) written = w.stdin;
       else if (!readsOnly(w)) return null;
     }
     if (written !== null) return written;
@@ -667,6 +667,10 @@ function diffWrites(cmds, k, dir) {
   const p = o.last('-p', '--strip');
   const strip = p === undefined ? (tool === 'git' ? 1 : Infinity) : /^\d+$/.test(String(p)) ? Number(p) : null;
   if (tool === 'patch') {
+    // each -d moves from where the last one landed: more than one is not followed; a backup -Y or a suffix with a `/` places
+    // the backup where the guard does not follow either
+    if (o.all.filter((n) => n === '-d' || n === '--directory').length > 1 || o.has('-Y', '--basename-prefix')
+      || /\//.test(String(o.last('-z', '--suffix') || ''))) return [{ path: '<diff: patch with a directory or backup not followed>', certain: false }];
     const d = o.last('-d', '--directory');
     if (d !== undefined) base = dir = into(dir, String(d));
     const typed = (t) => (UNRESOLVED.test(t) ? [{ path: t, certain: false }] : at([t], base));
@@ -680,12 +684,15 @@ function diffWrites(cmds, k, dir) {
     const input = o.last('-i', '--input');
     sources = [input === undefined ? '-' : String(input)];
   }
+  // a file git apply writes itself: the index it builds
+  const ancestor = tool === 'git' ? o.last('--build-fake-ancestor') : undefined;
+  if (ancestor !== undefined) extra.push(UNRESOLVED.test(String(ancestor)) ? { path: String(ancestor), certain: false } : at([String(ancestor)], dir)[0]);
   const out = [...extra];
   for (const src of sources) {
     const text = strip === null ? null : diffText(cmds, k, src, dir, shell);
     // a mail `git am` decodes first: its encoded text names what the guard cannot read
     // a mail `git am` decodes first, or a series of patch files it opens itself: what it applies is not this text
-    const encoded = text !== null && (/^content-transfer-encoding:\s*(?:quoted-printable|base64)/im.test(text)
+    const encoded = text !== null && ([...text.matchAll(/^content-transfer-encoding:(.*)$/gim)].some((m) => !/^\s*(?:7bit|8bit|binary)\s*$/i.test(m[1]))
       || (tool === 'git' && (/^# This series applies on GIT commit/m.test(text) || /stgit-series/.test(String(o.last('--patch-format'))))));
     const read = text === null || encoded ? null : diffNames(text, strip, tool === 'git' ? o.last('--directory') : null, tool === 'patch');
     if (!read || !read.ok) { out.push({ path: `<diff: ${src === '-' ? 'stdin' : src}>`, certain: false }); continue; }

@@ -1267,6 +1267,8 @@ describe('guard: a diff applied is a write on every path it names (PLAN item 2)'
     writeFileSync(join(d, 'quoted.diff'), `--- "${'ab'.repeat(4000000)}\n`);
     writeFileSync(join(d, '{p,s}.diff'), diff('src/x.py'));
     writeFileSync(join(d, 'm.diff'), `${diff('src/x.py')}Index: billing/x.py\n--- billing/x.py\n+++ billing/x.py\n1c1\n< a\n---\n> b\n`);
+    writeFileSync(join(d, 'cte.mbox'), 'From 0 Mon Sep 17 00:00:00 2001\nSubject: x\nContent-Transfer-Encoding: "quoted-printable"\n\n---\n'
+      + `${diff('src/x.py')}=64iff --git a/billing/x.py b/billing/x.py\n`);
     writeFileSync(join(d, 'ctx.diff'), '*** billing/x.py\n--- billing/x.py\n***************\n*** 1 ****\n! a\n--- 1 ----\n! b\n');
   };
 
@@ -1285,6 +1287,8 @@ describe('guard: a diff applied is a write on every path it names (PLAN item 2)'
       // verifier round 3: every `patch` option that takes a value, doubled slashes
       'patch --read-only ignore billing/x.py < p.diff',
       'patch -x 1 billing/x.py < p.diff', 'patch --debug 1 billing/x.py < p.diff', 'patch -p1 < dd.diff',
+      // verifier round 6: a file git apply writes itself
+      'git apply --build-fake-ancestor billing/idx src.diff',
       // verifier round 4: a link a diff creates to a high-risk file (as `ln -s` is judged)
       'git apply lnk.diff',
       'patch -p1 < p.diff', 'patch -p1 -i p.diff', 'patch --strip=1 --input=p.diff', 'patch < p0.diff -p0', 'cd ./billing && patch -p2 < ../p.diff',
@@ -1325,7 +1329,10 @@ describe('guard: a diff applied is a write on every path it names (PLAN item 2)'
       'git am series', `git apply <<< $'${diff('billing/x.py').replace(/\n/g, '\\n')}'`,
       'export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.x GIT_CONFIG_VALUE_0=apply && git x p.diff',
       // verifier round 5: a name the shell expands, a line patch reads that the guard does not, an earlier command that may write
-      'git apply {p,s}.diff', 'patch -p0 < m.diff', 'git stash -q && git apply p.diff'];
+      'git apply {p,s}.diff', 'patch -p0 < m.diff', 'git stash -q && git apply p.diff',
+      // verifier round 6: an append is not the file's whole text, -d moves add up, a backup -Y places, an encoding git decodes
+      `cat >> p.diff <<'EOF'\n${diff('src/x.py')}EOF\ngit apply p.diff`, 'patch -d src -d .. -p1 -i p.diff', 'patch -b -Y ../billing/ -p1 -i src.diff',
+      'git am cte.mbox'];
     for (const withCeiling of [false, true]) {
       const d = repo();
       files(d);
