@@ -101,6 +101,20 @@ describe('an act is recorded where it is asked for', () => {
     assert.equal((await tryEdit(here, file)).code, 0);
   });
 
+  test('a directory whose name begins with two dots is a path like any other', async () => {
+    const here = repo();
+    const there = repo();
+    mkdirSync(join(there, '..cache'));
+    writeFileSync(join(there, 'devanity.rules.json'), JSON.stringify({ version: 1, paths: { '..cache/**': { tier: 'high-risk' } } }));
+    const file = join(there, '..cache', 'x.py');
+    writeFileSync(file, 'a\n');
+    const blocked = await tryEdit(here, file);
+    const command = nextStep(blocked).split('allows it with: ')[1]?.split(',')[0]?.trim();
+    assert.equal(command, `/devanity allow ${there}/..cache/**`, nextStep(blocked));
+    assert.ok((await say(here, command)).stdout.includes('path ..cache/**, by human'));
+    assert.equal((await tryEdit(here, file)).code, 0);
+  });
+
   test('a path no repository holds records nothing and says why', async () => {
     const here = repo();
     const r = await say(here, `/devanity allow ${join(temp, 'nowhere')}/**`);

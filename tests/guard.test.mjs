@@ -4,7 +4,7 @@
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync, symlinkSync, linkSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync, symlinkSync, linkSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -792,6 +792,9 @@ describe('guardrail 12: no self-grant path (j)', () => {
   });
 });
 
+// A write another repository holds names the command that grants it in that repository's ledger:
+// the path whole, so typed in the session it is recorded where the guard reads it.
+const allowThere = (other, glob) => `/devanity allow ${realpathSync(other)}/${glob}`;
 // G-203: a write obeys the map of the repository that owns the file, whichever repository the session opened in.
 describe('guard: the written file\'s repository (G-203)', () => {
   const editAt = (cwd, file) => JSON.stringify({ hook_event_name: 'PreToolUse', session_id: sid, cwd, tool_name: 'Edit', tool_input: { file_path: file, old_string: 'a', new_string: 'b' } });
@@ -799,7 +802,7 @@ describe('guard: the written file\'s repository (G-203)', () => {
   test('a write into another repository is judged by that repository\'s map, by file tool and by shell', async () => {
     const session = repo();
     const other = repo();
-    assertBlocked(await run(GUARD, { input: editAt(session, join(other, 'billing', 'x.py')), cwd: session }), 'billing/x.py', '/devanity allow billing/**');
+    assertBlocked(await run(GUARD, { input: editAt(session, join(other, 'billing', 'x.py')), cwd: session }), 'billing/x.py', allowThere(other, 'billing/**'));
     assertBlocked(await run(GUARD, { input: bash(session, `echo b > ${join(other, 'billing', 'x.py')}`), cwd: session }), 'billing/x.py');
     assert.ok(events(other).some((e) => e.kind === 'blocked' && e.path === 'billing/x.py'), 'the block is recorded where the map lives');
     assertAllowed(await run(GUARD, { input: editAt(session, join(other, 'src', 'x.py')), cwd: session }));
@@ -808,7 +811,7 @@ describe('guard: the written file\'s repository (G-203)', () => {
   test('a session outside git is still held to the map of the repository it writes into', async () => {
     const outside = freshDir('nogit');
     const other = repo();
-    assertBlocked(await run(GUARD, { input: editAt(outside, join(other, 'billing', 'x.py')), cwd: outside }), '/devanity allow billing/**');
+    assertBlocked(await run(GUARD, { input: editAt(outside, join(other, 'billing', 'x.py')), cwd: outside }), allowThere(other, 'billing/**'));
   });
 
   test('a repository without a map is not blocked', async () => {
@@ -828,7 +831,7 @@ describe('guard: the written file\'s repository (G-203)', () => {
     const session = repo();
     const other = repo();
     symlinkSync(join(other, 'billing', 'x.py'), join(session, 'src', 'link.py'));
-    assertBlocked(await run(GUARD, { input: edit(session, 'src/link.py'), cwd: session }), '/devanity allow billing/**');
+    assertBlocked(await run(GUARD, { input: edit(session, 'src/link.py'), cwd: session }), allowThere(other, 'billing/**'));
     assertBlocked(await run(GUARD, { input: bash(session, 'echo b > src/link.py'), cwd: session }), 'billing/x.py');
   });
 
@@ -847,7 +850,7 @@ describe('guard: the written file\'s repository (G-203)', () => {
     const outside = freshDir('nogit');
     const other = repo();
     symlinkSync(join(other, 'billing', 'x.py'), join(outside, 'flink.py'));
-    assertBlocked(await run(GUARD, { input: editAt(outside, join(outside, 'flink.py')), cwd: outside }), '/devanity allow billing/**');
+    assertBlocked(await run(GUARD, { input: editAt(outside, join(outside, 'flink.py')), cwd: outside }), allowThere(other, 'billing/**'));
     assertBlocked(await run(GUARD, { input: bash(outside, 'echo x > flink.py'), cwd: outside }), 'billing/x.py');
   });
 
@@ -878,7 +881,7 @@ describe('guard: the written file\'s repository (G-203)', () => {
     const other = repo();
     spawnSync('git', ['init', '-q', join(other, 'billing')]);
     assertBlocked(await run(GUARD, { input: bash(session, `echo x > ${join(other, 'billing', 'x.py')}`), cwd: session }), 'billing/x.py');
-    assertBlocked(await run(GUARD, { input: editAt(session, join(other, 'billing', 'x.py')), cwd: session }), '/devanity allow billing/**');
+    assertBlocked(await run(GUARD, { input: editAt(session, join(other, 'billing', 'x.py')), cwd: session }), allowThere(other, 'billing/**'));
   });
 
   test('more nested checkouts than the guard judges refuse the call, never drop the outer map', async () => {
@@ -944,7 +947,7 @@ describe('guard: the written file\'s repository (G-203)', () => {
   test('a session whose own map does not load still holds writes into other checkouts', async () => {
     const session = repo({ rules: { version: 1, paths: { 'billing/**': { tier: 'High-Risk' } } } });
     const other = repo();
-    assertBlocked(await run(GUARD, { input: editAt(session, join(other, 'billing', 'x.py')), cwd: session }), '/devanity allow billing/**');
+    assertBlocked(await run(GUARD, { input: editAt(session, join(other, 'billing', 'x.py')), cwd: session }), allowThere(other, 'billing/**'));
     assertBlocked(await run(GUARD, { input: bash(session, `echo x > ${join(other, 'billing', 'x.py')}`), cwd: session }), 'billing/x.py');
     assertAllowed(await run(GUARD, { input: edit(session, 'billing/x.py'), cwd: session }));   // its own tree: as before
   });
@@ -1043,9 +1046,17 @@ describe('guard: the written file\'s repository (G-203)', () => {
     const session = repo();
     const other = repo();
     await run(MODE, { input: prompt(session, '/devanity allow billing/**'), cwd: session });
-    assertBlocked(await run(GUARD, { input: editAt(session, join(other, 'billing', 'x.py')), cwd: session }), '/devanity allow billing/**');
+    assertBlocked(await run(GUARD, { input: editAt(session, join(other, 'billing', 'x.py')), cwd: session }), allowThere(other, 'billing/**'));
     await run(MODE, { input: prompt(other, '/devanity allow billing/**'), cwd: other });
     assertAllowed(await run(GUARD, { input: editAt(session, join(other, 'billing', 'x.py')), cwd: session }));
+  });
+
+  test('the command a block names, typed in the session, grants in the repository that asked and only there', async () => {
+    const session = repo();
+    const other = repo();
+    await run(MODE, { input: prompt(session, allowThere(other, 'billing/**')), cwd: session });
+    assertAllowed(await run(GUARD, { input: editAt(session, join(other, 'billing', 'x.py')), cwd: session }));
+    assertBlocked(await run(GUARD, { input: edit(session, 'billing/x.py'), cwd: session }), '/devanity allow billing/**');
   });
 });
 
