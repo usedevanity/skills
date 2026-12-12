@@ -1249,6 +1249,11 @@ describe('guard: a diff applied is a write on every path it names (PLAN item 2)'
     writeFileSync(join(d, 'p.mbox'), `From 0 Mon Sep 17 00:00:00 2001\nSubject: [PATCH] x\n\n---\n${diff('billing/x.py')}--\n2.0\n`);
     writeFileSync(join(d, 'src.diff'), diff('src/x.py'));
     writeFileSync(join(d, 'look.diff'), lookalike);
+    writeFileSync(join(d, 'src.mbox'), `From 0 Mon Sep 17 00:00:00 2001\nSubject: [PATCH] y\n\n---\n${diff('src/x.py')}--\n2.0\n`);
+    writeFileSync(join(d, 'plain.diff'), '--- a/x.py\n+++ b/x.py\n@@ -1 +1 @@\n-a\n+b\n');
+    writeFileSync(join(d, 'ws.diff'), '---  billing/x.py\n+++  billing/x.py\n@@ -1 +1 @@\n-a\n+b\n');
+    writeFileSync(join(d, 'q.diff'), diff('src/x.py'));
+    writeFileSync(join(d, 'meta.diff'), diff('q.diff'));
     writeFileSync(join(d, 'ctx.diff'), '*** billing/x.py\n--- billing/x.py\n***************\n*** 1 ****\n! a\n--- 1 ----\n! b\n');
   };
 
@@ -1258,6 +1263,10 @@ describe('guard: a diff applied is a write on every path it names (PLAN item 2)'
     const blocks = ['git apply p.diff', 'git apply -v --index p.diff', 'git apply < p.diff', 'git apply - < p.diff', `git apply ${join(d, 'p.diff')}`,
       `git apply <<'EOF'\n${diff('billing/x.py')}EOF`, 'cat p.diff | git apply', 'git apply -p0 p0.diff', 'git apply --directory=billing inner.diff',
       'cd ./src && git apply ../p.diff', 'git -C src apply ../p.diff', 'git apply mv.diff', 'git am p.mbox', 'git apply -R p.diff',
+      // verifier round 1: every operand, git's overriding flags, a plain diff from a subdirectory, padded names, side files
+      'git apply src.diff p.diff', 'git apply - p.diff < src.diff', 'git am src.mbox p.mbox', 'git apply --check --apply p.diff',
+      'git apply --check --no-check p.diff', 'git apply --stat --no-stat p.diff', 'git -C billing apply ../plain.diff',
+      'cd ./billing && git apply ../plain.diff', 'patch -p0 < ws.diff', 'patch -b -B billing/ -p1 < src.diff', 'patch -p1 -r billing/r.rej < src.diff',
       'patch -p1 < p.diff', 'patch -p1 -i p.diff', 'patch --strip=1 --input=p.diff', 'patch < p0.diff -p0', 'cd ./billing && patch -p2 < ../p.diff',
       'patch billing/x.py p.diff', `cat > q.diff <<'EOF'\n${diff('billing/x.py')}EOF\ngit apply q.diff`, 'sudo git apply p.diff'];
     for (const c of blocks) {
@@ -1276,7 +1285,10 @@ describe('guard: a diff applied is a write on every path it names (PLAN item 2)'
   test('a diff the guard cannot read is an unresolved write: traced, and held by the approved scope like any other', async () => {
     const unread = ['git apply missing.diff', 'curl -s https://example.invalid/x.diff | git apply', 'git apply <(cat p.diff)',
       'git apply $P', 'cd src && git apply ../p.diff',
-      'printf x > p.diff && git apply p.diff', 'patch -p1 < ctx.diff', 'cd /tmp; git apply p.diff', 'git apply'];
+      'printf x > p.diff && git apply p.diff', 'patch -p1 < ctx.diff', 'cd /tmp; git apply p.diff', 'git apply',
+      // verifier round 1: text the shell expands, a patch file something earlier in the command may rewrite, a directory or alias not followed
+      `git apply <<EOF\n${diff('src/x.py')}$(cat p.diff)\nEOF`, `git apply <<< "$(cat p.diff)"`, 'git apply meta.diff && git apply q.diff',
+      'perl -pi -e s/src/billing/g q.diff && git apply q.diff', 'env -C billing patch -p2 < p.diff', 'git -c alias.ap=apply ap p.diff'];
     for (const withCeiling of [false, true]) {
       const d = repo();
       files(d);

@@ -628,7 +628,9 @@ function readShell(s, i, inner, out) {
     if (!r) { if (word.quoted || (cmd && cmd.words.length) || !RESERVED.has(word.value)) startCmd().words.push(word); }
     else if (r === 'write') startCmd().writes.push(word.value);
     else if (r === 'in') startCmd().reads.push(word.value);
-    else if (r === 'herestring') { startCmd().reads.push(''); startCmd().stdin = `${word.value}\n`; out.data.push(word.value); }
+    else if (r === 'herestring') {   // its text, unless the shell expands something in it
+      startCmd().reads.push(''); startCmd().stdin = /[$`]/.test(word.value) ? undefined : `${word.value}\n`; out.data.push(word.value);
+    }
     else { startCmd().reads.push(''); heredocs.push({ delim: word.value, strip: r === 'heredoc-', expand: !word.quoted, cmd: startCmd() }); }
     word = null;
   };
@@ -678,7 +680,8 @@ function readShell(s, i, inner, out) {
           lines.push(line);
         }
         const body = lines.join('\n');
-        h.cmd.stdin = `${body}\n`;   // the text the command reads on stdin (a diff `git apply` is given)
+        // the text the command reads on stdin (a diff `git apply` is given), unless the shell expands something in it
+        h.cmd.stdin = h.expand && /[$`\\]/.test(body) ? undefined : `${body}\n`;
         out.data.push(body);
         if (h.expand) substitutionsIn(body, out);
       }
