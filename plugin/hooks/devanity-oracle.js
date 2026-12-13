@@ -860,15 +860,19 @@ function unpermittedWrites(cwd, sid, env, at = 'stop') {
   const forged = committedForeign(root, anchor, events);
   for (const rel of new Set([...changedPaths(root, anchor), ...forged])) {
     if (!forged.has(rel) && state.isOwn(root, rel, events)) continue;   // a record a hook wrote, as it wrote it
+    // What the map does not hold is passed first: the costlier excuses below are asked only of a path
+    // that would be named, so a change of many ordinary files costs no spawn per file.
+    const prot = rulesMod.PROTECTED.find((p) => p.re.test(rel));
+    const rule = prot ? { tier: 'high-risk', glob: prot.glob } : rulesMod.ruleFor(loaded.rules, rel);
+    const w = rule.tier === 'high-risk' ? { path: rel, glob: rule.glob || rel }
+      : ceiling && !inCeiling(ceiling, rel) ? { path: rel, glob: rel, contract: ceiling.contract } : null;
+    if (!w) continue;
     let mtime = Infinity;   // gone: deleted by this session
     try { mtime = fs.statSync(path.join(root, rel)).mtimeMs; } catch (e) { /* deleted */ }
     // A record no hook wrote is the session's to answer for, whatever its mtime says: it is read as settled.
     if ((mtime < start - MTIME_SLACK_MS && !state.isState(rel)) || granted.has(rel) || ledger.humanDecisionFor(root, rel, rulesMod.globToRegExp)) continue;
     if (sameAs(root, main === undefined ? (main = remoteMain(root, false)) : main, rel)) continue;   // a human merged it (G-033)
-    const prot = rulesMod.PROTECTED.find((p) => p.re.test(rel));
-    const rule = prot ? { tier: 'high-risk', glob: prot.glob } : rulesMod.ruleFor(loaded.rules, rel);
-    if (rule.tier === 'high-risk') out.push({ path: rel, glob: rule.glob || rel });
-    else if (ceiling && !inCeiling(ceiling, rel)) out.push({ path: rel, glob: rel, contract: ceiling.contract });
+    out.push(w);
   }
   const key = (ps) => ps.slice().sort().join('\0');
   const toldHere = (e) => e.kind === 'unpermitted_write' && e.session_id === sid && Array.isArray(e.paths) && (e.at || 'stop') === at;
@@ -1238,9 +1242,11 @@ const axisNote = (refused) => [
 ];
 
 // After a Bash call: what the command wrote is judged by its effect on the diff, not by the form the shell
-// gave it; the guard before it reads only the forms it can name. A file the write leaves with an mtime
-// before the session's start (`git mv`, `cp -p`, a link) is not seen here either, as at the Stop. Calls
-// that overlap may each tell the same set. A subagent's call is left to the session's Stop, as its stop is.
+// gave it; the guard before it reads only the forms it can name. What the Stop does not see is not seen
+// here either: a file left with an mtime before the session's start (`git mv`, `cp -p`, a link), or one
+// the diff does not show (an index flag, `.git/info/exclude`). Calls that overlap may each tell the same
+// set. A subagent's call is not judged after it; what it wrote is in the session's diff, so the session's
+// next Bash call, or its Stop, names it.
 function afterTool(payload) {
   let ws = [];
   try {
