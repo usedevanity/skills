@@ -23,7 +23,7 @@
     {
       "key": "devanity.proofs.verified-share",
       "title": "Verified proofs",
-      "attribute": "The share of the proofs recorded in the period whose status is VERIFIED, as the agent's proof block says",
+      "attribute": "The share of the proofs recorded in the period whose status is VERIFIED: the oracle's where it ran the check, else the agent's proof block",
       "method": "objective", "scale": "ratio", "unit": "share", "direction": "up",
       "formula": "verified / (verified + not verified), over the proofs the ledger recorded in the period",
       "source": "devanity:proofs.verified-share@1"

@@ -30,8 +30,9 @@ function chart(instance, points, direction) {
   const upper = center + 2.66 * mr;
   const lower = center - 2.66 * mr;
   if (![upper, lower].every(Number.isFinite)) return { ...head, signals: [], note: 'the values are too far apart to chart in double precision' };
-  // A sum in floating point misses an exact mean by an ulp; a difference that small is no side.
-  const tol = 1e-9 * Math.max(1, scale);
+  // A sum in floating point misses an exact mean by a few ulps; a difference within a billionth
+  // of the series' own magnitude is no side, whatever that magnitude is.
+  const tol = 1e-9 * scale;
   const reading = (side) => (direction === 'up' ? (side === 'above' ? 'better' : 'worse') : direction === 'down' ? (side === 'above' ? 'worse' : 'better') : undefined);
   const sig = (p, rule, side) => ({ period: p.period, value: p.value, rule, side, ...(reading(side) ? { reading: reading(side) } : {}) });
   const out = [];

@@ -1,12 +1,13 @@
 // What the Devanity ledger holds of one period, as one batch of observations. The ledger counts;
-// this divides its counts, exactly, and carries the results. A proof's status is the agent
-// saying so, hence `claimed`; the rest is what the hooks recorded of the session, `extracted`.
+// this divides its counts, exactly, and carries the results. A proof's status is the
+// agent's word, or the oracle's where it ran the check; a share that may mix the two is held as
+// `claimed`, the weaker. The rest is what the hooks recorded of the session, `extracted`.
 import { ProviderError } from './balance.mjs';
 
 const SOURCE = /^devanity:([a-z0-9._-]+)@(\d+)$/;
 const VERSION = 1;
 
-// What the agent says of its own work is a saying, whether or not it could be read.
+// A share that may hold the agent's word about its own work is a saying, read or not.
 const CLAIMED = new Set(['proofs.verified-share']);
 
 // Recorded exactly: a rounded quotient can cross the bar that judges it.

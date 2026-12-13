@@ -458,6 +458,8 @@ describe('signals: a series read as a process (XmR, natural process limits)', ()
       const [max] = json(cli(charted(Array(n).fill(Number.MAX_VALUE)), person, ['signals', 'balance', 'm.share', '--json']));
       assert.deepEqual([max.center, max.signals], [Number.MAX_VALUE, []], `MAX_VALUE ×${n}`);
     }
+    const [tiny] = json(cli(charted([1e-10, 1e-10, 1e-10, 1e-10, 1e-10, 1e-10, 1e-10, 5e-10]), person, ['signals', 'balance', 'm.share', '--json']));
+    assert.deepEqual(tiny.signals.map((x) => x.rule), ['beyond'], 'the tolerance is relative: a small series signals as a large one does');
     const [wide] = json(cli(charted([1e308, -1e308, 1e308, -1e308, 1e308, -1e308]), person, ['signals', 'balance', 'm.share', '--json']));
     assert.deepEqual(wide, { values: 6, signals: [], note: 'the values are too far apart to chart in double precision' });
   });
