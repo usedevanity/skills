@@ -326,6 +326,9 @@ const lastName = (target) => String(target).replace(/\/+$/, '').split('/').pop()
 function writtenPaths(command, cwd) {
   const out = new Map();
   const put = (t, certain) => { if (!out.has(t) || !out.get(t)) out.set(t, certain); };
+  // shell the reader does not model (a named coprocess, a `-v` test that evaluates a subscript) around a git or patch: unread
+  const unmodeled = /(?:^|[\s;&|(])coproc\s|(?:^|[\s;&|(])(?:test|\[\[?)\s+-v\s/.test(command);
+  if (unmodeled && /(?:^|[^\w.-])(?:git|patch)(?:[^\w.-]|$)/.test(command)) put('<diff: in a construct the reader does not model>', false);
   const parsed = rules.shellCommands(command);
   if (!isLinear(command, parsed)) {
     let moved = false;
@@ -574,10 +577,21 @@ function diffNames(text, strip, prefix, strict = false) {
   return { ok: ok && !unnamed && found && indents.size <= 1, git, paths: [...names] };
 }
 // The working tree git applies a diff's names in: the nearest directory holding `.git`, else dir.
+// As git finds it: over the real directory (a link in the path is followed, as git's chdir does), the nearest `.git` git
+// accepts: a directory holding HEAD, or a regular file that names its git directory. Any other `.git` (empty, a FIFO) git skips.
 function treeOf(dir) {
-  for (let d = path.resolve(dir); ; d = path.dirname(d)) {
-    if (fs.existsSync(path.join(d, '.git'))) return d;
-    if (path.dirname(d) === d) return dir;
+  const accepts = (dot) => {
+    let st;
+    try { st = fs.statSync(dot); } catch (e) { return false; }
+    if (st.isDirectory()) return fs.existsSync(path.join(dot, 'HEAD'));
+    if (!st.isFile() || st.size > 4096) return false;
+    try { return /^gitdir:/.test(fs.readFileSync(dot, 'utf8')); } catch (e) { return false; }
+  };
+  let real = realish(path.isAbsolute(dir) ? dir : path.resolve(dir));
+  try { real = fs.realpathSync(real); } catch (e) { /* a path not there yet: as named */ }
+  for (let d = real; ; d = path.dirname(d)) {
+    if (accepts(path.join(d, '.git'))) return d;
+    if (path.dirname(d) === d) return real;
   }
 }
 // The text of the diff command k reads from `src` (`-`: its stdin), or null when it cannot be read.
@@ -759,10 +773,12 @@ function diffWrites(cmds, k, dir) {
     return [{ path: '<diff: patch with a backup set by the environment>', certain: false }];
   }
   // a 3-way apply may follow a rename to a path the diff does not name; so may git am where the repository turns it on
-  const config = () => { try { return fs.readFileSync(path.join(commonDirOf(treeOf(dir)) || '', 'config'), 'utf8'); } catch (e) { return ''; } };
+  const config = () => ['config', 'config.worktree'].map((f) => {
+    try { return fs.readFileSync(path.join(commonDirOf(treeOf(dir)) || '', f), 'utf8'); } catch (e) { return ''; }
+  }).join('\n');
   const threeWay = () => /threeway/i.test(config());
   // the repository's own config may place the work tree elsewhere (core.worktree): its names land where the guard does not follow
-  if (tool === 'git' && dir && /^\s*worktree\s*=/im.test(config())) tree = false;
+  if (tool === 'git' && dir && /(?:^|\])\s*worktree\s*=/im.test(config())) tree = false;
   if (tool === 'git' && (o.has('-3', '--3way') || (sub === 'am' && dir && threeWay()))) return [{ path: `<diff: git ${sub} three-way>`, certain: false }];
   // reading, never writing: a check, a dry run, git's statistics; --apply or any --no-* may turn the apply back on
   const undoes = (n) => n.startsWith('--no-') && ['check', 'stat', 'numstat', 'summary'].some((w) => w.startsWith(n.slice(5)));
@@ -1058,7 +1074,9 @@ function ownersOf(abs, memo) {
 function commonDirOf(dir) {
   try {
     const dot = path.join(dir, '.git');
-    if (fs.statSync(dot).isDirectory()) return fs.realpathSync(dot);
+    const st = fs.statSync(dot);
+    if (st.isDirectory()) return fs.realpathSync(dot);
+    if (!st.isFile() || st.size > 4096) return null;   // a FIFO or a device named .git is never read: opening it can block
     const m = /^gitdir:\s*(.+)$/m.exec(fs.readFileSync(dot, 'utf8'));
     if (!m) return null;
     const gitdir = path.resolve(dir, m[1].trim());

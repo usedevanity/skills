@@ -1306,6 +1306,8 @@ describe('guard: a diff applied is a write on every path it names (PLAN item 2)'
       'patch --dry-run -o billing/x.py -p1 -i src.diff', 'git apply --stat --build-fake-ancestor=billing/idx src.diff',
       'env --unset FOO git apply p.diff', 'timeout --signal KILL 5 git apply p.diff', 'nice --adjustment 5 git apply p.diff',
       'sudo --user root git apply p.diff', '/usr/lib/git-core/git-apply p.diff',
+      // verifier round 18: an apply inside ${…} or run as a coprocess
+      'echo ${x:-$(git apply p.diff)}',
       // verifier round 4: a link a diff creates to a high-risk file (as `ln -s` is judged)
       'git apply lnk.diff',
       'patch -p1 < p.diff', 'patch -p1 -i p.diff', 'patch --strip=1 --input=p.diff', 'patch < p0.diff -p0', 'cd ./billing && patch -p2 < ../p.diff',
@@ -1393,7 +1395,10 @@ describe('guard: a diff applied is a write on every path it names (PLAN item 2)'
       // verifier round 17: configuration the guard is not certain of (any case, include.path, --git-dir, HOME set any way, -C not
       // followed) before a subcommand that is not a builtin; a diff in a loop that rewrites its own file
       "git -c Alias.foo='apply p.diff' foo", 'git -c include.path=cfg foo', 'git --git-dir=x.git foo', 'read HOME <<< h; git foo',
-      'for HOME in h; do git foo; done', 'HOME= HOME+=h git foo', 'V=vendor; git -C "$V" foo', 'while git apply --reject self.diff; do :; done',
+      'for HOME in h; do git foo; done', 'HOME= HOME+=h git foo', 'V=vendor; git -C "$V" foo',
+      // verifier round 18: constructs the shell reader does not model, around an apply
+      'coproc N { patch -p1 -i p.diff; }; wait', 'coproc git apply p.diff; wait',
+      "test -v 'a[$(git apply p.diff)]'", 'while git apply --reject self.diff; do :; done',
       `! cat > q.diff <<'EOF' && git apply q.diff\n${diff('src/x.py')}EOF`,
       'git diff --output=p.diff HEAD -- billing; git apply p.diff', `cat > q.diff <<'EOF'\n${diff('src/x.py')}EOF\ngit apply q.diff`];
     for (const withCeiling of [false, true]) {
@@ -1462,6 +1467,30 @@ describe('guard: a diff applied is a write on every path it names (PLAN item 2)'
     assertAllowed(await run(GUARD, { input: bash(d, 'git apply 3<p.diff'), cwd: d }));
     assertAllowed(await run(GUARD, { input: bash(d, 'git status'), cwd: d }));
     assertAllowed(await run(GUARD, { input: bash(d, "git -c color.ui=never status"), cwd: d }));
+  });
+
+  // verifier round 18: the tree git really uses (a .git it skips, a FIFO, a link in -C, core.worktree in any form)
+  test('the tree is the one git finds: a .git it skips, a link and core.worktree on the section line are followed or unresolved', async () => {
+    const d = repo();
+    files(d);
+    mkdirSync(join(d, 'src', '.git'));
+    assertBlocked(await run(GUARD, { input: bash(d, `git -C src apply ${join(d, 'p.diff')}`), cwd: d }), 'billing/x.py');
+    const f = repo();
+    files(f);
+    spawnSync('mkfifo', [join(f, 'src', '.git')]);
+    const r = await run(GUARD, { input: bash(join(f, 'src'), 'git apply ../p.diff'), cwd: join(f, 'src') });
+    assert.ok(r.ms < HOOK_BUDGET_MS, `${r.ms} ms`); assertBlocked(r, 'billing/x.py');
+    const l = repo();
+    files(l);
+    mkdirSync(join(l, 'w', '.git'), { recursive: true }); writeFileSync(join(l, 'w', '.git', 'HEAD'), 'ref: refs/heads/main\n');
+    symlinkSync('../src', join(l, 'w', 'l'));
+    assertBlocked(await run(GUARD, { input: bash(l, `git -C w/l/.. apply ${join(l, 'p.diff')}`), cwd: l }), 'billing/x.py');
+    const c = repo();
+    files(c);
+    writeFileSync(join(c, '.git', 'config'), `${readFileSync(join(c, '.git', 'config'), 'utf8')}[core] worktree = ${join(c, 'billing')}\n`);
+    const before = events(c).filter((e) => e.kind === 'unresolved_write').length;
+    await run(GUARD, { input: bash(c, 'git apply src.diff'), cwd: c });
+    assert.equal(events(c).filter((e) => e.kind === 'unresolved_write').length, before + 1);
   });
 
   test('a diff on a `write: oracle` path goes through and owes the proof, as an Edit there does', async () => {

@@ -414,7 +414,7 @@ const PRINTERS = new Set(['echo', 'printf']);
 // A word that is one substitution and nothing else: `"$(pyenv init -)"`.
 const ONLY_SUB = /^(?:\$\([\s\S]*\)|`[\s\S]*`)$/;
 // Words that open or close a compound command: the command proper is the word after them.
-const RESERVED = new Set(['if', 'then', 'else', 'elif', 'fi', 'do', 'done', 'while', 'until', 'for', 'case', 'esac', '!', '{', '}']);
+const RESERVED = new Set(['if', 'then', 'else', 'elif', 'fi', 'do', 'done', 'while', 'until', 'for', 'case', 'esac', '!', '{', '}', 'coproc']);
 // Words that run the command after them: [options that take a value, operands before the command].
 // (combined flags: the last letter takes the value, as in `sudo -iu app`)
 // (a long option with its value in the next word counts the same: `env --unset X`, `timeout --signal KILL`, `sudo --user root`)
@@ -744,7 +744,23 @@ function readShell(s, i, inner, out) {
     else if (c === '$' && s[i + 1] === '[') { const e = s.indexOf(']', i); const k = e < 0 ? s.length : e + 1; substitutionsIn(s.slice(i + 2, k), out); w().value += s.slice(i, k); w().shown += '$_'; i = k; }   // `$[ ]`: arithmetic
     else if (c === '$' && s[i + 1] === '(' && s[i + 2] === '(') { const k = arithEnd(s, i + 3); substitutionsIn(s.slice(i + 3, k), out); w().value += s.slice(i, k); w().shown += '$_'; i = k; }
     else if (c === '$' && s[i + 1] === '(') { const k = sub(i + 1); w().value += s.slice(i, k); w().shown += '$_'; i = k; }
-    else if (c === '$' && s[i + 1] === '{') { const e = s.indexOf('}', i); const stop = e < 0 ? s.length : e + 1; w().value += s.slice(i, stop); w().shown += s.slice(i, stop); i = stop; }
+    else if (c === '$' && s[i + 1] === '{') {
+      // to the `}` that closes it, past nested braces, quotes and substitutions; a `$( )` or backtick inside runs
+      let k = i + 2; let depth = 1;
+      while (k < s.length) {
+        const ch = s[k];
+        if (ch === '\\') k += 2;
+        else if (ch === "'" || ch === '"') { const e = s.indexOf(ch, k + 1); k = e < 0 ? s.length : e + 1; }
+        else if (ch === '$' && s[k + 1] === '(') k = closingParen(s, k + 2);
+        else if (ch === '`') { const e = s.indexOf('`', k + 1); k = e < 0 ? s.length : e + 1; }
+        else if (ch === '{') { depth++; k++; }
+        else if (ch === '}' && --depth === 0) break;
+        else k++;
+      }
+      const stop = Math.min(s.length, k + 1);
+      substitutionsIn(s.slice(i + 2, k), out);
+      w().value += s.slice(i, stop); w().shown += s.slice(i, stop); i = stop;
+    }
     else if (c === '`') { const k = backtick(i); w().value += s.slice(i, k); w().shown += '$_'; i = k; }
     else if (c === '\\') {
       if (s[i + 1] !== '\n') { const x = w(); x.value += s[i + 1] || ''; x.shown += '""'; x.quoted = true; }
