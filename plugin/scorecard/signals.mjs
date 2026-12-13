@@ -22,15 +22,17 @@ function chart(instance, points, direction) {
   const head = { ...(instance ? { instance } : {}), values: points.length };
   if (points.length < MIN) return { ...head, signals: [], note: `fewer than ${MIN} values: no limits yet` };
   const xs = points.map((p) => p.value);
-  // Each term divided before it is added, so no sum of admitted values passes the largest double.
-  const center = xs.reduce((a, x) => a + x / xs.length, 0);
-  const mr = xs.slice(1).reduce((a, x, i) => a + Math.abs(x / 2 - xs[i] / 2) / (xs.length - 1), 0) * 2;
+  // Summed in units of the largest magnitude, each term at most 1 (2 for a range), so no sum of
+  // admitted values passes the largest double; only the limits themselves may.
+  const scale = Math.max(...xs.map(Math.abs)) || 1;
+  const center = (xs.reduce((a, x) => a + x / scale, 0) / xs.length) * scale;
+  const mr = (xs.slice(1).reduce((a, x, i) => a + Math.abs(x / scale - xs[i] / scale), 0) / (xs.length - 1)) * scale;
   const round = (x) => (Number.isFinite(x * 1e4) ? Math.round(x * 1e4) / 1e4 : x);
   const upper = center + 2.66 * mr;
   const lower = center - 2.66 * mr;
   if (![upper, lower].every(Number.isFinite)) return { ...head, signals: [], note: 'the values are too far apart to chart in double precision' };
   // A sum in floating point misses an exact mean by an ulp; a difference that small is no side.
-  const tol = 1e-9 * Math.max(1, ...xs.map(Math.abs));
+  const tol = 1e-9 * Math.max(1, scale);
   const reading = (side) => (direction === 'up' ? (side === 'above' ? 'better' : 'worse') : direction === 'down' ? (side === 'above' ? 'worse' : 'better') : undefined);
   const sig = (p, rule, side) => ({ period: p.period, value: p.value, rule, side, ...(reading(side) ? { reading: reading(side) } : {}) });
   const out = [];

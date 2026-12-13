@@ -9,7 +9,8 @@ const VERSION = 1;
 // What the agent says of its own work is a saying, whether or not it could be read.
 const CLAIMED = new Set(['proofs.verified-share']);
 
-const share = (part, whole, none) => (whole > 0 ? { value: Math.round((part / whole) * 1000) / 1000 } : { missing: none });
+// Recorded exactly: a rounded quotient can cross the bar that judges it.
+const share = (part, whole, none) => (whole > 0 ? { value: part / whole } : { missing: none });
 
 // Every signal is version 1: a change in what one counts is a new version, and a new measure.
 const SIGNALS = {
@@ -18,11 +19,11 @@ const SIGNALS = {
   'decisions.pending': (s) => ({ value: s.decisions.pending }),
   'attention.acts-per-change': (s) => {
     const a = s.acts_per_change;
-    return a.closed_changes > 0 ? { value: Math.round(((a.decide + a.accept + a.allow + a.go) / a.closed_changes) * 100) / 100 } : { missing: 'no change was closed in the period' };
+    return a.closed_changes > 0 ? { value: (a.decide + a.accept + a.allow + a.go) / a.closed_changes } : { missing: 'no change was closed in the period' };
   },
   'attention.grants-repeated': (s) => ({ value: s.grants_repeated.length }),
   'judgment.recommendation-matched': (s) => share(s.recommendation.matched, s.recommendation.scored, 'no recommendation was scored in the period'),
-  'scope.coverage': (s) => (s.cost.scope_coverage === null ? { missing: 'no change in the period declared a scope that a changed file met or missed' } : { value: s.cost.scope_coverage }),
+  'scope.coverage': (s) => share(s.cost.in_scope, s.cost.scoped_files, 'no change in the period declared a scope that a changed file met or missed'),
 };
 
 /**

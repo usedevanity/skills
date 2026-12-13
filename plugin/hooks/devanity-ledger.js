@@ -94,8 +94,8 @@ function writtenAt(r) {
   return Number.isNaN(t) || new Date(t).toISOString() !== r.ts ? NaN : t;
 }
 
-// Folded as it stood at `now`: a record written later, or one no clock places, never rewrites
-// what an earlier window read.
+// Folded up to `now`: a record dated after it, or one no clock places, never enters. A record
+// dated before it does, whenever it was written: the ledger is local and unsigned.
 function latestById(cwd, kind, now = Infinity) {
   const byId = new Map();
   for (const r of read(cwd, kind)) if (r && r.id && (now === Infinity || writtenAt(r) <= now)) byId.set(r.id, { ...(byId.get(r.id) || {}), ...r });
@@ -289,8 +289,8 @@ function labelOf(options, text) {
 // ---------------------------------------------------------------- stats
 
 // The repository's numbers over the retention window. Read-only; null outside git. Given a
-// `window` ({ since }), they are those of [since, now] as the ledger stood at `now`: only dated
-// records, and none dated after it. Areas are named by the map in the checkout, as live.
+// `window` ({ since }), they are those of the records dated in [since, now], whenever written;
+// none undated or dated after it. Areas are named by the map in the checkout, as live.
 function stats(cwd, now = Date.now(), window) {
   const dir = ledgerDir(cwd);
   if (!dir) return null;

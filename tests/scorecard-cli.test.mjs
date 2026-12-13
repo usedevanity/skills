@@ -395,6 +395,14 @@ describe('the Devanity ledger as a provider, and the agent-governance pack', () 
     assert.ok(o.items.every((i) => i.measure.startsWith('devanity.')));
   });
 
+  test('a quotient is recorded exactly: rounding would move it across a bar', () => {
+    const cwd = governed();
+    for (let i = 0; i < 895; i++) append(cwd, 'proofs', { ts: new Date(Date.parse('2026-11-14T00:00:00.000Z') + i).toISOString(), contract: `V-${i}`, status: 'VERIFIED' });
+    for (let i = 0; i < 100; i++) append(cwd, 'proofs', { ts: new Date(Date.parse('2026-11-15T00:00:00.000Z') + i).toISOString(), contract: `N-${i}`, status: 'NOT_VERIFIED: no' });
+    const o = json(cli(cwd, agent, ['import', 'devanity', '--subject', 'agents', '--period', '2026-11', '--json'], { now: at('2026-12-10T00:00:00.000Z') }));
+    assert.equal(o.items.find((i) => i.measure === 'devanity.proofs.verified-share').value, 898 / 999);
+  });
+
   test('a measure on another version of a ledger signal is recorded as not measurable', () => {
     const cwd = governed();
     cli(cwd, person, ['record', '-'], { stdin: JSON.stringify({ kind: 'measure', key: 'devanity.proofs.false-ready', title: 'False ready', method: 'objective', scale: 'ratio', direction: 'down', source: 'devanity:proofs.false-ready@2' }), now: clock('2026-10-02') });
@@ -446,6 +454,10 @@ describe('signals: a series read as a process (XmR, natural process limits)', ()
     }
     const [huge] = json(cli(charted(Array(6).fill(1e308)), person, ['signals', 'balance', 'm.share', '--json']));
     assert.deepEqual([huge.center, huge.signals], [1e308, []], 'a sum past the largest double is no reason to signal');
+    for (const n of [9, 11, 12]) {
+      const [max] = json(cli(charted(Array(n).fill(Number.MAX_VALUE)), person, ['signals', 'balance', 'm.share', '--json']));
+      assert.deepEqual([max.center, max.signals], [Number.MAX_VALUE, []], `MAX_VALUE ×${n}`);
+    }
     const [wide] = json(cli(charted([1e308, -1e308, 1e308, -1e308, 1e308, -1e308]), person, ['signals', 'balance', 'm.share', '--json']));
     assert.deepEqual(wide, { values: 6, signals: [], note: 'the values are too far apart to chart in double precision' });
   });
