@@ -715,6 +715,17 @@ describe('stats over a window (FASE-D: the ledger as a provider)', () => {
     assert.deepEqual(s.acts_per_change, { closed_changes: 0, decide: 0, accept: 0, allow: 0, go: 0 });
   });
 
+  test('a change declared only as done is one change closed; a closing repeated after it ends nothing', () => {
+    const d = repo();
+    ledger.append(d, 'contracts', { ts: '2026-11-02T08:00:00.000Z', id: 'C-1', phase: 'EXECUTE' });
+    for (const h of ['09', '10']) ledger.append(d, 'events', { ts: `2026-11-02T${h}:00:00.000Z`, kind: 'human_turn', act: 'allow', contract: 'C-1' });
+    ledger.append(d, 'contracts', { ts: '2026-11-02T11:00:00.000Z', id: 'C-1', phase: 'DONE' });
+    ledger.append(d, 'contracts', { ts: '2026-11-03T08:00:00.000Z', id: 'C-2', phase: 'DONE' });
+    ledger.append(d, 'contracts', { ts: '2026-11-03T09:00:00.000Z', id: 'C-2', phase: 'DONE' });
+    const s = ledger.stats(d, Date.parse('2026-11-30T23:59:59.999Z'), { since: Date.parse('2026-11-01T00:00:00.000Z') });
+    assert.deepEqual(s.acts_per_change, { closed_changes: 2, decide: 0, accept: 0, allow: 2, go: 0 });
+  });
+
   test('a change closed in the window counts every act spent on it, also those before the window', () => {
     const d = repo();
     ledger.append(d, 'contracts', { ts: '2026-10-31T20:00:00.000Z', id: 'C-9', phase: 'FRAME' });

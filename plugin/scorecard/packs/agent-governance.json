@@ -39,7 +39,7 @@
     {
       "key": "devanity.attention.acts-per-change",
       "title": "Acts per closed change",
-      "attribute": "The decide, accept, allow and go turns a person spent per change closed, however early the turn; a closing ends one change, and the next record of its id opens another; a closing repeated with nothing between ends nothing",
+      "attribute": "The decide, accept, allow and go turns a person spent per change closed, however early the turn; an id's first record, or its first after a closing, opens a change and its next closing ends it, so a change declared only as done is one; a closing right after a closing ends nothing",
       "method": "objective", "scale": "ratio", "unit": "acts", "direction": "down",
       "formula": "(decide + accept + allow + go) / closed changes, over the closings dated in the period that end a change and the turns on each change's id typed after its previous closing and by this one",
       "source": "devanity:attention.acts-per-change@1"
