@@ -1245,8 +1245,9 @@ const axisNote = (refused) => [
 // gave it; the guard before it reads only the forms it can name. What the Stop does not see is not seen
 // here either: a file left with an mtime before the session's start (`git mv`, `cp -p`, a link), or one
 // the diff does not show (an index flag, `.git/info/exclude`). Calls that overlap may each tell the same
-// set. A subagent's call is not judged after it; what it wrote is in the session's diff, so the session's
-// next Bash call, or its Stop, names it.
+// set. A subagent's call is not judged after it: what it wrote in the session's tree, like a write that lands
+// after its call returns (a background job, a failed call), is named by the session's next Bash call or its
+// Stop; a subagent in its own worktree is judged by neither until its work reaches the session's tree.
 function afterTool(payload) {
   let ws = [];
   try {
