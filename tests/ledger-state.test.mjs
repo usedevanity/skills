@@ -668,3 +668,18 @@ describe('attention ledger (A0.1, A0.2)', () => {
     assert.match(r.stdout, /^recommendation: 2 of 4 decided answers scored · 1 matched the recommendation \(rule 1\/2\)$/m, r.stdout);
   });
 });
+
+describe('stats over a window (FASE-D: the ledger as a provider)', () => {
+  test('stats(cwd, now, since) counts only the records written in [since, now]; without since, the 90 days before now', () => {
+    const d = repo();
+    const proof = (ts, status) => ledger.append(d, 'proofs', { ts, contract: ts, status });
+    proof('2026-10-05T12:00:00.000Z', 'VERIFIED');
+    proof('2026-11-10T12:00:00.000Z', 'NOT_VERIFIED: a probe failed');
+    proof('2026-12-05T12:00:00.000Z', 'VERIFIED');
+    const endOfNovember = Date.parse('2026-11-30T23:59:59.999Z');
+    assert.deepEqual(ledger.stats(d, endOfNovember, Date.parse('2026-11-01T00:00:00.000Z')).proofs, { verified: 0, not_verified: 1, false_ready: 0 });
+    assert.deepEqual(ledger.stats(d, endOfNovember).proofs, { verified: 1, not_verified: 1, false_ready: 0 }, 'a record written after now is not yet');
+    assert.deepEqual(ledger.stats(d, Date.parse('2026-12-10T00:00:00.000Z')).proofs, { verified: 2, not_verified: 1, false_ready: 0 });
+    assert.deepEqual(ledger.stats(d, endOfNovember, Date.parse('2026-01-01T00:00:00.000Z')).proofs, { verified: 1, not_verified: 1, false_ready: 0 }, 'since never reaches past the 90 days the ledger keeps');
+  });
+});

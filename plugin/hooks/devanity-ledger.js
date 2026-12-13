@@ -279,12 +279,13 @@ function labelOf(options, text) {
 
 // ---------------------------------------------------------------- stats
 
-// The repository's numbers over the retention window. Read-only; null outside git.
-function stats(cwd, now = Date.now()) {
+// The repository's numbers over [since, now], never past the retention window. Read-only; null
+// outside git. A record written after `now` is not yet, so a past period reads as it stood.
+function stats(cwd, now = Date.now(), since = -Infinity) {
   const dir = ledgerDir(cwd);
   if (!dir) return null;
-  const cutoff = now - RETENTION_DAYS * 86400000;
-  const inWindow = (r) => !r.ts || Date.parse(r.ts) >= cutoff;
+  const cutoff = Math.max(now - RETENTION_DAYS * 86400000, since);
+  const inWindow = (r) => !r.ts || (Date.parse(r.ts) >= cutoff && Date.parse(r.ts) <= now);
   const count = (list, pred) => list.filter(pred).length;
   const dec = decisions(cwd).filter(inWindow);
   const proofs = read(cwd, 'proofs').filter(inWindow);

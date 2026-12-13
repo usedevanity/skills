@@ -5,7 +5,7 @@ license: CC-BY-NC-4.0
 metadata:
   author: enniolopes@gmail.com
   version: 1.1.0
-argument-hint: 'read <scorecard> --period <p> | propose | import balance | pack apply <pack> | review'
+argument-hint: 'read <scorecard> --period <p> | propose | import balance|devanity | pack apply <pack> | review'
 ---
 
 # Scorecard
@@ -39,7 +39,8 @@ Whoever is measured never sets the bar: you never write, edit or delete a file u
 - Never compute a mean, a score or a percentage across measures. When someone asks for one verdict, give `--floor` and say what it is: any miss fails.
 - Each result carries its origin and who wrote it; a `claimed` value is a saying, not a measurement.
 - Hypotheses are bets until a review moves them: say `declared`, never "drives" or "causes".
-- `--as-of <instant>` reads the registry as it stood then; only the time up to `settled` (the last record) is fixed, since a merge may still add records after it; `series <subject> <measure>` and `history <key>` show how a value and a definition moved.
+- `--as-of <instant>` reads the registry as it stood then; only the time up to `settled` (the last record) is fixed; `series <subject> <measure>` and `history <key>` show how a value and a definition moved.
+- `signals <subject> <measure>` reads a series as a process: only its signals are changes; never call one period's rise or fall a trend.
 
 ## Proposing
 
@@ -66,12 +67,13 @@ A pack is a scorecard pattern as data; applying it as an agent writes proposals 
 | Pack | For |
 |---|---|
 | `software-architecture` | a software system's structure: boundaries held and covering the code, parts depending one way, coupling that only the history shows, risky areas owned, bounded and checked; the surface (ways in, listeners, dependencies) is observed for its series and stays out of the map |
+| `agent-governance` | agents changing a repository: proofs verified, false ready, a person's acts per change, repeated grants, pending decisions, recommendations matched, scope held |
 
 ```bash
 node "${CLAUDE_PLUGIN_ROOT}/scorecard/cli.mjs" pack apply software-architecture --subject <key>
 ```
 
-Balance observes it: run the assessment, then `import balance <assessment.json> --subject <key> --period <p>`. Each item keeps the origin Balance gave it; an indicator measured at a version other than the one its measure was defined on is recorded as not measurable until a person re-defines the measure.
+Balance observes it: run the assessment, then `import balance <assessment.json> --subject <key> --period <p>`. Each item keeps the origin Balance gave it; an indicator measured at a version other than the one its measure was defined on is recorded as not measurable until a person re-defines the measure. The Devanity ledger observes `agent-governance`: `import devanity --subject <key> --period <p>` (90 days kept); your proofs are `claimed`.
 
 ## A review
 

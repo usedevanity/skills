@@ -80,8 +80,9 @@ Quem é `human` na escrita: a superfície decide e o envelope registra. Uma sess
 ```text
 plugin/scorecard/
   core/        o núcleo: registro, leitura, julgamento, autoridade, verificação; importa só node:*
-  providers/   uma atividade de medição de fora em lote de observações (balance: uma avaliação do Balance)
-  packs/       padrões prontos de scorecard, como dados (software-architecture: topologia e arquitetura)
+  providers/   uma atividade de medição de fora em lote de observações (balance: uma avaliação; devanity: o ledger)
+  packs/       padrões prontos de scorecard, como dados (software-architecture; agent-governance)
+  signals.mjs  uma série lida como processo: gráfico XmR, limites naturais, sinais
   cli.mjs      a superfície: registrar, propor, observar, consultar, ler, verificar
 plugin/skills/scorecard/  a segunda capacidade: como um agente usa o registro sem escrever a régua
 ```
@@ -103,23 +104,13 @@ plugin/skills/scorecard/  a segunda capacidade: como um agente usa o registro se
 | dado pessoal entra como valor | o esquema só aceita número, booleano ou um nível declarado; texto livre só em definições e notas | revisão do PR | uma nota de julgamento ou revisão pode conter texto sensível: a skill instrui a nunca pôr dado individual |
 | o registro cresce além da dobra em memória | partição por ano e mês | o tempo de leitura | índice adiado (§4) |
 
-A primeira rodada do verifier de contexto limpo (7 sondas, 1 resistiu) achou: um operador aposentava o critério que o julgava, ou reversionava a medida e virava um veredito no meio do período; um arquivo `null` derrubava leitura e `verify`; uma leitura "como estava em" um instante ainda aberto mudava depois de um merge aceito; `CLAUDECODE` vazio escrevia como pessoa; um nível perdido pela medida contava como o menor; anos abaixo de 100 viravam 19xx; três entradas malformadas da CLI davam pilha. Cada um entrou como teste que falhou antes da correção.
+Um verifier de contexto limpo (7 sondas por rodada) achou falhas em nove rodadas e nenhuma na décima; cada falha entrou como teste que falhou antes da correção. Por classe, o que ficou como invariante:
 
-A segunda rodada (7 sondas, 1 resistiu) achou que o operador ainda movia a própria régua: levando a chave do critério para outro sujeito, ou tirando-se da lista de operadores. Agora uma chave nomeia uma coisa só (o critério guarda sujeito e medida, o elemento o scorecard, o scorecard o sujeito, o vínculo o tipo); quem opera um sujeito opera tudo abaixo dele e não versiona o sujeito; um valor observado sob uma versão da medida que mudou de significado depois do início do período não é julgado; `verify` recusa registro novo no mesmo instante do último da base; um registro aninhado além do que qualquer registro precisa, um arquivo ilegível e entradas malformadas da CLI viram mensagem.
-
-A terceira rodada (7 sondas, 2 resistiram) achou que um item sem versão da medida, admitido sob a versão vigente, escapava da comparação de significado; agora ele é lido sob a versão em vigor quando foi escrito. Também: um nome de registro que o git cita, `records` como arquivo, um `--registry` que é arquivo e um pacote com `scorecard: null` viram mensagem, nunca pilha.
-
-A quarta rodada (7 sondas, 2 resistiram) achou: um link em `records` seguido até `/dev/zero` ou em ciclo; uma hipótese revista que, redesenhada com o sinal oposto, herdava o status e a evidência; duas medidas sobre o mesmo indicador do Balance, só uma observada; um elemento vivo sob um pai aposentado sumindo da leitura com seu `missed`; uma leitura sobre arquivos ilegíveis em silêncio. Agora um link nunca é seguido; uma revisão julga a seta que viu (de, para, sinal, defasagem); toda medida de um indicador é observada; um elemento desligado é lido como raiz que diz de quem se desligou; a leitura nomeia o que não contou.
-
-A quinta rodada (7 sondas, 2 resistiram) achou: um objetivo reversionado como iniciativa escondia seu `missed`; `records` como link era seguido; `--as-of 5` virava 2001; um `scope` malformado do Balance fundia medições; um pacote sem chave ou com critério de outro sujeito passava. Também: um operador julgava o próprio sujeito, e alguém podia fixar a régua e depois se fazer operador. Agora o elemento guarda o tipo; o próprio `records` nunca é seguido; um instante é data ou data e hora; `scope` e chaves de pacote são conferidos; o critério sugerido julga só o sujeito nomeado; quem opera não julga; ninguém se faz operador de um sujeito que já existe; uma lista que falha no meio diz o que já gravou.
-
-A sexta rodada (7 sondas, 3 resistiram) achou: uma revisão gravada num ramo era creditada à seta redesenhada em outro; `pack apply` falhava no meio sem dizer o que gravou; `write` seguia um `records` que é link; um argumento a mais era ignorado; um critério com operação de ordem julgava uma medida que virou nominal. Agora a revisão nomeia a versão da seta que viu; o pacote diz o que gravou; a escrita só cai onde a leitura a acharia; a CLI recusa argumento a mais; um critério que a medida do período não sabe ler não julga; um `scope` de repositório não tem id.
-
-A sétima rodada (7 sondas, 2 resistiram) achou: um link no ano ou no mês de `records` desviava a escrita para fora do registro; um `kind` dentro de um item de pacote virava critério de outro sujeito; uma flag com erro de digitação era ignorada e a escrita caía no registro padrão; `analyzer` e `commit` malformados viravam texto; `--registry ''` gravava na pasta de trabalho. Agora todo diretório no caminho da escrita é do registro; um item de pacote não nomeia o próprio tipo; a CLI só aceita flags que lê, nunca com valor vazio; o Balance precisa de `analyzer` e `commit` bem formados.
-
-A oitava rodada (7 sondas, 5 resistiram; autoridade, bifurcação, revisão entre ramos e fronteiras de período resistiram) achou: um objetivo sob uma iniciativa aninhada era lido duas vezes, seu `missed` contado em dobro; `loadAt` contava um link guardado no git como registro. Agora uma iniciativa nunca é filha na árvore, e o que fica sob ela é raiz desligada, lida uma vez; `loadAt` lê pelo modo do git e confere o caminho pelo id, como `load`.
-
-A nona rodada (7 sondas, 5 resistiram) achou que o mesmo veredito podia contar duas vezes: dois vínculos `measures` iguais, ou uma medida sob dois objetivos somada no nó que os contém. Agora um vínculo igual a outro vivo é recusado, e cada nó conta cada veredito (medida, instância) uma vez, por quantos caminhos chegue a ele. O diretório do registro é o que quem chama nomeia; dentro dele, a escrita nunca segue um link.
+- **Régua**: quem opera um sujeito (ou um ancestral) não fixa, aposenta nem versiona o critério dele, não o julga, não versiona a medida que um critério vivo dele lê, e ninguém se faz operador de um sujeito que já existe. Uma chave nomeia uma coisa só: o critério guarda sujeito e medida, o elemento o scorecard e o tipo, o scorecard o sujeito, o vínculo o tipo.
+- **Significado**: um período é lido pela medida e pelo critério anteriores ao seu início; um valor observado sob outro significado, um nível perdido ou uma operação que a escala não lê dão `unjudged`, nunca um veredito. Um item sem versão é lido sob a versão em vigor quando foi escrito.
+- **Contagem**: cada nó conta cada veredito (medida, instância) uma vez; um vínculo igual a outro vivo é recusado; uma iniciativa nunca é filha, e o que fica sob ela, sob um pai aposentado ou num ciclo é raiz desligada que diz de quem. Uma revisão julga a versão da seta que viu.
+- **Arquivo**: nenhum link é seguido, na leitura (`load`, `loadAt` pelo modo do git) ou na escrita; o caminho confere com o id; um arquivo ilegível ou um registro recusado é nomeado na leitura, nunca calado.
+- **Superfície**: numa sessão de agente toda escrita é do agente (`CLAUDECODE` definido, mesmo vazio); a CLI só aceita flags que lê, nunca vazias, e argumentos na conta; um instante é data ou data e hora reais; uma lista que falha no meio diz o que já gravou; pacotes e avaliações do Balance malformados viram mensagem, nunca pilha nem texto livre.
 
 Esta fase **não afirma** que um scorecard melhora alguma coisa. Os testes T1 (o esquema é agnóstico: três domínios sem código de domínio) e T2 (a história é reprodutível) do relatório viram testes automatizados aqui; T3 a T7 (distribuição contra média com leitores, separação de escrita contra trapaça, setas que predizem, controle estatístico, revisões que mudam decisões) exigem dados reais e ficam para depois de dois ciclos de revisão do primeiro scorecard.
 
@@ -136,4 +127,11 @@ Cada fatia entra com seu teste visto falhando antes e com o check do mapa verde.
 | D4 | `packs/software-architecture.json` (topologia e arquitetura) e `providers/balance.mjs` | uma avaliação real do Balance vira observações julgadas pelo pacote |
 | D5 | o primeiro uso: o pacote aplicado ao próprio Balance, como propostas que o mantenedor aceita | — |
 
-Depois, em ordem: uma superfície MCP; o ato digitado `/devanity accept`; o ledger do Devanity como provedor (o scorecard de governança de agentes: provas medidas, alegações não sustentadas, escritas retidas); regras de controle estatístico como novo tipo de comparação no critério.
+| D6 | `providers/devanity.mjs` e `packs/agent-governance.json`: o ledger sobre o período (`stats(cwd, now, since)`) como observações; a prova do agente é `claimed`, o resto `extracted` | um ledger com registros dentro e fora do período, julgado pelo pacote |
+| D7 | `signals.mjs`: a série como processo (média ± 2,66 · amplitude móvel média, com 6 valores ou mais; sinal num ponto além dos limites ou no oitavo seguido de um lado do centro, lido melhor ou pior pela direção) | séries com e sem sinal |
+
+Controle estatístico é leitura, não critério: um limite natural sai dos próprios dados, e um critério que o usasse deixaria a série fixar a própria régua. O critério segue sendo o que uma pessoa fixou antes do período; o sinal diz quando o processo mudou, e a revisão decide o que fazer.
+
+Encerrado sem construir: uma superfície MCP. Duplicaria a CLI sem capacidade nova (um agente já a chama pelo shell, com `--json`), e uma segunda superfície é uma segunda autoridade a manter igual à primeira.
+
+Esperam fora desta fase: o ato digitado `/devanity accept`, que grava `by: human` por hook e depende da mudança dos hooks em curso (skills#99); e T3 a T7, que pedem dois ciclos de revisão de um scorecard real.

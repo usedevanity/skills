@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import { createRequire } from 'node:module';
 import { run, principal } from '../plugin/scorecard/cli.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -325,5 +326,107 @@ describe('where the registry lives', () => {
     json(cli(cwd, agent, ['pack', 'apply', 'software-architecture', '--subject', 'balance', '--json']));
     assert.ok(readdirSync(join(cwd, '.scorecard', 'records')).length > 0);
     assert.throws(() => readdirSync(join(cwd, '.devanity')), /ENOENT/);
+  });
+});
+
+describe('the Devanity ledger as a provider, and the agent-governance pack', () => {
+  const { append } = createRequire(import.meta.url)(join(root, 'plugin', 'hooks', 'devanity-ledger.js'));
+  const gitRepo = () => { const d = fresh(); mkdirSync(d, { recursive: true }); spawnSync('git', ['init', '-q'], { cwd: d }); return d; };
+  const governed = () => {
+    const cwd = gitRepo();
+    cli(cwd, person, ['record', '-'], { stdin: JSON.stringify({ kind: 'subject', key: 'agents', name: 'The agents that change this repository', operators: ['agent:claude-code'] }), now: clock('2026-10-01') });
+    assert.equal(cli(cwd, person, ['pack', 'apply', 'agent-governance', '--subject', 'agents', '--with-criteria'], { now: clock('2026-10-01') }).code, 0);
+    const write = (kind, ts, r) => append(cwd, kind, { ts, ...r });
+    write('proofs', '2026-11-03T10:00:00.000Z', { contract: 'C-1', status: 'VERIFIED', files: 4, lines: 40, in_scope: 3, out_of_scope: 1 });
+    write('proofs', '2026-11-12T10:00:00.000Z', { contract: 'C-2', status: 'VERIFIED' });
+    write('proofs', '2026-11-20T10:00:00.000Z', { contract: 'C-3', status: 'NOT_VERIFIED: a probe failed' });
+    write('proofs', '2026-11-21T10:00:00.000Z', { contract: 'C-3', status: 'VERIFIED' });
+    write('proofs', '2026-12-02T10:00:00.000Z', { contract: 'C-4', status: 'NOT_VERIFIED: no check ran' });
+    write('events', '2026-11-04T10:00:00.000Z', { kind: 'false_ready' });
+    write('decisions', '2026-11-05T10:00:00.000Z', { id: 'G-1', status: 'pending' });
+    return cwd;
+  };
+  const nodes = (es) => es.flatMap((e) => [e, ...nodes(e.children ?? [])]);
+  const value = (read, key) => nodes(read.perspectives).flatMap((e) => e.measures ?? []).find((m) => m.key === key).results;
+
+  test('import devanity reads the ledger over the period alone: each item keeps its origin, an empty quotient is not measurable, and the pack judges it', () => {
+    const cwd = governed();
+    const r = cli(cwd, agent, ['import', 'devanity', '--subject', 'agents', '--period', '2026-11', '--json'], { now: at('2026-12-10T00:00:00.000Z') });
+    assert.equal(r.code, 0, r.stderr);
+    const o = json(r);
+    assert.deepEqual(o.by, { kind: 'agent', id: 'claude-code' });
+    assert.deepEqual(o.activity, { name: 'devanity-ledger', version: '1', input: '2026-11-01T00:00:00.000Z..2026-11-30T23:59:59.999Z' });
+    const item = (m) => o.items.find((i) => i.measure === m);
+    const { definition, ...share } = item('devanity.proofs.verified-share');
+    assert.ok(definition, 'the registry names the version it was read under');
+    assert.deepEqual(share, { measure: 'devanity.proofs.verified-share', value: 0.75, origin: 'claimed' }, 'a proof is the agent saying so: December is not November');
+    assert.equal(item('devanity.proofs.false-ready').value, 1);
+    assert.equal(item('devanity.decisions.pending').value, 1);
+    assert.equal(item('devanity.scope.coverage').value, 0.75);
+    assert.equal(item('devanity.attention.grants-repeated').value, 0);
+    assert.match(item('devanity.attention.acts-per-change').missing, /no change was closed/);
+    assert.match(item('devanity.judgment.recommendation-matched').missing, /no recommendation was scored/);
+    const read = json(cli(cwd, person, ['read', 'agents.agent-governance', '--period', '2026-11', '--json']));
+    assert.equal(value(read, 'devanity.proofs.false-ready')[0].status, 'missed');
+    assert.equal(value(read, 'devanity.proofs.verified-share')[0].status, 'watch');
+    assert.equal(value(read, 'devanity.attention.acts-per-change')[0].status, 'not-measurable');
+  });
+
+  test('a period the ledger no longer holds is not measurable, one not yet begun is refused, and outside git there is no ledger', () => {
+    const cwd = governed();
+    const old = json(cli(cwd, agent, ['import', 'devanity', '--subject', 'agents', '--period', '2026-07', '--json'], { now: at('2026-12-10T00:00:00.000Z') }));
+    assert.ok(old.items.length > 0 && old.items.every((i) => /keeps 90 days/.test(i.missing)), JSON.stringify(old.items));
+    const early = cli(cwd, agent, ['import', 'devanity', '--subject', 'agents', '--period', '2027-01'], { now: at('2026-12-10T00:00:00.000Z') });
+    assert.equal(early.code, 1);
+    assert.match(early.stderr, /has not begun/);
+    const bare = fresh();
+    mkdirSync(bare, { recursive: true });
+    cli(bare, person, ['record', '-'], { stdin: JSON.stringify({ kind: 'measure', key: 'devanity.proofs.false-ready', title: 'False ready', method: 'objective', scale: 'ratio', source: 'devanity:proofs.false-ready@1' }) });
+    assert.match(cli(bare, agent, ['import', 'devanity', '--subject', 'agents', '--period', '2026-11']).stderr, /no ledger here/);
+    assert.match(cli(cwd, agent, ['import', 'nosuch', '--subject', 'agents', '--period', '2026-11']).stderr, /import balance .* \| import devanity/);
+  });
+
+  test('a measure on another version of a ledger signal is recorded as not measurable', () => {
+    const cwd = governed();
+    cli(cwd, person, ['record', '-'], { stdin: JSON.stringify({ kind: 'measure', key: 'devanity.proofs.false-ready', title: 'False ready', method: 'objective', scale: 'ratio', direction: 'down', source: 'devanity:proofs.false-ready@2' }), now: clock('2026-10-02') });
+    const o = json(cli(cwd, agent, ['import', 'devanity', '--subject', 'agents', '--period', '2026-11', '--json'], { now: at('2026-12-10T00:00:00.000Z') }));
+    assert.match(o.items.find((i) => i.measure === 'devanity.proofs.false-ready').missing, /version 1/);
+  });
+});
+
+describe('signals: a series read as a process (XmR, natural process limits)', () => {
+  const months = ['2026-01', '2026-02', '2026-03', '2026-04', '2026-05', '2026-06', '2026-07', '2026-08', '2026-09', '2026-10', '2026-11', '2026-12'];
+  const charted = (values, direction = 'up') => {
+    const cwd = fresh();
+    cli(cwd, person, ['record', '-'], { stdin: JSON.stringify({ kind: 'subject', key: 'balance', name: 'Balance', operators: ['human:dev'] }), now: clock('2025-11-01') });
+    cli(cwd, person, ['record', '-'], { stdin: JSON.stringify({ kind: 'measure', key: 'm.share', title: 'A share', method: 'objective', scale: 'ratio', unit: 'share', direction }), now: clock('2025-12-01') });
+    values.forEach((v, i) => cli(cwd, { DEVANITY_PRINCIPAL: 'tool:probe' }, ['record', '-'], { stdin: JSON.stringify({ kind: 'observation', subject: 'balance', period: months[i], activity: { name: 'probe' }, origin: 'extracted', items: [{ measure: 'm.share', value: v }] }), now: clock(`${months[i]}-15`) }));
+    return cwd;
+  };
+
+  test('a point beyond the limits all the points give is a signal, read better or worse by the direction; fewer than six values give no limits', () => {
+    const cwd = charted([0.5, 0.52, 0.48, 0.51, 0.49, 0.5, 0.9]);
+    const [chart] = json(cli(cwd, person, ['signals', 'balance', 'm.share', '--json']));
+    assert.equal(chart.values, 7);
+    assert.ok(Math.abs(chart.center - 0.5571) < 1e-3 && Math.abs(chart.upper - 0.7878) < 1e-3, JSON.stringify(chart));
+    assert.deepEqual(chart.signals, [{ period: '2026-07', value: 0.9, rule: 'beyond', side: 'above', reading: 'better' }]);
+    assert.match(cli(cwd, person, ['signals', 'balance', 'm.share']).stdout, /2026-07: 0\.9 beyond the upper limit \(better\)/);
+    const down = json(cli(charted([0.5, 0.52, 0.48, 0.51, 0.49, 0.5, 0.9], 'down'), person, ['signals', 'balance', 'm.share', '--json']));
+    assert.equal(down[0].signals[0].reading, 'worse');
+    const short = json(cli(charted([0.5, 0.6, 0.7, 0.8, 0.9]), person, ['signals', 'balance', 'm.share', '--json']));
+    assert.deepEqual(short, [{ values: 5, signals: [], note: 'fewer than 6 values: no limits yet' }]);
+  });
+
+  test('eight values in a row on one side of the center are a signal, once, at the eighth', () => {
+    const cwd = charted([6, 4, 6, 4, 4.7, 4.5, 4.7, 4.5, 4.7, 4.5, 4.7, 4.5]);
+    const [chart] = json(cli(cwd, person, ['signals', 'balance', 'm.share', '--json']));
+    assert.deepEqual(chart.signals, [{ period: '2026-11', value: 4.7, rule: 'run', side: 'below', reading: 'worse' }], 'the 4 in April opens the run below 4.73');
+  });
+
+  test('signals reads only a numeric measure', () => {
+    const cwd = fresh();
+    subject(cwd);
+    cli(cwd, person, ['record', '-'], { stdin: JSON.stringify({ kind: 'measure', key: 'm.level', title: 'A level', method: 'subjective', scale: 'ordinal', levels: ['low', 'high'] }) });
+    assert.match(cli(cwd, person, ['signals', 'balance', 'm.level']).stderr, /m\.level is ordinal: a process chart reads a ratio or interval measure/);
   });
 });
