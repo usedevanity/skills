@@ -1380,6 +1380,11 @@ describe('guard: a diff applied is a write on every path it names (PLAN item 2)'
       'git apply junk.diff', 'git apply blank.diff', 'eval git apply p.diff', 'builtin eval patch -p1 -i p.diff',
       // verifier round 14: a descriptor duplicated, never a file named by its number
       'exec 3<p.diff; git apply <&3', "env --split-string='git apply p.diff'", "env -S'git apply p.diff'",
+      // verifier round 15: runner options in forms the reader does not parse (clusters, abbreviations, escapes), a non-truncating
+      // writer, a descriptor copied onto stdin
+      "env -vS 'git apply p.diff'", "env --split-s='git apply p.diff'", 'env -iu X git apply p.diff', 'timeout --sig KILL 5 git apply p.diff',
+      'nice --adj 5 git apply p.diff', "env -S 'git\\_apply\\_p.diff'", `env -S "sh -c 'git apply p.diff'"`,
+      `cat 1<>q.diff <<'EOF' && git apply q.diff\n${diff('src/x.py')}EOF`, 'exec 3<p.diff; git apply <src.diff 0>&3',
       `! cat > q.diff <<'EOF' && git apply q.diff\n${diff('src/x.py')}EOF`,
       'git diff --output=p.diff HEAD -- billing; git apply p.diff', `cat > q.diff <<'EOF'\n${diff('src/x.py')}EOF\ngit apply q.diff`];
     for (const withCeiling of [false, true]) {
@@ -1398,7 +1403,8 @@ describe('guard: a diff applied is a write on every path it names (PLAN item 2)'
       }
       assert.equal(events(d).filter((e) => e.kind === 'guard_error').length, 0, 'the guard never failed open');
       // asking a tool its version or help applies nothing (verifier round 2)
-      for (const c of ['patch --version', 'git apply -h', 'git am --show-current-patch', 'git am --quit', 'git apply --check --no-add p.diff',
+      for (const c of ["env -S 'git status'", 'patch --version', 'git apply -h', 'git am --show-current-patch', 'git am --quit',
+        'git apply --check --no-add p.diff',
         'git apply --stat --no-apply p.diff',
         'git apply --summary --no-recount p.diff']) assertAllowed(await run(GUARD, { input: bash(d, c), cwd: d }));
     }

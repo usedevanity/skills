@@ -682,6 +682,7 @@ function mailRewrites(text) {
   }
   return false;
 }
+const RUNNER_WORDS = /^(?:env|timeout|nice|sudo|doas|exec|time|nohup|command|builtin)$/;
 // The writes of command k when it applies a diff: [{path, certain}], absolute where certain.
 function diffWrites(cmds, k, dir) {
   const c = cmds[k];
@@ -689,11 +690,13 @@ function diffWrites(cmds, k, dir) {
   const v = c.words.map((w) => w.value);
   let args = v.slice(c.at + 1);
   let tool = path.posix.basename(String(v[c.at] || ''));
-  // env -S splits a word into the command it runs: an apply inside it is not read
-  const split = v.slice(0, c.at + 1).findIndex((a) => /^(?:-S|--split-string)/.test(a));
-  const runs = (a) => /(?:^|[\s/])(?:git(?:-apply|-am)?|patch)(?:\s|$)/.test(a.replace(/^(?:-S|--split-string)=?/, ''));
-  if (split >= 0 && v.slice(split).some(runs)) {
-    return [{ path: '<diff: applied through env -S>', certain: false }];
+  // a runner (env, timeout, nice, sudo…) whose options the reader may not parse (clusters, abbreviations, -S text): when the
+  // command it read is not an apply but one is named among its words, the apply is not followed
+  if (!/^(?:git|patch|git-apply|git-am)$/.test(tool) && (c.at > 0 || RUNNER_WORDS.test(tool))) {
+    const text = v.map((a) => a.replace(/^-[A-Za-z]*S=?|^--split[\w-]*=?/, '')).join(' ').replace(/\\_/g, ' ');
+    if (/(?:^|[^\w.-])(?:git\b[\s\S]*?\b(?:apply|am)|git-apply|git-am|patch)(?:[^\w.-]|$)/.test(text)) {
+      return [{ path: '<diff: applied through a runner not read>', certain: false }];
+    }
   }
   // git's dashed binaries (`git-apply`, `git-am` in its exec path) are the subcommand itself
   const dashed = /^git-(apply|am)$/.exec(tool);

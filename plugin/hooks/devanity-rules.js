@@ -464,7 +464,7 @@ function runnedAt(v, at) {
 }
 const MAX_DEPTH = 16;
 const WORK = 4;
-const REDIRECT = /(?:\d*|&)(<<<|<<-|<<|<&|<|>>|>\||>&|>|&>>|&>)/y;
+const REDIRECT = /(?:\d*|&)(<<<|<<-|<<|<&|<>|<|>>|>\||>&|>|&>>|&>)/y;
 const base = (v) => String(v || '').split('/').pop();
 
 // The guard asks twice per command (authority, then writes): the last reading is kept.
@@ -720,6 +720,9 @@ function readShell(s, i, inner, out) {
       else if (tok === '<<' || tok === '<<-') redirect = tok === '<<' ? 'heredoc' : 'heredoc-';
       else if (tok === '<') redirect = 'in';
       else if (tok === '<&') redirect = 'dup';   // a descriptor copied (`<&3`), never a file named by its number
+      else if (tok === '<>') redirect = 'append';   // opened for reading and writing, never truncated: what was there stays
+      // a descriptor copied onto stdin (`0>&3`) is a read of that descriptor; onto any other, it writes no file
+      else if (tok === '>&' && /^[\d-]/.test(s[i] || '') && /^0+$/.test(m[0].slice(0, -tok.length))) redirect = 'dup';
       else if (tok === '>&' && /^[\d-]/.test(s[i] || '')) { i++; while (/\d/.test(s[i] || '')) i++; }   // a descriptor copy writes no file
       else redirect = tok === '>>' || tok === '&>>' ? 'append' : 'write';
     } else if (c === "'") {
