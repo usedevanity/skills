@@ -73,7 +73,7 @@
       "title": "Scope coverage",
       "attribute": "The share of changed paths inside the scope declared, as the latest proof per change id records it: an id declared again keeps its latest proof, and proofs naming no change count as one",
       "method": "objective", "scale": "ratio", "unit": "share", "direction": "up",
-      "formula": "in scope / changed, over the latest proof recorded in the period per change id, where that proof's change declared a scope",
+      "formula": "in scope / changed, over the latest proof recorded in the period per change id, where that proof was measured against a scope: the scope in the message that carried it, whichever change that message declares, else the one the ledger holds for the change it names",
       "source": "devanity:scope.coverage@1"
     }
   ],
