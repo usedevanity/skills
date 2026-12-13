@@ -881,7 +881,8 @@ function unpermittedWrites(cwd, sid, env, at = 'stop') {
   for (const rel of new Set([...changedPaths(root, anchor), ...forged])) {
     if (!forged.has(rel) && state.isOwn(root, rel, events)) continue;   // a record a hook wrote, as it wrote it
     // What the map does not hold is passed first: the costlier excuses below are asked only of a path
-    // that would be named, and the remote's main of all of them at once, so no path costs a spawn of its own.
+    // that would be named, and the remote's main of all ordinary file names at once (sameAsMany says which
+    // are asked alone), so a change of many files costs no spawn per file.
     const prot = rulesMod.PROTECTED.find((p) => p.re.test(rel));
     const rule = prot ? { tier: 'high-risk', glob: prot.glob } : rulesMod.ruleFor(loaded.rules, rel);
     const w = rule.tier === 'high-risk' ? { path: rel, glob: rule.glob || rel }
