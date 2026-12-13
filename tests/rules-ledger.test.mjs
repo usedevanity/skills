@@ -185,6 +185,12 @@ describe('rules: matching', () => {
     assert.ok(rules.globToRegExp('src/**/*.py').test('src/a.py'), '**/ matches zero directories too');
   });
 
+  test('a newline in a path never takes it out of the entry that covers it', () => {
+    assert.equal(rules.ruleFor(loaded, 'billing/a\nb.py').tier, 'high-risk');
+    assert.equal(rules.ruleFor(loaded, 'billing/a\n/b.py').tier, 'high-risk', 'a directory named with a newline');
+    assert.ok(rules.globToRegExp('src/**/*.py').test('src/a\n/b.py'));
+  });
+
   test('relPath normalizes and rejects escapes', () => {
     const d = fresh();
     assert.equal(rules.relPath(d, join(d, 'a', 'b.py')), 'a/b.py');
