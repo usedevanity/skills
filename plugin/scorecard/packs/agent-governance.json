@@ -47,7 +47,7 @@
     {
       "key": "devanity.attention.grants-repeated",
       "title": "Permissions granted again",
-      "attribute": "The areas a person granted twice or more, by `allow` or by a `decide` with a path under an id the ledger does not hold: the map area a granted glob falls in, else the glob",
+      "attribute": "The areas a person granted twice or more, by `allow` or by a `decide` with a path under an id the ledger does not hold: the map entry that matches the granted glob's text read as a path, else the glob itself",
       "method": "objective", "scale": "ratio", "unit": "areas", "direction": "down",
       "formula": "the areas with two or more grants recorded in the period",
       "source": "devanity:attention.grants-repeated@1"

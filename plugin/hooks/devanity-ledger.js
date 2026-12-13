@@ -428,8 +428,9 @@ function scopeUntouched(proofs) {
   const rows = [...last.values()];
   return { changes: rows.length, declared: rows.reduce((n, r) => n + r.declared, 0), untouched: rows.reduce((n, r) => n + (r.untouched || 0), 0) };
 }
-// Each grant a person recorded (`allow`, or `decide --path` under an id the ledger does not hold), by the map
-// area its glob falls in, else the glob: the record, not the turn, since a typed path may be absolute or refused.
+// Each grant a person recorded (`allow`, or `decide --path` under an id the ledger does not hold), named by
+// the map entry its glob's text matches read as a path (as `ruleFor` reads a path), else by the glob: the
+// record, not the turn, since a typed path may be absolute or refused.
 function grantsRepeated(cwd, records) {
   const loaded = rulesMod.loadRules(rt.gitToplevel(cwd) || cwd);
   const counts = new Map();
