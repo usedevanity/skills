@@ -698,6 +698,20 @@ describe('stats over a window (FASE-D: the ledger as a provider)', () => {
     assert.equal(after.contracts.done, 1);
   });
 
+  test('nor does a record by id that names no time, or one no clock reads', () => {
+    const d = repo();
+    ledger.append(d, 'decisions', { ts: '2026-11-05T10:00:00.000Z', id: 'G-1', status: 'pending' });
+    ledger.append(d, 'contracts', { ts: '2026-11-10T10:00:00.000Z', id: 'C-1', phase: 'FRAME' });
+    const november = [Date.parse('2026-11-30T23:59:59.999Z'), { since: Date.parse('2026-11-01T00:00:00.000Z') }];
+    const before = ledger.stats(d, ...november);
+    ledger.append(d, 'decisions', { ts: undefined, id: 'G-1', status: 'decided', by: 'human' });
+    ledger.append(d, 'contracts', { ts: 'later', id: 'C-1', phase: 'DONE' });
+    const after = ledger.stats(d, ...november);
+    assert.equal(before.decisions.pending, 1);
+    assert.deepEqual(after.decisions, before.decisions);
+    assert.deepEqual(after.contracts, before.contracts);
+  });
+
   test('a window holds only dated records; without a window, stats and the contract reads stay live, a record dated ahead of the clock included', () => {
     const d = repo();
     ledger.append(d, 'proofs', { ts: undefined, status: 'VERIFIED' });

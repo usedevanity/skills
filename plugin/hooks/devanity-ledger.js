@@ -87,10 +87,11 @@ function read(cwd, kind) {
 }
 
 // Records of a kind folded by id: the latest record per id wins field by field.
-// Folded as it stood at `now`: a record written later never rewrites what an earlier window read.
+// Folded as it stood at `now`: a record written later, or one no clock places, never rewrites
+// what an earlier window read.
 function latestById(cwd, kind, now = Infinity) {
   const byId = new Map();
-  for (const r of read(cwd, kind)) if (r && r.id && !(Date.parse(r.ts) > now)) byId.set(r.id, { ...(byId.get(r.id) || {}), ...r });
+  for (const r of read(cwd, kind)) if (r && r.id && (now === Infinity || Date.parse(r.ts) <= now)) byId.set(r.id, { ...(byId.get(r.id) || {}), ...r });
   return [...byId.values()];
 }
 
