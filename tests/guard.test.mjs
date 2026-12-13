@@ -1379,7 +1379,7 @@ describe('guard: a diff applied is a write on every path it names (PLAN item 2)'
       // verifier round 13: an unsplit header whose section git closes before a later patch's --- line, an apply run through eval
       'git apply junk.diff', 'git apply blank.diff', 'eval git apply p.diff', 'builtin eval patch -p1 -i p.diff',
       // verifier round 14: a descriptor duplicated, never a file named by its number
-      'exec 3<p.diff; git apply <&3',
+      'exec 3<p.diff; git apply <&3', "env --split-string='git apply p.diff'", "env -S'git apply p.diff'",
       `! cat > q.diff <<'EOF' && git apply q.diff\n${diff('src/x.py')}EOF`,
       'git diff --output=p.diff HEAD -- billing; git apply p.diff', `cat > q.diff <<'EOF'\n${diff('src/x.py')}EOF\ngit apply q.diff`];
     for (const withCeiling of [false, true]) {

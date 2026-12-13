@@ -689,6 +689,12 @@ function diffWrites(cmds, k, dir) {
   const v = c.words.map((w) => w.value);
   let args = v.slice(c.at + 1);
   let tool = path.posix.basename(String(v[c.at] || ''));
+  // env -S splits a word into the command it runs: an apply inside it is not read
+  const split = v.slice(0, c.at + 1).findIndex((a) => /^(?:-S|--split-string)/.test(a));
+  const runs = (a) => /(?:^|[\s/])(?:git(?:-apply|-am)?|patch)(?:\s|$)/.test(a.replace(/^(?:-S|--split-string)=?/, ''));
+  if (split >= 0 && v.slice(split).some(runs)) {
+    return [{ path: '<diff: applied through env -S>', certain: false }];
+  }
   // git's dashed binaries (`git-apply`, `git-am` in its exec path) are the subcommand itself
   const dashed = /^git-(apply|am)$/.exec(tool);
   if (dashed) { tool = 'git'; args = [dashed[1], ...args]; }
