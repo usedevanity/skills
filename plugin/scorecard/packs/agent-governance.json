@@ -47,7 +47,7 @@
     {
       "key": "devanity.attention.grants-repeated",
       "title": "Permissions granted again",
-      "attribute": "The map areas a person allowed twice or more",
+      "attribute": "The areas a person allowed twice or more: the map area a path falls in, else the path as typed",
       "method": "objective", "scale": "ratio", "unit": "areas", "direction": "down",
       "formula": "the areas with two or more allow turns in the period",
       "source": "devanity:attention.grants-repeated@1"
@@ -63,7 +63,7 @@
     {
       "key": "devanity.judgment.recommendation-matched",
       "title": "Recommendation matched",
-      "attribute": "Of the decisions a person settled by choosing an offered option, the share where that option was the agent's recommendation",
+      "attribute": "Of the decisions a person settled by choosing an offered option, where the agent's recommendation named one, the share where the two were the same",
       "method": "objective", "scale": "ratio", "unit": "share", "direction": "up",
       "formula": "matched / scored, over the decisions recorded in the period as decided by a person with one of their options, whose recommendation named an option; an answer outside the options, or a rejection, is not scored",
       "source": "devanity:judgment.recommendation-matched@1"
