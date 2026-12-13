@@ -1278,6 +1278,10 @@ describe('guard: a diff applied is a write on every path it names (PLAN item 2)'
     writeFileSync(join(d, 'cr.mbox'), 'From 0 Mon Sep 17 00:00:00 2001\nSubject: x\nContent-Transfer-Encoding: 7bit\rbase64\n\n---\n' + diff('src/x.py'));
     writeFileSync(join(d, 'tab.diff'), `${diff('src/x.py')}diff --git a/billing/x.py\tb/billing/x.py\nindex 7898192..6178079 100644\n@@ -1 +1 @@\n-a\n+b\n`);
     writeFileSync(join(d, 'q2.diff'), `${diff('src/x.py')}diff --git a/billing/x.py "b/billing/x.py"\nold mode 100644\nnew mode 100755\n`);
+    writeFileSync(join(d, 'junk.diff'), 'diff --git a/billing/x.py\tb/billing/x.py\nold mode 100644\nnew mode 100755\nJUNK\n--- a/src/x.py\n+++ b/src/x.py\n'
+      + '@@ -1 +1 @@\n-a\n+b\n');
+    writeFileSync(join(d, 'blank.diff'), 'diff --git a/billing/x.py\tb/billing/x.py\nnew file mode 100644\n\n--- a/src/x.py\n+++ b/src/x.py\n'
+      + '@@ -1 +1 @@\n-a\n+b\n');
     writeFileSync(join(d, 'ctx.diff'), '*** billing/x.py\n--- billing/x.py\n***************\n*** 1 ****\n! a\n--- 1 ----\n! b\n');
   };
 
@@ -1367,6 +1371,8 @@ describe('guard: a diff applied is a write on every path it names (PLAN item 2)'
       // verifier round 12: a `diff --git` header the guard cannot split, in a diff where another file is read (git writes by the
       // header's name when the file has no ---/+++ lines), and one too long to split
       'git apply tab.diff', 'git apply q2.diff', 'git apply pad.diff',
+      // verifier round 13: an unsplit header whose section git closes before a later patch's --- line, an apply run through eval
+      'git apply junk.diff', 'git apply blank.diff', 'eval git apply p.diff', 'builtin eval patch -p1 -i p.diff',
       `! cat > q.diff <<'EOF' && git apply q.diff\n${diff('src/x.py')}EOF`,
       'git diff --output=p.diff HEAD -- billing; git apply p.diff', `cat > q.diff <<'EOF'\n${diff('src/x.py')}EOF\ngit apply q.diff`];
     for (const withCeiling of [false, true]) {

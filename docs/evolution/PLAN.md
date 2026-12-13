@@ -33,15 +33,16 @@ Companheiro de [SPEC.md](SPEC.md): a SPEC diz o que o devanity é; este arquivo 
    escrever, stdin dado duas vezes, nomeado, aplicado ou atingido antes por outro comando da mesma linha, diff de contexto, `Index:`, hunk
    normal ou linha que o `patch` lê e o guard não, mail com codificação além de 7bit, 8bit ou binary, tipo além de text/plain em utf-8 ou
    ascii ou cabeçalho dobrado, `git am` que retoma o patch guardado, cabeçalho `diff --git` que o guard não separa (no `patch` sempre; no
-   git quando a seção não nomeia os arquivos por `---`/`+++` ou rename) ou série de patches que ele abre, opção do `patch` fora da tabela
-   ou variável que ele lê (`SIMPLE_BACKUP_SUFFIX`, `VERSION_CONTROL`) nomeada na linha, git configurado no próprio comando (`-c`,
-   `--config-env`), aplicação de três vias (`-3`, ou `am.threeWay` no repositório), `-d` repetido, backup com `-Y` ou sufixo com `/`,
-   diretório ou alias que ele não segue) é escrita não resolvida: registrada e presa ao escopo aprovado; um diff com mais nomes do que o
-   orçamento do hook julga é bloqueado inteiro. `sed -i` em caminho nomeado já era escrita nesse caminho e continua. **Fronteira:** um
-   programa arbitrário (`node x.js`, `python x.py`, um binário, um alias ou configuração do git vindos de arquivos fora do repositório ou
-   do ambiente da sessão, os hooks que o git roda) não é lido; um comando dentro de um executor (`xargs`, `find -exec`, `stdbuf`, `flock`,
-   `setsid`, `ionice`, `chrt`, `taskset`, `unshare`) não é lido para nenhuma escrita, `cp` incluído, e fica para um item próprio. O que
-   eles escrevem é julgado pelo `Stop` sobre o diff da sessão e pelo CI no PR, nunca antes da escrita.
+   git quando a própria seção, só com linhas de cabeçalho estendido, não nomeia os arquivos por `---` ou rename), aplicação via `eval` ou
+   série de patches que ele abre, opção do `patch` fora da tabela ou variável que ele lê (`SIMPLE_BACKUP_SUFFIX`, `VERSION_CONTROL`)
+   nomeada na linha, git configurado no próprio comando (`-c`, `--config-env`), aplicação de três vias (`-3`, ou `am.threeWay` no
+   repositório), `-d` repetido, backup com `-Y` ou sufixo com `/`, diretório ou alias que ele não segue) é escrita não resolvida:
+   registrada e presa ao escopo aprovado; um diff com mais nomes do que o orçamento do hook julga é bloqueado inteiro. `sed -i` em caminho
+   nomeado já era escrita nesse caminho e continua. **Fronteira:** um programa arbitrário (`node x.js`, `python x.py`, um binário, um
+   alias ou configuração do git vindos de arquivos fora do repositório ou do ambiente da sessão, os hooks que o git roda) não é lido; um
+   comando dentro de `eval` ou de um executor (`xargs`, `find -exec`, `stdbuf`, `flock`, `setsid`, `ionice`, `chrt`, `taskset`, `unshare`)
+   não é lido para nenhuma escrita, `cp` incluído, e fica para um item próprio. O que eles escrevem é julgado pelo `Stop` sobre o diff da
+   sessão e pelo CI no PR, nunca antes da escrita.
 3. **Repetir marcos no mesmo domínio** da linha de base, com a fase ativa: é o que o gate de saída da #44 compara (a fração derivável cai).
 4. **Reativar a rodada viva** (F1.13): destrava O5 e volta a ler o alerta permanente (abaixo). Gate: SPEC §13.
 5. **F4, calibração e compressão**, só com SPEC §13 verde: F4.1 calibração no install (3 sondas; em Haiku `false_ready` cai, senão remover); F4.2 compressão medida das referências (gramática inalterada, tokens −30% sem regressão); F4.3 outros hosts só com `AGENTS.md` gerado e nenhum hook sem medição no host.

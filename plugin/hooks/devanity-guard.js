@@ -506,6 +506,7 @@ function gitHeaderNames(rest) {
 // holds ends the hunk early and is read as a header. `strip` drops leading segments (Infinity: the
 // base name, `patch` with no -p); `prefix` is git's --directory. ok: false on a context diff, no
 // header at all, or a name the strip leaves empty.
+const EXTENDED = /^(?:--- |(?:rename|copy) (?:from|to) |index |old mode |new mode |deleted file mode |new file mode |(?:dis)?similarity index |diff --git )/;
 const KNOWN = /^(?:diff |index |--- |\+\+\+ |old mode |new mode |deleted file mode |new file mode |(?:dis)?similarity index |(?:rename|copy) (?:from|to) )/;
 function diffNames(text, strip, prefix, strict = false) {
   inBudget();
@@ -532,6 +533,9 @@ function diffNames(text, strip, prefix, strict = false) {
     const indent = /^[ \t]*/.exec(lines[j])[0];
     const l = lines[j].slice(indent.length).replace(/\r$/, '');
     if (/^(?:@@ |diff --git |--- |\+\+\+ )/.test(l)) indents.add(indent);
+    // under a header the guard could not split, git keeps reading the section only through its extended header lines: any
+    // other line (a hunk, a binary patch, a blank, text) closes it with the header's names, which the guard does not know
+    if (unnamed && !EXTENDED.test(l)) ok = false;
     const hunk = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/.exec(l);
     if (hunk) {
       let old = hunk[1] === undefined ? 1 : Number(hunk[1]); let neu = hunk[2] === undefined ? 1 : Number(hunk[2]);
@@ -684,6 +688,8 @@ function diffWrites(cmds, k, dir) {
   const v = c.words.map((w) => w.value);
   let args = v.slice(c.at + 1);
   let tool = path.posix.basename(String(v[c.at] || ''));
+  // eval runs its words as a new command line the guard does not read again: an apply among them is not followed
+  if (tool === 'eval' && v.slice(c.at + 1).some((a) => /(?:^|\/)(?:git|patch)$/.test(a))) return [{ path: '<diff: applied through eval>', certain: false }];
   let tree = true;   // git: the names land in the working tree, unless it is placed elsewhere
   if (v.slice(0, c.at).some((a) => /^(?:-[CD]|--chdir)/.test(a))) dir = null;   // `env -C d`, `sudo -D d`: a directory not followed
   const aliases = new Set();
