@@ -1,6 +1,6 @@
 // What the Devanity ledger holds of one period, as one batch of observations. The ledger counts;
 // this divides its counts, exactly, and carries the results. A proof's status is the
-// agent's word, or the oracle's where it ran the check; a share that may mix the two is held as
+// agent's word, or the oracle's where it judged the proof; a share that may mix the two is held as
 // `claimed`, the weaker. The rest is what the hooks recorded of the session, `extracted`.
 import { ProviderError } from './balance.mjs';
 
@@ -30,7 +30,7 @@ const SIGNALS = {
 /**
  * The observation draft the ledger's numbers over a period make for the measures of a registry
  * that name Devanity. `stats` is the ledger's `stats` over the window; `held` is false when the
- * ledger no longer keeps the period's start.
+ * period begins before the 90 days the ledger is read over.
  */
 export function observationsFromLedger(stats, state, { subject, period, window, held }) {
   const items = [];
@@ -40,7 +40,7 @@ export function observationsFromLedger(stats, state, { subject, period, window, 
     if (!m || !Object.hasOwn(SIGNALS, m[1])) continue;
     const item = { measure: d.head.key, ...(CLAIMED.has(m[1]) ? { origin: 'claimed' } : {}) };
     if (Number(m[2]) !== VERSION) item.missing = `the ledger gives ${m[1]} at version ${VERSION}; ${d.head.key} is defined on version ${m[2]}`;
-    else if (!held) item.missing = `the ledger keeps ${stats.window_days} days, and ${period} begins before them`;
+    else if (!held) item.missing = `the ledger is read over ${stats.window_days} days, and ${period} begins before them`;
     else Object.assign(item, SIGNALS[m[1]](stats));
     items.push(item);
   }

@@ -2,7 +2,7 @@
   "pack": "agent-governance",
   "version": 1,
   "title": "Governance of the agents that change a repository",
-  "description": "A scorecard for agents working under Devanity: whether a change is verified before it is called done, whether a person's turns go to what only they can decide, whether the agent's recommendation is the answer a person gives, and whether a change stays inside the scope it declared. Every measure is a signal of the repository's Devanity ledger, observed with `import devanity`; the ledger keeps 90 days.",
+  "description": "A scorecard for agents working under Devanity: whether a change is verified before it is called done, whether a person's turns go to what only they can decide, whether the agent's recommendation is the answer a person gives, and whether a change stays inside the scope it declared. Every measure is a signal of the repository's Devanity ledger, observed with `import devanity`; the ledger is read over 90 days.",
   "scorecard": {
     "title": "Agent governance",
     "cadence": "month",
@@ -23,7 +23,7 @@
     {
       "key": "devanity.proofs.verified-share",
       "title": "Verified proofs",
-      "attribute": "The share of the proofs recorded in the period whose status is VERIFIED: the oracle's where it ran the check, else the agent's proof block",
+      "attribute": "The share of the proofs recorded in the period whose status is VERIFIED: the oracle's where it judged the proof, else the agent's proof block",
       "method": "objective", "scale": "ratio", "unit": "share", "direction": "up",
       "formula": "verified / (verified + not verified), over the proofs the ledger recorded in the period",
       "source": "devanity:proofs.verified-share@1"
@@ -31,7 +31,7 @@
     {
       "key": "devanity.proofs.false-ready",
       "title": "False ready",
-      "attribute": "The changes called ready that a check then failed",
+      "attribute": "The proofs the agent called VERIFIED that the oracle did not hold as verified: a check failed, did not run, or no probe tested it",
       "method": "objective", "scale": "ratio", "unit": "count", "direction": "down",
       "formula": "the false_ready events the ledger recorded in the period",
       "source": "devanity:proofs.false-ready@1"

@@ -73,7 +73,7 @@ A pack is a scorecard pattern as data; applying it as an agent writes proposals 
 node "${CLAUDE_PLUGIN_ROOT}/scorecard/cli.mjs" pack apply software-architecture --subject <key>
 ```
 
-Balance observes it: run the assessment, then `import balance <assessment.json> --subject <key> --period <p>`. Each item keeps the origin Balance gave it; an indicator measured at a version other than the one its measure was defined on is recorded as not measurable until a person re-defines the measure. The Devanity ledger observes `agent-governance`: `import devanity --subject <key> --period <p>` (90 days kept); your proofs are `claimed`.
+Balance observes it: run the assessment, then `import balance <assessment.json> --subject <key> --period <p>`. Each item keeps the origin Balance gave it; an indicator measured at a version other than the one its measure was defined on is recorded as not measurable until a person re-defines the measure. The Devanity ledger observes `agent-governance`: `import devanity --subject <key> --period <p>` (read over 90 days); the proof share is `claimed`.
 
 ## A review
 
