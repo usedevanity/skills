@@ -1283,6 +1283,7 @@ describe('guard: a diff applied is a write on every path it names (PLAN item 2)'
     writeFileSync(join(d, 'blank.diff'), 'diff --git a/billing/x.py\tb/billing/x.py\nnew file mode 100644\n\n--- a/src/x.py\n+++ b/src/x.py\n'
       + '@@ -1 +1 @@\n-a\n+b\n');
     writeFileSync(join(d, '3'), diff('src/x.py'));
+    writeFileSync(join(d, 'self.diff'), diff('self.diff'));
     writeFileSync(join(d, 'ctx.diff'), '*** billing/x.py\n--- billing/x.py\n***************\n*** 1 ****\n! a\n--- 1 ----\n! b\n');
   };
 
@@ -1389,6 +1390,10 @@ describe('guard: a diff applied is a write on every path it names (PLAN item 2)'
       // would open in its own process, an alias env -S expands
       '{ git apply 3<src.diff; } < p.diff', '(git apply 3<src.diff) < p.diff', 'while git apply q.diff; do cp p.diff q.diff; done',
       'cd ./src && git -C .. apply < /proc/self/cwd/q.diff', "X=apply env -S 'git ${X} p.diff'",
+      // verifier round 17: configuration the guard is not certain of (any case, include.path, --git-dir, HOME set any way, -C not
+      // followed) before a subcommand that is not a builtin; a diff in a loop that rewrites its own file
+      "git -c Alias.foo='apply p.diff' foo", 'git -c include.path=cfg foo', 'git --git-dir=x.git foo', 'read HOME <<< h; git foo',
+      'for HOME in h; do git foo; done', 'V=vendor; git -C "$V" foo', 'while git apply --reject self.diff; do :; done',
       `! cat > q.diff <<'EOF' && git apply q.diff\n${diff('src/x.py')}EOF`,
       'git diff --output=p.diff HEAD -- billing; git apply p.diff', `cat > q.diff <<'EOF'\n${diff('src/x.py')}EOF\ngit apply q.diff`];
     for (const withCeiling of [false, true]) {
@@ -1456,6 +1461,7 @@ describe('guard: a diff applied is a write on every path it names (PLAN item 2)'
     assert.equal(events(d).filter((e) => e.kind === 'unresolved_write').length, before + 1);
     assertAllowed(await run(GUARD, { input: bash(d, 'git apply 3<p.diff'), cwd: d }));
     assertAllowed(await run(GUARD, { input: bash(d, 'git status'), cwd: d }));
+    assertAllowed(await run(GUARD, { input: bash(d, "git -c color.ui=never status"), cwd: d }));
   });
 
   test('a diff on a `write: oracle` path goes through and owes the proof, as an Edit there does', async () => {

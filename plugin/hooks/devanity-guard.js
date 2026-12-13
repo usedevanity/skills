@@ -612,7 +612,7 @@ function lineFacts(cmds) {
     if (x.op === '&') f.background = true;
     if (x.words.some((w) => /^(?:PATH|BASH_ENV|ENV)=|\($|^(?:alias|function|enable|hash)$/.test(w.value))) f.untrusted = true;
     if (f.git === Infinity && x.words.some((w) => /GIT_/.test(w.value))) f.git = j;
-    if (f.home === Infinity && x.words.some((w) => /^(?:HOME|XDG_CONFIG_HOME)=/.test(w.value))) f.home = j;
+    if (f.home === Infinity && x.words.some((w) => /HOME/.test(w.value))) f.home = j;   // set, read, looped, printed into: any form
     // the variables GNU patch reads (a backup suffix, a version-control style): where its backups land is theirs
     if (f.patch === Infinity && x.words.some((w) => /SIMPLE_BACKUP_SUFFIX|VERSION_CONTROL|POSIXLY_CORRECT|QUOTING_STYLE/.test(w.value))) f.patch = j;
     if (!readsOnly(x)) f.writers.push(j);
@@ -716,7 +716,6 @@ function diffWrites(cmds, k, dir) {
   if (tool === 'eval' && v.slice(c.at + 1).some((a) => /(?:^|\/)(?:git|patch)$/.test(a))) return [{ path: '<diff: applied through eval>', certain: false }];
   let tree = true;   // git: the names land in the working tree, unless it is placed elsewhere
   if (v.slice(0, c.at).some((a) => /^(?:-[CD]|--chdir)/.test(a))) dir = null;   // `env -C d`, `sudo -D d`: a directory not followed
-  const aliases = new Set();
   let inline = false;   // git configured inside the command (-c, --config-env): hooks, 3-way, defaults the guard does not follow
   let sub = null;
   const into = (base, to) => (!base || !to || UNRESOLVED.test(to) || /[{]/.test(to) ? null : path.isAbsolute(to) ? to : `${base}${path.sep}${to}`);
@@ -728,20 +727,21 @@ function diffWrites(cmds, k, dir) {
     let j = 0;
     for (; j < args.length && args[j].startsWith('-'); j++) {
       if (args[j] === '-C') dir = into(dir, args[++j]);
-      else if (args[j] === '-c' || args[j] === '--config-env') { const a = /^alias\.([^=]+)=/.exec(args[++j] || ''); if (a) aliases.add(a[1]); inline = true; }
-      else if (/^--config-env=/.test(args[j])) { const a = /^--config-env=alias\.([^=]+)=/.exec(args[j]); if (a) aliases.add(a[1]); inline = true; }
+      else if (args[j] === '-c' || args[j] === '--config-env') { j++; inline = true; }
+      else if (/^--config-env=|^-c./.test(args[j])) inline = true;
       else if (/^--(?:git-dir|work-tree|namespace)$/.test(args[j])) { j++; tree = false; }
       else if (/^--(?:git-dir|work-tree)=/.test(args[j])) tree = false;
     }
-    // an alias named in the command may run anything, an apply included: not read (one from git's config is not seen)
-    if (aliases.has(args[j]) || (configured && !/^(?:apply|am)$/.test(args[j] || ''))) return [{ path: `<diff: git ${args[j]}>`, certain: false }];
-    // an alias the repository's own config (or a HOME set in the line) defines may run an apply: git lets no alias shadow a
-    // builtin, so only a subcommand that is not one is in doubt
-    if (args[j] !== 'apply' && args[j] !== 'am' && !GIT_BUILTINS.test(args[j] || '')) {
+    // a subcommand that is not a builtin may be an alias (git lets none shadow a builtin): it is unread whenever the guard is not
+    // certain of the configuration git reads: git configured in the command (any key, any case: an alias, an include), a git
+    // directory, work tree or home placed elsewhere, a -C it does not follow, or a repository config that defines an alias or include
+    const subword = args[j] || '';
+    if (subword !== 'apply' && subword !== 'am' && !GIT_BUILTINS.test(subword)) {
       let cfg = '';
-      try { cfg = fs.readFileSync(path.join(commonDirOf(treeOf(dir || '.')) || '', 'config'), 'utf8'); } catch (e) { /* no repository config */ }
-      const home = v.slice(0, c.at).some((a) => /^(?:HOME|XDG_CONFIG_HOME)=/.test(a)) || lineFacts(cmds).home <= k;
-      if (/^\s*\[\s*(?:alias|include)/im.test(cfg) || home) return [{ path: `<diff: git ${args[j]} may be an alias>`, certain: false }];
+      if (dir) try { cfg = fs.readFileSync(path.join(commonDirOf(treeOf(dir)) || '', 'config'), 'utf8'); } catch (e) { /* no repository config */ }
+      const home = v.slice(0, c.at).some((a) => /HOME/.test(a)) || lineFacts(cmds).home <= k;
+      const aliased = /^\s*\[\s*(?:alias|include)/im.test(cfg);
+      if (inline || !tree || !dir || home || aliased) return [{ path: `<diff: git ${subword} may be an alias>`, certain: false }];
     }
     if (args[j] !== 'apply' && args[j] !== 'am') return [];
     if (inline) return [{ path: `<diff: git ${args[j]} configured in the command>`, certain: false }];
@@ -810,6 +810,12 @@ function diffWrites(cmds, k, dir) {
       || (tool === 'git' && (/^# This series applies on GIT commit/m.test(text) || /stgit-series/.test(String(o.last('--patch-format'))))));
     const read = text === null || encoded ? null : diffNames(text, strip, tool === 'git' ? o.last('--directory') : null, tool === 'patch');
     if (!read || !read.ok) { out.push({ path: `<diff: ${src === '-' ? 'stdin' : src}>`, certain: false }); continue; }
+    // in a loop or block the apply may run again: a diff that writes its own file changes what the next run applies
+    const file = src !== '-' ? src : (c.reads[c.reads.length - 1] || '');
+    if ((c.grouped || c.compound) && file && read.paths.some((n) => path.posix.basename(n) === path.posix.basename(file))) {
+      out.push({ path: `<diff: ${file} rewritten by its own apply in a loop>`, certain: false });
+      continue;
+    }
     for (const w of at(read.paths, base)) out.push(w);   // one by one: a diff may name more paths than a call takes arguments
     // a diff with no `diff --git` header is applied from the directory git runs in, not the tree's top
     if (tool === 'git' && !read.git && dir && base !== dir) for (const w of at(read.paths, dir)) out.push(w);
