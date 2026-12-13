@@ -172,6 +172,23 @@ describe('what the ledger measures (review 2, 3; §9 signals)', () => {
     assert.deepEqual(ledger.stats(d).scope_untouched, { changes: 1, declared: 3, untouched: 2 });
   });
 
+  test('an answer outside the options, given after one inside them, is not scored as the first (FASE-D)', async () => {
+    const d = await repo();
+    ledger.append(d, 'decisions', { id: 'Q-1', status: 'pending', by: 'agent', kind: 'human', question: 'q', options: 'a → x · b → y', recommendation: 'a' }, 's1');
+    await say(d, '/devanity decide Q-1 a');
+    await say(d, '/devanity decide Q-1 neither of these');
+    const r = ledger.stats(d).recommendation;
+    assert.equal(r.scored, 0, 'the answer that stands named no option');
+  });
+
+  test('a repeated permission is counted by the grant recorded, whatever path was typed (FASE-D)', async () => {
+    const d = await repo();
+    await say(d, `/devanity allow ${join(d, 'src', 'a.py')}`);
+    await say(d, '/devanity allow src/b.py');
+    for (let i = 0; i < 2; i++) await say(d, `/devanity allow ${join(temp, 'no-repository-here', 'z.py')}`);
+    assert.deepEqual(ledger.stats(d).grants_repeated, [{ area: 'src/**', count: 2 }], 'two grants in src/**; a refused allow grants nothing');
+  });
+
   test('debt promotes a repeated permission to a standing one or an oracle, never to a principle', () => {
     const debt = readFileSync(join(root, 'plugin', 'skills', 'devanity', 'modes', 'debt.md'), 'utf8');
     assert.ok(debt.includes('grants_repeated') && debt.includes('allow <glob> --standing') && debt.includes('"write": "oracle"'), 'the debt lane names the signal and both promotions');

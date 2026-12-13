@@ -86,17 +86,27 @@ function read(cwd, kind) {
   return out;
 }
 
-// Records of a kind folded by id: the latest record per id wins field by field.
-function latestById(cwd, kind) {
+// The date a record carries: its `ts` only when written as `toISOString` writes it (as `append`
+// stamps it, unless the record brings its own), never what a lenient parser makes of other
+// text (`Date.parse('x 2026-11-20')` is a date). NaN when it carries none.
+function writtenAt(r) {
+  const t = typeof r.ts === 'string' ? Date.parse(r.ts) : NaN;
+  return Number.isNaN(t) || new Date(t).toISOString() !== r.ts ? NaN : t;
+}
+
+// Records of a kind folded by id: the latest record per id wins field by field. Given a `now`,
+// only records dated at or before it enter, whenever they were written (the ledger is local and
+// unsigned); without one, every record does, as live.
+function latestById(cwd, kind, now = Infinity) {
   const byId = new Map();
-  for (const r of read(cwd, kind)) if (r && r.id) byId.set(r.id, { ...(byId.get(r.id) || {}), ...r });
+  for (const r of read(cwd, kind)) if (r && r.id && (now === Infinity || writtenAt(r) <= now)) byId.set(r.id, { ...(byId.get(r.id) || {}), ...r });
   return [...byId.values()];
 }
 
 // Decisions are records {id, path?, kind: reversible|irreversible|human, status: pending|decided,
 // by: agent-default|human, chosen?}. The latest record per id wins.
-function decisions(cwd) {
-  return latestById(cwd, 'decisions');
+function decisions(cwd, now) {
+  return latestById(cwd, 'decisions', now);
 }
 
 function pendingDecisions(cwd) {
@@ -187,8 +197,8 @@ function owed(cwd, globToRegExp) {
 // Contracts are records {id, phase, intent, scope, forbidden?, proof?, pending?}, a compact
 // projection of the Change Contract (skills/devanity/reference/change.schema.json). The latest
 // record per id wins; `ts` is then the time of the latest phase declaration.
-function contracts(cwd) {
-  return latestById(cwd, 'contracts');
+function contracts(cwd, now) {
+  return latestById(cwd, 'contracts', now);
 }
 
 function contractAge(c, now) {
@@ -279,19 +289,24 @@ function labelOf(options, text) {
 
 // ---------------------------------------------------------------- stats
 
-// The repository's numbers over the retention window. Read-only; null outside git.
-function stats(cwd, now = Date.now()) {
+// The repository's numbers over the retention window. Read-only; null outside git. Given a
+// `window` ({ since }), they are those of the records dated in [max(since, now − 90 days), now],
+// whenever written (the ledger is local and unsigned), but for the acts on a change closed in it,
+// which are those of its opening however early (`actsPerOpening`); none undated or dated after it. Areas are named by the map in the checkout, as live.
+function stats(cwd, now = Date.now(), window) {
   const dir = ledgerDir(cwd);
   if (!dir) return null;
-  const cutoff = now - RETENTION_DAYS * 86400000;
-  const inWindow = (r) => !r.ts || Date.parse(r.ts) >= cutoff;
+  const cutoff = Math.max(now - RETENTION_DAYS * 86400000, window?.since ?? -Infinity);
+  const asOf = window ? now : Infinity;
+  const inWindow = window ? (r) => writtenAt(r) >= cutoff && writtenAt(r) <= now : (r) => !r.ts || Date.parse(r.ts) >= cutoff;
   const count = (list, pred) => list.filter(pred).length;
-  const dec = decisions(cwd).filter(inWindow);
+  const dec = decisions(cwd, asOf).filter(inWindow);
   const proofs = read(cwd, 'proofs').filter(inWindow);
   const events = read(cwd, 'events').filter(inWindow);
-  const all = contracts(cwd).filter(inWindow);
-  const open = openContracts(cwd, now).filter(inWindow);
-  const expired = expiredContracts(cwd, now).filter(inWindow);
+  const all = contracts(cwd, asOf).filter(inWindow);
+  const live = (c) => !isClosed(c);
+  const open = all.filter((c) => live(c) && contractAge(c, now) <= CONTRACT_TTL_MS);
+  const expired = all.filter((c) => live(c) && contractAge(c, now) > CONTRACT_TTL_MS);
   const phase = (c) => String(c.phase || '').toUpperCase();
   return {
     ledger: dir,
@@ -322,10 +337,11 @@ function stats(cwd, now = Date.now()) {
       allow: count(dec, (d) => d.by === 'human' && d.status === 'decided' && isGrant(d) && !Array.isArray(d.paths)),
       go: count(dec, (d) => d.by === 'human' && d.status === 'decided' && Array.isArray(d.paths)),
     },
-    // The FASE-B §9 signals, from the typed turns (a record per id folds repeats away): acts per
-    // closed change, and the areas granted again and again (debt proposes `--standing` or an oracle).
-    acts_per_change: actsPerChange(events, all),
-    grants_repeated: grantsRepeated(cwd, events),
+    // The FASE-B §9 signals, from what was recorded one by one (a record per id folds repeats away):
+    // acts per closed change, from the typed turns, every act on a change closed in a window however
+    // early; and the areas granted again and again, from the grants (debt proposes `--standing` or an oracle).
+    acts_per_change: window ? actsPerOpening(cwd, cutoff, now) : actsPerChange(events, all),
+    grants_repeated: grantsRepeated(cwd, read(cwd, 'decisions').filter(inWindow)),
     scope_untouched: scopeUntouched(proofs),
     attention: attention(events, open),
     recommendation: recommendation(dec),
@@ -380,6 +396,31 @@ function actsPerChange(events, all) {
   for (const e of events) if (e.kind === 'human_turn' && closed.has(e.contract) && Object.prototype.hasOwnProperty.call(out, e.act) && e.act !== 'closed_changes') out[e.act]++;
   return out;
 }
+// In a window, a change is an opening: the records of an id from its first, or from the first after a
+// closing, to its next closing, so a change declared only as done is one. Each closing dated in
+// [from, to] that ends one is a change closed (a closing right after a closing ends nothing), and its
+// acts are the turns on its id dated after the previous closing that ended one, however early; an
+// opening still open counts nothing, and a record with no id is no change's.
+function actsPerOpening(cwd, from, to) {
+  const byTime = (list, key) => list.map((r) => [writtenAt(r), r]).filter(([t, r]) => r && r[key] && t <= to).sort((a, b) => a[0] - b[0]);
+  const spans = new Map();
+  const state = new Map();
+  for (const [t, r] of byTime(read(cwd, 'contracts'), 'id')) {
+    const st = state.get(r.id) || { last: -Infinity, open: true };
+    if (!isClosed(r)) st.open = true;
+    else if (st.open) {
+      if (t >= from) (spans.get(r.id) || spans.set(r.id, []).get(r.id)).push([st.last, t]);
+      st.last = t; st.open = false;
+    }
+    state.set(r.id, st);
+  }
+  const out = { closed_changes: [...spans.values()].reduce((n, l) => n + l.length, 0), decide: 0, accept: 0, allow: 0, go: 0 };
+  for (const [t, e] of byTime(read(cwd, 'events'), 'contract')) {
+    if (e.kind !== 'human_turn' || !['decide', 'accept', 'allow', 'go'].includes(e.act)) continue;
+    if ((spans.get(e.contract) || []).some(([a, b]) => t > a && t <= b)) out[e.act]++;
+  }
+  return out;
+}
 // Over the latest proof per change that declared a scope: globs declared, and those no changed path met.
 function scopeUntouched(proofs) {
   const last = new Map();
@@ -387,12 +428,15 @@ function scopeUntouched(proofs) {
   const rows = [...last.values()];
   return { changes: rows.length, declared: rows.reduce((n, r) => n + r.declared, 0), untouched: rows.reduce((n, r) => n + (r.untouched || 0), 0) };
 }
-function grantsRepeated(cwd, events) {
+// Each grant a person recorded (`allow`, or `decide --path` under an id the ledger does not hold), named by
+// the map entry its glob's text matches read as a path (as `ruleFor` reads a path), else by the glob: the
+// record, not the turn, since a typed path may be absolute or refused.
+function grantsRepeated(cwd, records) {
   const loaded = rulesMod.loadRules(rt.gitToplevel(cwd) || cwd);
   const counts = new Map();
-  for (const e of events) {
-    if (e.kind !== 'human_turn' || e.act !== 'allow' || typeof e.path !== 'string' || !e.path) continue;
-    const area = (!loaded.errors.length && loaded.present && rulesMod.ruleFor(loaded.rules, e.path).glob) || e.path;
+  for (const r of records) {
+    if (!r || r.by !== 'human' || r.status !== 'decided' || r.act !== 'grant' || Array.isArray(r.paths) || typeof r.path !== 'string' || !r.path) continue;
+    const area = (!loaded.errors.length && loaded.present && rulesMod.ruleFor(loaded.rules, r.path).glob) || r.path;
     counts.set(area, (counts.get(area) || 0) + 1);
   }
   return [...counts].filter(([, c]) => c >= 2).map(([area, count]) => ({ area, count })).sort((a, b) => b.count - a.count || a.area.localeCompare(b.area));

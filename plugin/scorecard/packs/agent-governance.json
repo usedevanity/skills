@@ -1,0 +1,100 @@
+{
+  "pack": "agent-governance",
+  "version": 1,
+  "title": "Governance of the agents that change a repository",
+  "description": "A scorecard for agents working under Devanity: whether a change is verified before it is called done, whether a person's turns go to what only they can decide, whether the agent's recommendation is the answer a person gives, and whether a change stays inside the scope it declared. Every measure is a signal of the repository's Devanity ledger, observed with `import devanity`; the ledger is read over 90 days.",
+  "scorecard": {
+    "title": "Agent governance",
+    "cadence": "month",
+    "mission": "An agent's change is proven before it is called done, and a person decides only what is theirs to decide."
+  },
+  "elements": [
+    { "key": "proof", "type": "perspective", "title": "Proof: a change is done when it is verified, not when it is said to be" },
+    { "key": "proof.verified", "type": "objective", "parent": "proof", "title": "Changes are verified before they are called done" },
+    { "key": "attention", "type": "perspective", "title": "Attention: a person's turns go to what only they can decide" },
+    { "key": "attention.few-acts", "type": "objective", "parent": "attention", "title": "A change costs a person few acts, and no permission twice" },
+    { "key": "attention.nothing-waits", "type": "objective", "parent": "attention", "title": "No decision waits on a person" },
+    { "key": "judgment", "type": "perspective", "title": "Judgment: the agent recommends what a person would choose" },
+    { "key": "judgment.calibrated", "type": "objective", "parent": "judgment", "title": "The recommendation is the answer given" },
+    { "key": "scope", "type": "perspective", "title": "Scope: a change stays inside what it declared" },
+    { "key": "scope.held", "type": "objective", "parent": "scope", "title": "Changed paths are inside the declared scope" }
+  ],
+  "measures": [
+    {
+      "key": "devanity.proofs.verified-share",
+      "title": "Verified proofs",
+      "attribute": "Of the proofs recorded in the period with a status of VERIFIED or NOT_VERIFIED, the share VERIFIED: the oracle's status where it judged the proof, else the agent's proof block",
+      "method": "objective", "scale": "ratio", "unit": "share", "direction": "up",
+      "formula": "verified / (verified + not verified), over the proofs the ledger recorded in the period",
+      "source": "devanity:proofs.verified-share@1"
+    },
+    {
+      "key": "devanity.proofs.false-ready",
+      "title": "False ready",
+      "attribute": "The proofs the agent called VERIFIED that the oracle, measuring them, did not hold as VERIFIED",
+      "method": "objective", "scale": "ratio", "unit": "count", "direction": "down",
+      "formula": "the false_ready events the ledger recorded in the period",
+      "source": "devanity:proofs.false-ready@1"
+    },
+    {
+      "key": "devanity.attention.acts-per-change",
+      "title": "Acts per closed change",
+      "attribute": "The decide, accept, allow and go turns a person spent per change closed, however early the turn; an id's first record, or its first after a closing, opens a change and its next closing ends it, so a change declared only as done is one; a closing right after a closing ends nothing",
+      "method": "objective", "scale": "ratio", "unit": "acts", "direction": "down",
+      "formula": "(decide + accept + allow + go) / closed changes, over the closings dated in the period that end a change and the turns on each change's id typed after its previous closing and by this one",
+      "source": "devanity:attention.acts-per-change@1"
+    },
+    {
+      "key": "devanity.attention.grants-repeated",
+      "title": "Permissions granted again",
+      "attribute": "The areas a person granted twice or more, by `allow` or by a `decide` with a path under an id the ledger does not hold: the map entry that matches the granted glob's text read as a path, else the glob itself",
+      "method": "objective", "scale": "ratio", "unit": "areas", "direction": "down",
+      "formula": "the areas with two or more grants recorded in the period",
+      "source": "devanity:attention.grants-repeated@1"
+    },
+    {
+      "key": "devanity.decisions.pending",
+      "title": "Pending decisions",
+      "attribute": "The decisions whose latest record in the period still reads pending, a guard's request a later grant answered included",
+      "method": "objective", "scale": "ratio", "unit": "decisions", "direction": "down",
+      "formula": "the decisions whose latest record by the period's end falls in the period and is pending",
+      "source": "devanity:decisions.pending@1"
+    },
+    {
+      "key": "devanity.judgment.recommendation-matched",
+      "title": "Recommendation matched",
+      "attribute": "Of the decisions a person settled by choosing an offered option, where the agent's recommendation named one, the share where the two were the same",
+      "method": "objective", "scale": "ratio", "unit": "share", "direction": "up",
+      "formula": "matched / scored, over the decisions recorded in the period as decided by a person with one of their options, whose recommendation named an option; an answer outside the options, or a rejection, is not scored",
+      "source": "devanity:judgment.recommendation-matched@1"
+    },
+    {
+      "key": "devanity.scope.coverage",
+      "title": "Scope coverage",
+      "attribute": "The share of changed paths inside the scope declared, as the latest proof per change id records it: an id declared again keeps its latest proof, and proofs naming no change count as one",
+      "method": "objective", "scale": "ratio", "unit": "share", "direction": "up",
+      "formula": "in scope / changed, over the latest proof recorded in the period per change id, where that proof was measured against a scope: the scope in the message that carried it, whichever change that message declares, else the one the ledger holds for the change it names",
+      "source": "devanity:scope.coverage@1"
+    }
+  ],
+  "links": [
+    { "key": "m.verified", "type": "measures", "from": "devanity.proofs.verified-share", "to": "proof.verified" },
+    { "key": "m.false-ready", "type": "measures", "from": "devanity.proofs.false-ready", "to": "proof.verified" },
+    { "key": "m.acts", "type": "measures", "from": "devanity.attention.acts-per-change", "to": "attention.few-acts" },
+    { "key": "m.grants", "type": "measures", "from": "devanity.attention.grants-repeated", "to": "attention.few-acts" },
+    { "key": "m.pending", "type": "measures", "from": "devanity.decisions.pending", "to": "attention.nothing-waits" },
+    { "key": "m.matched", "type": "measures", "from": "devanity.judgment.recommendation-matched", "to": "judgment.calibrated" },
+    { "key": "m.scope", "type": "measures", "from": "devanity.scope.coverage", "to": "scope.held" },
+    { "key": "h.judgment-saves-attention", "type": "hypothesis", "from": "judgment.calibrated", "to": "attention.few-acts", "sign": "+", "lag": "month", "rationale": "A recommendation a person would give is one they accept in one act, or one the map lets the agent default. A bet, untested." },
+    { "key": "h.scope-eases-proof", "type": "hypothesis", "from": "scope.held", "to": "proof.verified", "sign": "+", "lag": "month", "rationale": "A change that stays inside its scope is checked by the checks of the areas it named, and passes them the first time. A bet, untested." }
+  ],
+  "criteria": [
+    { "measure": "devanity.proofs.verified-share", "rules": [{ "status": "met", "op": "ge", "value": 0.9 }, { "status": "watch", "op": "ge", "value": 0.7 }], "else": "missed" },
+    { "measure": "devanity.proofs.false-ready", "rules": [{ "status": "met", "op": "le", "value": 0 }], "else": "missed" },
+    { "measure": "devanity.attention.acts-per-change", "rules": [{ "status": "met", "op": "le", "value": 2 }, { "status": "watch", "op": "le", "value": 4 }], "else": "missed" },
+    { "measure": "devanity.attention.grants-repeated", "rules": [{ "status": "met", "op": "le", "value": 0 }, { "status": "watch", "op": "le", "value": 2 }], "else": "missed" },
+    { "measure": "devanity.decisions.pending", "rules": [{ "status": "met", "op": "le", "value": 0 }, { "status": "watch", "op": "le", "value": 2 }], "else": "missed" },
+    { "measure": "devanity.judgment.recommendation-matched", "rules": [{ "status": "met", "op": "ge", "value": 0.7 }, { "status": "watch", "op": "ge", "value": 0.5 }], "else": "missed" },
+    { "measure": "devanity.scope.coverage", "rules": [{ "status": "met", "op": "ge", "value": 0.9 }, { "status": "watch", "op": "ge", "value": 0.7 }], "else": "missed" }
+  ]
+}

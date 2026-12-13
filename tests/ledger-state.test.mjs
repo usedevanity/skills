@@ -668,3 +668,133 @@ describe('attention ledger (A0.1, A0.2)', () => {
     assert.match(r.stdout, /^recommendation: 2 of 4 decided answers scored · 1 matched the recommendation \(rule 1\/2\)$/m, r.stdout);
   });
 });
+
+describe('stats over a window (FASE-D: the ledger as a provider)', () => {
+  test('an id closed and declared again is a new change: its acts are those since the last closing', () => {
+    const d = repo();
+    const at = (day, h) => `2026-${day}T${h}:00:00.000Z`;
+    ledger.append(d, 'contracts', { ts: at('11-10', '08'), id: 'C-1', phase: 'FRAME' });
+    for (const h of ['09', '10', '11']) ledger.append(d, 'events', { ts: at('11-10', h), kind: 'human_turn', act: 'allow', contract: 'C-1' });
+    ledger.append(d, 'contracts', { ts: at('11-11', '08'), id: 'C-1', phase: 'DONE' });
+    ledger.append(d, 'contracts', { ts: at('12-02', '08'), id: 'C-1', phase: 'FRAME' });
+    ledger.append(d, 'events', { ts: at('12-02', '09'), kind: 'human_turn', act: 'decide', contract: 'C-1' });
+    ledger.append(d, 'contracts', { ts: at('12-03', '08'), id: 'C-1', phase: 'DONE' });
+    const month = (since, end) => ledger.stats(d, Date.parse(end), { since: Date.parse(since) }).acts_per_change;
+    assert.deepEqual(month('2026-11-01T00:00:00.000Z', '2026-11-30T23:59:59.999Z'), { closed_changes: 1, decide: 0, accept: 0, allow: 3, go: 0 });
+    assert.deepEqual(month('2026-12-01T00:00:00.000Z', '2026-12-31T23:59:59.999Z'), { closed_changes: 1, decide: 1, accept: 0, allow: 0, go: 0 });
+  });
+
+  test('each closing in the window is a change: an id closed twice counts twice, one declared again after closing still counts', () => {
+    const d = repo();
+    const at = (day, h) => `2026-11-${day}T${h}:00:00.000Z`;
+    const phase = (ts, id, p) => ledger.append(d, 'contracts', { ts, id, phase: p });
+    const turn = (ts, id, act) => ledger.append(d, 'events', { ts, kind: 'human_turn', act, contract: id });
+    phase(at('02', '08'), 'C-1', 'FRAME');
+    for (const h of ['09', '10', '11']) turn(at('02', h), 'C-1', 'allow');
+    phase(at('04', '08'), 'C-1', 'DONE');
+    phase(at('10', '08'), 'C-1', 'FRAME');
+    turn(at('10', '09'), 'C-1', 'decide');
+    phase(at('12', '08'), 'C-1', 'DONE');
+    phase(at('05', '08'), 'C-2', 'FRAME');
+    turn(at('05', '09'), 'C-2', 'go');
+    phase(at('06', '08'), 'C-2', 'ABANDONED');
+    phase(at('29', '08'), 'C-2', 'FRAME');
+    turn(at('29', '09'), 'C-2', 'allow');
+    const s = ledger.stats(d, Date.parse('2026-11-30T23:59:59.999Z'), { since: Date.parse('2026-11-01T00:00:00.000Z') });
+    assert.deepEqual(s.acts_per_change, { closed_changes: 3, decide: 1, accept: 0, allow: 3, go: 1 }, 'the open C-2 counts nothing yet');
+  });
+
+  test('a contract record with no id opens no change, and a turn outside every change is nobody\'s act', () => {
+    const d = repo();
+    for (const id of [null, '', undefined]) {
+      ledger.append(d, 'contracts', { ts: '2026-11-02T08:00:00.000Z', id, phase: 'FRAME' });
+      ledger.append(d, 'contracts', { ts: '2026-11-03T08:00:00.000Z', id, phase: 'DONE' });
+    }
+    ledger.append(d, 'events', { ts: '2026-11-02T09:00:00.000Z', kind: 'human_turn', act: 'allow', contract: null });
+    const s = ledger.stats(d, Date.parse('2026-11-30T23:59:59.999Z'), { since: Date.parse('2026-11-01T00:00:00.000Z') });
+    assert.deepEqual(s.acts_per_change, { closed_changes: 0, decide: 0, accept: 0, allow: 0, go: 0 });
+  });
+
+  test('a change declared only as done is one change closed; a closing repeated after it ends nothing', () => {
+    const d = repo();
+    ledger.append(d, 'contracts', { ts: '2026-11-02T08:00:00.000Z', id: 'C-1', phase: 'EXECUTE' });
+    for (const h of ['09', '10']) ledger.append(d, 'events', { ts: `2026-11-02T${h}:00:00.000Z`, kind: 'human_turn', act: 'allow', contract: 'C-1' });
+    ledger.append(d, 'contracts', { ts: '2026-11-02T11:00:00.000Z', id: 'C-1', phase: 'DONE' });
+    ledger.append(d, 'contracts', { ts: '2026-11-03T08:00:00.000Z', id: 'C-2', phase: 'DONE' });
+    ledger.append(d, 'contracts', { ts: '2026-11-03T09:00:00.000Z', id: 'C-2', phase: 'DONE' });
+    const s = ledger.stats(d, Date.parse('2026-11-30T23:59:59.999Z'), { since: Date.parse('2026-11-01T00:00:00.000Z') });
+    assert.deepEqual(s.acts_per_change, { closed_changes: 2, decide: 0, accept: 0, allow: 2, go: 0 });
+  });
+
+  test('a change closed in the window counts every act spent on it, also those before the window', () => {
+    const d = repo();
+    ledger.append(d, 'contracts', { ts: '2026-10-31T20:00:00.000Z', id: 'C-9', phase: 'FRAME' });
+    for (const h of ['21', '22', '23']) ledger.append(d, 'events', { ts: `2026-10-31T${h}:00:00.000Z`, kind: 'human_turn', act: 'allow', contract: 'C-9' });
+    ledger.append(d, 'contracts', { ts: '2026-11-01T02:00:00.000Z', id: 'C-9', phase: 'DONE' });
+    ledger.append(d, 'events', { ts: '2026-12-02T00:00:00.000Z', kind: 'human_turn', act: 'go', contract: 'C-9' });
+    const s = ledger.stats(d, Date.parse('2026-11-30T23:59:59.999Z'), { since: Date.parse('2026-11-01T00:00:00.000Z') });
+    assert.deepEqual(s.acts_per_change, { closed_changes: 1, decide: 0, accept: 0, allow: 3, go: 0 }, 'an act written after now is not yet');
+  });
+
+  test('stats(cwd, now, { since }) counts only the records written in [since, now], folded as they stood at now', () => {
+    const d = repo();
+    const proof = (ts, status) => ledger.append(d, 'proofs', { ts, contract: ts, status });
+    proof('2026-10-05T12:00:00.000Z', 'VERIFIED');
+    proof('2026-11-10T12:00:00.000Z', 'NOT_VERIFIED: a probe failed');
+    proof('2026-12-05T12:00:00.000Z', 'VERIFIED');
+    const endOfNovember = Date.parse('2026-11-30T23:59:59.999Z');
+    assert.deepEqual(ledger.stats(d, endOfNovember, { since: Date.parse('2026-11-01T00:00:00.000Z') }).proofs, { verified: 0, not_verified: 1, false_ready: 0 });
+    assert.deepEqual(ledger.stats(d, endOfNovember, {}).proofs, { verified: 1, not_verified: 1, false_ready: 0 }, 'in a window, a record written after now is not yet');
+    assert.deepEqual(ledger.stats(d, Date.parse('2026-12-10T00:00:00.000Z')).proofs, { verified: 2, not_verified: 1, false_ready: 0 });
+    assert.deepEqual(ledger.stats(d, endOfNovember, { since: Date.parse('2026-01-01T00:00:00.000Z') }).proofs, { verified: 1, not_verified: 1, false_ready: 0 }, 'since never reaches past the 90 days the ledger keeps');
+  });
+
+  test('a past window reads the ledger as it stood: a record by id answered after now never rewrites the one inside the window', () => {
+    const d = repo();
+    ledger.append(d, 'decisions', { ts: '2026-11-05T10:00:00.000Z', id: 'G-1', status: 'pending' });
+    ledger.append(d, 'contracts', { ts: '2026-11-06T10:00:00.000Z', id: 'C-1', phase: 'DONE' });
+    const november = [Date.parse('2026-11-30T23:59:59.999Z'), { since: Date.parse('2026-11-01T00:00:00.000Z') }];
+    const before = ledger.stats(d, ...november);
+    ledger.append(d, 'decisions', { ts: '2026-12-03T10:00:00.000Z', id: 'G-1', status: 'decided', by: 'human' });
+    ledger.append(d, 'contracts', { ts: '2026-12-04T10:00:00.000Z', id: 'C-1', phase: 'ABANDONED' });
+    const after = ledger.stats(d, ...november);
+    assert.equal(before.decisions.pending, 1);
+    assert.deepEqual(after.decisions, before.decisions);
+    assert.deepEqual(after.contracts, before.contracts);
+    assert.equal(after.contracts.done, 1);
+  });
+
+  test('nor does a record by id that names no time, or one no clock reads', () => {
+    const d = repo();
+    ledger.append(d, 'decisions', { ts: '2026-11-05T10:00:00.000Z', id: 'G-1', status: 'pending' });
+    ledger.append(d, 'contracts', { ts: '2026-11-10T10:00:00.000Z', id: 'C-1', phase: 'FRAME' });
+    const november = [Date.parse('2026-11-30T23:59:59.999Z'), { since: Date.parse('2026-11-01T00:00:00.000Z') }];
+    const before = ledger.stats(d, ...november);
+    ledger.append(d, 'decisions', { ts: undefined, id: 'G-1', status: 'decided', by: 'human' });
+    ledger.append(d, 'contracts', { ts: 'later', id: 'C-1', phase: 'DONE' });
+    ledger.append(d, 'decisions', { ts: 0, id: 'G-1', status: 'decided', by: 'human' });
+    ledger.append(d, 'proofs', { ts: 'x 2026-11-20', status: 'VERIFIED' });
+    ledger.append(d, 'proofs', { ts: '2026-11-20', status: 'VERIFIED' });
+    const after = ledger.stats(d, ...november);
+    assert.equal(before.decisions.pending, 1);
+    assert.deepEqual(after.decisions, before.decisions);
+    assert.deepEqual(after.contracts, before.contracts);
+    assert.deepEqual(after.proofs, before.proofs, 'a time is the instant append writes, never what a lenient parser makes of text');
+  });
+
+  test('a window holds only dated records; without a window, stats and the contract reads stay live, a record dated ahead of the clock included', () => {
+    const d = repo();
+    ledger.append(d, 'proofs', { ts: undefined, status: 'VERIFIED' });
+    const window = (m) => [Date.parse(`2026-${m}-28T00:00:00.000Z`), { since: Date.parse(`2026-${m}-01T00:00:00.000Z`) }];
+    assert.equal(ledger.stats(d, ...window('10')).proofs.verified, 0, 'an undated record belongs to no period');
+    assert.equal(ledger.stats(d).proofs.verified, 1);
+    const t = Date.now();
+    ledger.append(d, 'contracts', { ts: new Date(t - 3600e3).toISOString(), id: 'C-1', phase: 'EXECUTE' });
+    ledger.append(d, 'contracts', { ts: new Date(t + 300e3).toISOString(), id: 'C-1', phase: 'DONE' });
+    ledger.append(d, 'contracts', { ts: new Date(t - 30 * 3600e3).toISOString(), id: 'C-2', phase: 'EXECUTE' });
+    ledger.append(d, 'contracts', { ts: new Date(t + 60e3).toISOString(), id: 'C-2', phase: 'DONE' });
+    assert.equal(ledger.openContract(d), null);
+    assert.deepEqual(ledger.expiredContracts(d), []);
+    assert.deepEqual(ledger.stats(d).contracts, { open: 0, done: 2, abandoned: 0, expired: 0 });
+  });
+});

@@ -2,12 +2,15 @@
 // The registry from a terminal or an agent's shell. Who writes is decided here, never by the
 // caller's word alone: inside an agent session every write is the agent's.
 import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { resolve, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  DEFAULT_DIR, RegistryError, ReadError, floor, history, list, load, loadAt, openProposals, openRegistry, readScorecard, series, verify,
+  DEFAULT_DIR, RegistryError, ReadError, floor, history, list, load, loadAt, openProposals, openRegistry, period, readScorecard, series, verify,
 } from './core/index.mjs';
 import { observationsFromBalance, ProviderError } from './providers/balance.mjs';
+import { observationsFromLedger } from './providers/devanity.mjs';
+import { signals } from './signals.mjs';
 import { applyPack, readPack, PackError } from './packs/apply.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -16,6 +19,7 @@ const USAGE = `devanity scorecard: a registry of scorecards
 
   read <scorecard> --period <p> [--subject <key>] [--as-of <instant>] [--floor] [--json]
   series <subject> <measure> [--as-of <instant>] [--json]
+  signals <subject> <measure> [--as-of <instant>] [--json]   the series as a process chart
   history <key> [--json]
   list [--kind <k>] [--subject <key>] [--scorecard <key>] [--measure <key>] [--json]
   proposals [--json]
@@ -24,6 +28,7 @@ const USAGE = `devanity scorecard: a registry of scorecards
   accept <proposal-id>
   pack apply <pack> --subject <key> [--scorecard <key>] [--with-criteria]
   import balance <assessment.json | -> --subject <key> --period <p>
+  import devanity --subject <key> --period <p>   this repository's Devanity ledger
   verify [--base <git ref>]
 
   --registry <dir>   default ${DEFAULT_DIR}
@@ -146,6 +151,31 @@ export function renderRead(read, verdict) {
   return out.join('\n');
 }
 
+const LEDGER = createRequire(import.meta.url)('../hooks/devanity-ledger.js');
+
+// The ledger over the period, up to now: a period still running is read as far as it has come.
+function fromLedger(cwd, state, target, at) {
+  const p = period(target.period);
+  if (!p) throw new UsageError(`${target.period} is no period`);
+  if (p.start > at) throw new ProviderError(`${target.period} has not begun`);
+  const until = Math.min(p.end.getTime() - 1, at.getTime());
+  const stats = LEDGER.stats(cwd, until, { since: p.start.getTime() });
+  if (!stats) throw new ProviderError('no ledger here: the Devanity ledger lives in a git repository');
+  const window = `${p.start.toISOString()}..${new Date(until).toISOString()}`;
+  return observationsFromLedger(stats, state, { ...target, window, held: p.start.getTime() >= at.getTime() - stats.window_days * 864e5 });
+}
+
+
+const SIDE = { above: 'upper', below: 'lower' };
+function renderSignals(charts) {
+  return charts.map((c) => {
+    const head = `${c.instance ? `[${c.instance}] ` : ''}${c.values} values`;
+    if (c.note) return `${head}: ${c.note}`;
+    const lines = c.signals.map((x) => `  ${x.period}: ${x.value} ${x.rule === 'beyond' ? `beyond the ${SIDE[x.side]} limit` : `ends eight in a row ${x.side} the center`}${x.reading ? ` (${x.reading})` : ''}`);
+    return [`${head}, center ${c.center}, limits ${c.lower} to ${c.upper}: ${c.signals.length ? `${c.signals.length} signal(s)` : 'no signal, the process is predictable'}`, ...lines].join('\n');
+  }).join('\n');
+}
+
 /** Run one command. Returns { code, stdout, stderr } so a test drives exactly what a user runs. */
 export function run(argv, { env = process.env, cwd = process.cwd(), stdin = () => readFileSync(0, 'utf8'), now = () => new Date() } = {}) {
   const out = [];
@@ -157,7 +187,7 @@ export function run(argv, { env = process.env, cwd = process.cwd(), stdin = () =
       out.push(USAGE);
       return { code: command || flags.help ? 0 : 2, stdout: out.join('\n'), stderr: '' };
     }
-    const ARITY = { read: 1, series: 2, history: 1, list: 0, proposals: 0, record: 1, propose: 1, accept: 1, pack: 2, import: 2, verify: 0 };
+    const ARITY = { read: 1, series: 2, signals: 2, history: 1, list: 0, proposals: 0, record: 1, propose: 1, accept: 1, pack: 2, import: 2, verify: 0 };
     if (ARITY[command] !== undefined && rest.length > ARITY[command]) throw new UsageError(`${command} takes ${ARITY[command]} argument(s); ${rest.slice(ARITY[command]).join(' ')} is one too many\n\n${USAGE}`);
     const dir = resolve(cwd, flags.registry ?? DEFAULT_DIR);
     const reg = openRegistry(dir);
@@ -180,8 +210,15 @@ export function run(argv, { env = process.env, cwd = process.cwd(), stdin = () =
         break;
       }
       case 'series':
-        emit(series(reg.state(asOf), need(rest[0], 'a subject'), need(rest[1], 'a measure')), (rows) => rows.map((p) => `${p.period}: ${p.results.map((r) => renderResult({}, r)).join('; ')}`).join('\n'));
+      case 'signals': {
+        const state = reg.state(asOf);
+        const rows = (command === 'series' ? series : signals)(state, need(rest[0], 'a subject'), need(rest[1], 'a measure'));
+        emit(rows, command === 'series' ? (x) => x.map((p) => `${p.period}: ${p.results.map((r) => renderResult({}, r)).join('; ')}`).join('\n') : renderSignals);
+        // Its value is the series, so what it could not count goes beside it, as `read` names it.
+        if (state.unreadable?.length) err.push(`${state.unreadable.length} file(s) unreadable and not counted: devanity scorecard verify`);
+        if (state.rejected.length) err.push(`${state.rejected.length} record(s) not admitted and not counted: devanity scorecard verify`);
         break;
+      }
       case 'history':
         emit(history(reg.state(asOf), need(rest[0], 'a key')), (h) => h.versions.map((v) => `${v.id} ${v.by.kind}:${v.by.id}${v.retired ? ' retired' : ''}${v.accepts ? ` accepts ${v.accepts}` : ''}`).join('\n'));
         break;
@@ -223,9 +260,11 @@ export function run(argv, { env = process.env, cwd = process.cwd(), stdin = () =
         break;
       }
       case 'import': {
-        if (rest[0] !== 'balance') throw new UsageError('import balance <assessment.json | -> --subject <key> --period <p>');
-        const assessment = readInput(need(rest[1], 'an assessment, or - for stdin'), stdin);
-        const draft = observationsFromBalance(assessment, reg.state(), { subject: need(flags.subject, '--subject'), period: need(flags.period, '--period') });
+        const target = { subject: need(flags.subject, '--subject'), period: need(flags.period, '--period') };
+        let draft;
+        if (rest[0] === 'balance') draft = observationsFromBalance(readInput(need(rest[1], 'an assessment, or - for stdin'), stdin), reg.state(), target);
+        else if (rest[0] === 'devanity' && rest.length === 1) draft = fromLedger(cwd, reg.state(), target, now());
+        else throw new UsageError('import balance <assessment.json | -> --subject <key> --period <p> | import devanity --subject <key> --period <p>');
         const r = write(draft);
         emit(r, (x) => `${x.id} observation of ${x.items.length} item(s) for ${x.subject} in ${x.period}`);
         break;
