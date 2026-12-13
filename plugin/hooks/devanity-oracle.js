@@ -487,6 +487,25 @@ function sameAs(root, commit, rel) {
   const now = git(root, ['hash-object', '--', rel]);
   return at.status === 0 && now.status === 0 && Boolean(at.stdout.trim()) && at.stdout.trim() === now.stdout.trim();
 }
+// The paths of `rels` that are the very files `commit` holds, asked in two spawns whatever their count.
+// A name the line protocols cannot carry (a line break, a leading quote git would unquote), or what is not
+// a file (a submodule, a link to a directory), whose one failure would fail the batch, is asked alone.
+function sameAsMany(root, commit, rels) {
+  const same = new Set();
+  if (!commit || !rels.length) return same;
+  const isFile = (rel) => { try { return fs.statSync(path.join(root, rel)).isFile(); } catch (e) { return null; } };
+  const kind = new Map(rels.map((rel) => [rel, isFile(rel)]));
+  const odd = (rel) => /[\n\r]/.test(rel) || rel.startsWith('"') || kind.get(rel) === false;
+  for (const rel of rels.filter(odd)) if (sameAs(root, commit, rel)) same.add(rel);
+  const plain = rels.filter((rel) => !odd(rel) && kind.get(rel));   // gone: never what main holds
+  if (!plain.length) return same;
+  const at = git(root, ['cat-file', '--batch-check=%(objectname)'], { input: plain.map((rel) => `${commit}:${rel}\n`).join('') });
+  const now = git(root, ['hash-object', '--stdin-paths'], { input: plain.join('\n') + '\n' });
+  if (at.status !== 0 || now.status !== 0) return same;
+  const a = at.stdout.split('\n'); const n = now.stdout.split('\n');
+  plain.forEach((rel, i) => { if (/^[0-9a-f]{40,64}$/.test(a[i] || '') && a[i] === n[i]) same.add(rel); });
+  return same;
+}
 
 // G-033 = a: a test question closes when its premise is measured gone: the test is back as at the start
 // of the session that asked, or is what main holds (a human merged it). The reason is recorded; the
@@ -853,15 +872,14 @@ function unpermittedWrites(cwd, sid, env, at = 'stop') {
   if (!Number.isFinite(start)) return [];
   const granted = new Set(events.filter((e) => e.kind === 'oracle_write' && typeof e.path === 'string').map((e) => e.path));
   const ceiling = writeCeiling(root);
-  const out = [];
-  let main;   // asked of the remote once, only when some path is left to judge
+  let out = [];   // the remote's main is asked once, only when some path is left to judge
   // A record committed since the start is judged by what HEAD holds too: the tree may hold the
   // hook's bytes again over a commit no hook wrote.
   const forged = committedForeign(root, anchor, events);
   for (const rel of new Set([...changedPaths(root, anchor), ...forged])) {
     if (!forged.has(rel) && state.isOwn(root, rel, events)) continue;   // a record a hook wrote, as it wrote it
     // What the map does not hold is passed first: the costlier excuses below are asked only of a path
-    // that would be named, so a change of many ordinary files costs no spawn per file.
+    // that would be named, and the remote's main of all of them at once, so no path costs a spawn of its own.
     const prot = rulesMod.PROTECTED.find((p) => p.re.test(rel));
     const rule = prot ? { tier: 'high-risk', glob: prot.glob } : rulesMod.ruleFor(loaded.rules, rel);
     const w = rule.tier === 'high-risk' ? { path: rel, glob: rule.glob || rel }
@@ -871,8 +889,11 @@ function unpermittedWrites(cwd, sid, env, at = 'stop') {
     try { mtime = fs.statSync(path.join(root, rel)).mtimeMs; } catch (e) { /* deleted */ }
     // A record no hook wrote is the session's to answer for, whatever its mtime says: it is read as settled.
     if ((mtime < start - MTIME_SLACK_MS && !state.isState(rel)) || granted.has(rel) || ledger.humanDecisionFor(root, rel, rulesMod.globToRegExp)) continue;
-    if (sameAs(root, main === undefined ? (main = remoteMain(root, false)) : main, rel)) continue;   // a human merged it (G-033)
     out.push(w);
+  }
+  if (out.length) {   // a human merged it (G-033)
+    const merged = sameAsMany(root, remoteMain(root, false), out.map((w) => w.path));
+    out = out.filter((w) => !merged.has(w.path));
   }
   const key = (ps) => ps.slice().sort().join('\0');
   const toldHere = (e) => e.kind === 'unpermitted_write' && e.session_id === sid && Array.isArray(e.paths) && (e.at || 'stop') === at;

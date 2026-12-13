@@ -802,6 +802,35 @@ describe('oracle: the Stop judges the diff a guard could not name (G-031)', () =
     assert.ok(parseBlock((await stop(d)).stdout).includes('billing/m.py'), 'changed past what main holds: judged');
   });
 
+  // Many paths are asked what main holds at once: the cost of a judgment is not a git spawn per path,
+  // which past a few hundred files outlasts the 5 s a hook after a Bash call has.
+  test('main is asked of many paths in a few spawns; the set named is the same, odd names included', async () => {
+    const d = started();
+    const origin = fresh('origin'); git(origin, 'init', '-q', '--bare'); git(d, 'remote', 'add', 'origin', origin);
+    const wt = join(fresh('wt'), 'w');
+    git(d, 'worktree', 'add', '-q', '-b', 'merged', wt);
+    for (let i = 0; i < 40; i++) writeFileSync(join(wt, 'billing', `m${i}.py`), 'merged\n');
+    git(wt, 'add', '-A'); git(wt, '-c', 'user.email=a@b', '-c', 'user.name=a', 'commit', '-qm', 'merged by a human');
+    git(wt, 'push', '-q', 'origin', 'merged:main');
+    const named = [];
+    for (let i = 0; i < 40; i++) writeFileSync(join(d, 'billing', `m${i}.py`), 'merged\n');
+    for (let i = 0; i < 120; i++) { writeFileSync(join(d, 'billing', `n${i}.py`), 'new\n'); named.push(`billing/n${i}.py`); }
+    for (const odd of ['a\nb.py', 'c\rd.py', '"q.py', 'sp ace.py']) { writeFileSync(join(d, 'billing', odd), 'new\n'); named.push(`billing/${odd}`); }
+    writeFileSync(join(d, 'billing', 'e\nf.py'), 'merged\n');   // differs from nothing main holds: still named
+    named.push('billing/e\nf.py');
+    rmSync(join(d, 'billing', 'y.py')); named.push('billing/y.py');   // deleted: never what main holds
+    const shim = fresh('shim'); const log = join(shim, 'calls');
+    const real = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
+    writeFileSync(join(shim, 'git'), `#!/bin/sh\necho x >> "${log}"\nexec "${real}" "$@"\n`, { mode: 0o755 });
+    const env = { ...baseEnv(), PATH: `${shim}:${process.env.PATH}` };
+    const r = await runHook(ORACLE, { input: JSON.stringify({ hook_event_name: 'PostToolUse', session_id: 's1', cwd: d, tool_name: 'Bash', tool_input: { command: 'make' }, tool_response: {} }), env, cwd: d });
+    assert.ok(parseBlock(r.stdout).includes('billing/n0.py'), r.stdout);
+    const told = readLedger(d, 'events').filter((e) => e.kind === 'unpermitted_write').map((e) => e.paths.slice().sort());
+    assert.deepEqual(told, [named.slice().sort()]);
+    const calls = readFileSync(log, 'utf8').split('\n').filter(Boolean).length;
+    assert.ok(calls < 40, `${calls} git spawns for ${named.length + 40} paths`);
+  });
+
   test('a write outside the approved ceiling stops the turn; inside it, nothing', async () => {
     const d = started();
     ledgerMod.append(d, 'contracts', { id: 'C-1', phase: 'EXECUTE', intent: 'x', scope: 'src/**', proof: 'true' }, 's1');
