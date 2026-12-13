@@ -86,7 +86,6 @@ function read(cwd, kind) {
   return out;
 }
 
-// Records of a kind folded by id: the latest record per id wins field by field.
 // When a record was written: the instant `append` stamps, and nothing a lenient parser makes of
 // other text (`Date.parse('x 2026-11-20')` is a date). NaN when it names none.
 function writtenAt(r) {
@@ -94,7 +93,8 @@ function writtenAt(r) {
   return Number.isNaN(t) || new Date(t).toISOString() !== r.ts ? NaN : t;
 }
 
-// Folded up to `now`: a record dated after it, or one no clock places, never enters. A record
+// Records of a kind folded by id: the latest record per id wins field by field. Folded up to
+// `now`: a record dated after it, or one no clock places, never enters. A record
 // dated before it does, whenever it was written: the ledger is local and unsigned.
 function latestById(cwd, kind, now = Infinity) {
   const byId = new Map();
