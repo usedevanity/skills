@@ -704,6 +704,17 @@ describe('stats over a window (FASE-D: the ledger as a provider)', () => {
     assert.deepEqual(s.acts_per_change, { closed_changes: 3, decide: 1, accept: 0, allow: 3, go: 1 }, 'the open C-2 counts nothing yet');
   });
 
+  test('a contract record with no id opens no change, and a turn outside every change is nobody\'s act', () => {
+    const d = repo();
+    for (const id of [null, '', undefined]) {
+      ledger.append(d, 'contracts', { ts: '2026-11-02T08:00:00.000Z', id, phase: 'FRAME' });
+      ledger.append(d, 'contracts', { ts: '2026-11-03T08:00:00.000Z', id, phase: 'DONE' });
+    }
+    ledger.append(d, 'events', { ts: '2026-11-02T09:00:00.000Z', kind: 'human_turn', act: 'allow', contract: null });
+    const s = ledger.stats(d, Date.parse('2026-11-30T23:59:59.999Z'), { since: Date.parse('2026-11-01T00:00:00.000Z') });
+    assert.deepEqual(s.acts_per_change, { closed_changes: 0, decide: 0, accept: 0, allow: 0, go: 0 });
+  });
+
   test('a change closed in the window counts every act spent on it, also those before the window', () => {
     const d = repo();
     ledger.append(d, 'contracts', { ts: '2026-10-31T20:00:00.000Z', id: 'C-9', phase: 'FRAME' });

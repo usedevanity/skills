@@ -398,13 +398,14 @@ function actsPerChange(events, all) {
 }
 // In a window, a change is an opening: the records of an id from its first, or from the first after a
 // closing, to its next closing. Each closing dated in [from, to] that ends one is a change closed (a
-// closing repeated with nothing between ends nothing), and its acts are
-// the turns on its id dated in that opening, however early; an opening still open counts nothing.
+// closing repeated with nothing between ends nothing), and its acts are the turns on its id dated
+// after the previous closing that ended one, however early; an opening still open counts nothing, and a
+// record with no id is no change's.
 function actsPerOpening(cwd, from, to) {
-  const byTime = (list) => list.map((r) => [writtenAt(r), r]).filter(([t, r]) => r && t <= to).sort((a, b) => a[0] - b[0]);
+  const byTime = (list, key) => list.map((r) => [writtenAt(r), r]).filter(([t, r]) => r && r[key] && t <= to).sort((a, b) => a[0] - b[0]);
   const spans = new Map();
   const state = new Map();
-  for (const [t, r] of byTime(read(cwd, 'contracts'))) {
+  for (const [t, r] of byTime(read(cwd, 'contracts'), 'id')) {
     const st = state.get(r.id) || { last: -Infinity, open: false };
     if (!isClosed(r)) st.open = true;
     else if (st.open) {
@@ -414,7 +415,7 @@ function actsPerOpening(cwd, from, to) {
     state.set(r.id, st);
   }
   const out = { closed_changes: [...spans.values()].reduce((n, l) => n + l.length, 0), decide: 0, accept: 0, allow: 0, go: 0 };
-  for (const [t, e] of byTime(read(cwd, 'events'))) {
+  for (const [t, e] of byTime(read(cwd, 'events'), 'contract')) {
     if (e.kind !== 'human_turn' || !['decide', 'accept', 'allow', 'go'].includes(e.act)) continue;
     if ((spans.get(e.contract) || []).some(([a, b]) => t > a && t <= b)) out[e.act]++;
   }
