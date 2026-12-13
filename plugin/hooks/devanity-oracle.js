@@ -1237,13 +1237,15 @@ const axisNote = (refused) => [
   ]),
 ];
 
-// After a Bash call: what the command wrote is judged by its effect, whatever form the shell gave it;
-// the guard before it reads only the forms it can name.
+// After a Bash call: what the command wrote is judged by its effect on the diff, not by the form the shell
+// gave it; the guard before it reads only the forms it can name. A file the write leaves with an mtime
+// before the session's start (`git mv`, `cp -p`, a link) is not seen here either, as at the Stop. Calls
+// that overlap may each tell the same set. A subagent's call is left to the session's Stop, as its stop is.
 function afterTool(payload) {
   let ws = [];
   try {
     const cwd = payload.cwd && String(payload.cwd).trim() ? String(payload.cwd) : process.cwd();
-    if (rt.readState() !== 'off' && !nodeId(payload)) ws = unpermittedWrites(cwd, payload.session_id || null, process.env, 'tool');
+    if (rt.readState() !== 'off' && !payload.agent_id) ws = unpermittedWrites(cwd, payload.session_id || null, process.env, 'tool');
   } catch (e) {
     ledger.append(payload.cwd || process.cwd(), 'events', { kind: 'oracle_error', ...rt.errorTrace(e) }, payload.session_id || null);
   }

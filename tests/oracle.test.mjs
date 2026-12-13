@@ -755,7 +755,14 @@ describe('oracle: the Stop judges the diff a guard could not name (G-031)', () =
     const d = started();
     const after = (extra) => runHook(ORACLE, { input: JSON.stringify({ hook_event_name: 'PostToolUse', session_id: 's1', cwd: d, tool_name: 'Bash', tool_input: { command: 'S=apply; git $S p.diff' }, tool_response: {}, ...extra }), env: baseEnv(), cwd: d });
     assert.equal((await after()).stdout, '', 'nothing written, nothing told');
+    // the diff applied through a subcommand the shell builds: no reading of the command names it
     writeFileSync(join(d, 'billing', 'x.py'), 'b\n');
+    git(d, 'add', 'billing/x.py');
+    const patch = join(fresh('p'), 'p.diff');
+    writeFileSync(patch, git(d, 'diff', '--cached').stdout);
+    git(d, 'rm', '-q', '--cached', 'billing/x.py'); rmSync(join(d, 'billing', 'x.py'));
+    assert.equal(spawnSync('bash', ['-c', `S=apply; git $S ${JSON.stringify(patch)}`], { cwd: d }).status, 0);
+    assert.equal((await after({ agent_id: 'a1b2c3', agent_type: 'devanity:implementer' })).stdout, '', 'a subagent\'s call is the session\'s Stop to judge');
     const reason = parseBlock((await after()).stdout);
     for (const m of ['billing/x.py', '/devanity allow billing/**', 'git restore']) assert.ok(reason.includes(m), `${m}: ${reason}`);
     assert.equal((await after()).stdout, '', 'once per set of paths after the tool');
