@@ -838,7 +838,9 @@ function committedForeign(root, anchor, events) {
   }
   return out;
 }
-function unpermittedWrites(cwd, sid, env) {
+// `at` is where it is told: 'stop', or 'tool' right after a Bash call. Each tells a set of paths once, so a
+// set told after a tool still holds the Stop.
+function unpermittedWrites(cwd, sid, env, at = 'stop') {
   const info = repoInfo(cwd);
   if (!info || !sid) return [];
   const root = info.root;
@@ -869,9 +871,10 @@ function unpermittedWrites(cwd, sid, env) {
     else if (ceiling && !inCeiling(ceiling, rel)) out.push({ path: rel, glob: rel, contract: ceiling.contract });
   }
   const key = (ps) => ps.slice().sort().join('\0');
-  const told = new Set(events.filter((e) => e.kind === 'unpermitted_write' && e.session_id === sid && Array.isArray(e.paths)).map((e) => key(e.paths)));
+  const toldHere = (e) => e.kind === 'unpermitted_write' && e.session_id === sid && Array.isArray(e.paths) && (e.at || 'stop') === at;
+  const told = new Set(events.filter(toldHere).map((e) => key(e.paths)));
   if (!out.length || told.has(key(out.map((w) => w.path)))) return [];
-  ledger.append(root, 'events', { kind: 'unpermitted_write', paths: out.map((w) => w.path) }, sid);
+  ledger.append(root, 'events', { kind: 'unpermitted_write', paths: out.map((w) => w.path), ...(at === 'tool' ? { at } : {}) }, sid);
   return out;
 }
 const unpermittedNote = (ws) => [
@@ -1234,8 +1237,22 @@ const axisNote = (refused) => [
   ]),
 ];
 
+// After a Bash call: what the command wrote is judged by its effect, whatever form the shell gave it;
+// the guard before it reads only the forms it can name.
+function afterTool(payload) {
+  let ws = [];
+  try {
+    const cwd = payload.cwd && String(payload.cwd).trim() ? String(payload.cwd) : process.cwd();
+    if (rt.readState() !== 'off' && !nodeId(payload)) ws = unpermittedWrites(cwd, payload.session_id || null, process.env, 'tool');
+  } catch (e) {
+    ledger.append(payload.cwd || process.cwd(), 'events', { kind: 'oracle_error', ...rt.errorTrace(e) }, payload.session_id || null);
+  }
+  if (ws.length) block(unpermittedNote(ws).join('\n')); else rt.exitSoon(0);
+}
+
 function main() {
   rt.readStdinJson((payload) => {
+    if (payload.hook_event_name === 'PostToolUse') { afterTool(payload); return; }
     let d;
     try { d = decide(payload); } catch (e) {
       ledger.append(payload.cwd || process.cwd(), 'events', { kind: 'oracle_error', ...rt.errorTrace(e) }, payload.session_id || null);

@@ -749,6 +749,21 @@ describe('oracle: the Stop judges the diff a guard could not name (G-031)', () =
     assert.ok(parseBlock((await stop(d)).stdout).includes('billing/z.py'), 'a new path is told');
   });
 
+  // The same judgment right after each Bash call: a write by any mechanism (`S=apply; git $S p.diff`,
+  // an alias, a script) is told in the call that made it, not only at the Stop, which still tells it.
+  test('after a Bash call, a high-risk write with no permission is told at once; the Stop still tells it', async () => {
+    const d = started();
+    const after = (extra) => runHook(ORACLE, { input: JSON.stringify({ hook_event_name: 'PostToolUse', session_id: 's1', cwd: d, tool_name: 'Bash', tool_input: { command: 'S=apply; git $S p.diff' }, tool_response: {}, ...extra }), env: baseEnv(), cwd: d });
+    assert.equal((await after()).stdout, '', 'nothing written, nothing told');
+    writeFileSync(join(d, 'billing', 'x.py'), 'b\n');
+    const reason = parseBlock((await after()).stdout);
+    for (const m of ['billing/x.py', '/devanity allow billing/**', 'git restore']) assert.ok(reason.includes(m), `${m}: ${reason}`);
+    assert.equal((await after()).stdout, '', 'once per set of paths after the tool');
+    assert.ok(parseBlock((await stop(d)).stdout).includes('billing/x.py'), 'the Stop still holds the turn on it');
+    const hooks = JSON.parse(readFileSync(join(root, 'plugin', 'hooks', 'hooks.json'), 'utf8')).hooks;
+    assert.ok((hooks.PostToolUse || []).some((h) => /\bBash\b/.test(h.matcher || '') && h.hooks.some((x) => x.command.includes('devanity-oracle.js'))), 'registered after Bash');
+  });
+
   test('a human permission or an oracle grant covers the write; no rules, nothing is judged', async () => {
     let d = started();
     writeFileSync(join(d, 'billing', 'x.py'), 'b\n');
