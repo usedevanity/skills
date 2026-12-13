@@ -206,7 +206,7 @@ function openContracts(cwd, now = Date.now()) {
   // newest first; two declared in the same millisecond, the later written first
   const written = new Map();
   read(cwd, 'contracts').forEach((r, k) => { if (r && r.id) written.set(r.id, k); });
-  return contracts(cwd, now)
+  return contracts(cwd)
     .filter((c) => !isClosed(c) && contractAge(c, now) <= CONTRACT_TTL_MS)
     .sort((a, b) => contractAge(a, now) - contractAge(b, now) || written.get(b.id) - written.get(a.id));
 }
@@ -218,7 +218,7 @@ function openContract(cwd, now = Date.now()) {
 
 // Unclosed contracts older than 24 h: no longer injected, reported by `stats` as expired.
 function expiredContracts(cwd, now = Date.now()) {
-  return contracts(cwd, now).filter((c) => !isClosed(c) && contractAge(c, now) > CONTRACT_TTL_MS);
+  return contracts(cwd).filter((c) => !isClosed(c) && contractAge(c, now) > CONTRACT_TTL_MS);
 }
 
 // Drops records older than RETENTION_DAYS from every kind. Best effort; never throws.
@@ -280,20 +280,23 @@ function labelOf(options, text) {
 
 // ---------------------------------------------------------------- stats
 
-// The repository's numbers over [since, now], never past the retention window. Read-only; null
-// outside git. A record written after `now` is not yet, so a past period reads as it stood.
-function stats(cwd, now = Date.now(), since = -Infinity) {
+// The repository's numbers over the retention window. Read-only; null outside git. Given a
+// `window` ({ since }), they are those of [since, now] as the ledger stood at `now`: only dated
+// records, and none written after it, so a past period always reads the same.
+function stats(cwd, now = Date.now(), window) {
   const dir = ledgerDir(cwd);
   if (!dir) return null;
-  const cutoff = Math.max(now - RETENTION_DAYS * 86400000, since);
-  const inWindow = (r) => !r.ts || (Date.parse(r.ts) >= cutoff && Date.parse(r.ts) <= now);
+  const cutoff = Math.max(now - RETENTION_DAYS * 86400000, window?.since ?? -Infinity);
+  const asOf = window ? now : Infinity;
+  const inWindow = window ? (r) => Date.parse(r.ts) >= cutoff && Date.parse(r.ts) <= now : (r) => !r.ts || Date.parse(r.ts) >= cutoff;
   const count = (list, pred) => list.filter(pred).length;
-  const dec = decisions(cwd, now).filter(inWindow);
+  const dec = decisions(cwd, asOf).filter(inWindow);
   const proofs = read(cwd, 'proofs').filter(inWindow);
   const events = read(cwd, 'events').filter(inWindow);
-  const all = contracts(cwd, now).filter(inWindow);
-  const open = openContracts(cwd, now).filter(inWindow);
-  const expired = expiredContracts(cwd, now).filter(inWindow);
+  const all = contracts(cwd, asOf).filter(inWindow);
+  const live = (c) => !isClosed(c);
+  const open = all.filter((c) => live(c) && contractAge(c, now) <= CONTRACT_TTL_MS);
+  const expired = all.filter((c) => live(c) && contractAge(c, now) > CONTRACT_TTL_MS);
   const phase = (c) => String(c.phase || '').toUpperCase();
   return {
     ledger: dir,

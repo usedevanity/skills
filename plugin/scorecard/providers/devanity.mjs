@@ -6,11 +6,14 @@ import { ProviderError } from './balance.mjs';
 const SOURCE = /^devanity:([a-z0-9._-]+)@(\d+)$/;
 const VERSION = 1;
 
+// What the agent says of its own work is a saying, whether or not it could be read.
+const CLAIMED = new Set(['proofs.verified-share']);
+
 const share = (part, whole, none) => (whole > 0 ? { value: Math.round((part / whole) * 1000) / 1000 } : { missing: none });
 
 // Every signal is version 1: a change in what one counts is a new version, and a new measure.
 const SIGNALS = {
-  'proofs.verified-share': (s) => ({ ...share(s.proofs.verified, s.proofs.verified + s.proofs.not_verified, 'no proof was recorded in the period'), origin: 'claimed' }),
+  'proofs.verified-share': (s) => share(s.proofs.verified, s.proofs.verified + s.proofs.not_verified, 'no proof was recorded in the period'),
   'proofs.false-ready': (s) => ({ value: s.proofs.false_ready }),
   'decisions.pending': (s) => ({ value: s.decisions.pending }),
   'attention.acts-per-change': (s) => {
@@ -33,7 +36,7 @@ export function observationsFromLedger(stats, state, { subject, period, window, 
     if (d.kind !== 'measure' || d.head.retired) continue;
     const m = SOURCE.exec(d.head.source ?? '');
     if (!m || !Object.hasOwn(SIGNALS, m[1])) continue;
-    const item = { measure: d.head.key };
+    const item = { measure: d.head.key, ...(CLAIMED.has(m[1]) ? { origin: 'claimed' } : {}) };
     if (Number(m[2]) !== VERSION) item.missing = `the ledger gives ${m[1]} at version ${VERSION}; ${d.head.key} is defined on version ${m[2]}`;
     else if (!held) item.missing = `the ledger keeps ${stats.window_days} days, and ${period} begins before them`;
     else Object.assign(item, SIGNALS[m[1]](stats));

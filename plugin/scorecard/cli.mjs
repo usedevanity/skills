@@ -159,7 +159,7 @@ function fromLedger(cwd, state, target, at) {
   if (!p) throw new UsageError(`${target.period} is no period`);
   if (p.start > at) throw new ProviderError(`${target.period} has not begun`);
   const until = Math.min(p.end.getTime() - 1, at.getTime());
-  const stats = LEDGER.stats(cwd, until, p.start.getTime());
+  const stats = LEDGER.stats(cwd, until, { since: p.start.getTime() });
   if (!stats) throw new ProviderError('no ledger here: the Devanity ledger lives in a git repository');
   const window = `${p.start.toISOString()}..${new Date(until).toISOString()}`;
   return observationsFromLedger(stats, state, { ...target, window, held: p.start.getTime() >= at.getTime() - stats.window_days * 864e5 });

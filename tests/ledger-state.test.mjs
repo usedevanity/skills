@@ -670,24 +670,24 @@ describe('attention ledger (A0.1, A0.2)', () => {
 });
 
 describe('stats over a window (FASE-D: the ledger as a provider)', () => {
-  test('stats(cwd, now, since) counts only the records written in [since, now]; without since, the 90 days before now', () => {
+  test('stats(cwd, now, { since }) counts only the records written in [since, now], folded as they stood at now', () => {
     const d = repo();
     const proof = (ts, status) => ledger.append(d, 'proofs', { ts, contract: ts, status });
     proof('2026-10-05T12:00:00.000Z', 'VERIFIED');
     proof('2026-11-10T12:00:00.000Z', 'NOT_VERIFIED: a probe failed');
     proof('2026-12-05T12:00:00.000Z', 'VERIFIED');
     const endOfNovember = Date.parse('2026-11-30T23:59:59.999Z');
-    assert.deepEqual(ledger.stats(d, endOfNovember, Date.parse('2026-11-01T00:00:00.000Z')).proofs, { verified: 0, not_verified: 1, false_ready: 0 });
-    assert.deepEqual(ledger.stats(d, endOfNovember).proofs, { verified: 1, not_verified: 1, false_ready: 0 }, 'a record written after now is not yet');
+    assert.deepEqual(ledger.stats(d, endOfNovember, { since: Date.parse('2026-11-01T00:00:00.000Z') }).proofs, { verified: 0, not_verified: 1, false_ready: 0 });
+    assert.deepEqual(ledger.stats(d, endOfNovember, {}).proofs, { verified: 1, not_verified: 1, false_ready: 0 }, 'in a window, a record written after now is not yet');
     assert.deepEqual(ledger.stats(d, Date.parse('2026-12-10T00:00:00.000Z')).proofs, { verified: 2, not_verified: 1, false_ready: 0 });
-    assert.deepEqual(ledger.stats(d, endOfNovember, Date.parse('2026-01-01T00:00:00.000Z')).proofs, { verified: 1, not_verified: 1, false_ready: 0 }, 'since never reaches past the 90 days the ledger keeps');
+    assert.deepEqual(ledger.stats(d, endOfNovember, { since: Date.parse('2026-01-01T00:00:00.000Z') }).proofs, { verified: 1, not_verified: 1, false_ready: 0 }, 'since never reaches past the 90 days the ledger keeps');
   });
 
   test('a past window reads the ledger as it stood: a record by id answered after now never rewrites the one inside the window', () => {
     const d = repo();
     ledger.append(d, 'decisions', { ts: '2026-11-05T10:00:00.000Z', id: 'G-1', status: 'pending' });
     ledger.append(d, 'contracts', { ts: '2026-11-06T10:00:00.000Z', id: 'C-1', phase: 'DONE' });
-    const november = [Date.parse('2026-11-30T23:59:59.999Z'), Date.parse('2026-11-01T00:00:00.000Z')];
+    const november = [Date.parse('2026-11-30T23:59:59.999Z'), { since: Date.parse('2026-11-01T00:00:00.000Z') }];
     const before = ledger.stats(d, ...november);
     ledger.append(d, 'decisions', { ts: '2026-12-03T10:00:00.000Z', id: 'G-1', status: 'decided', by: 'human' });
     ledger.append(d, 'contracts', { ts: '2026-12-04T10:00:00.000Z', id: 'C-1', phase: 'ABANDONED' });
@@ -696,5 +696,21 @@ describe('stats over a window (FASE-D: the ledger as a provider)', () => {
     assert.deepEqual(after.decisions, before.decisions);
     assert.deepEqual(after.contracts, before.contracts);
     assert.equal(after.contracts.done, 1);
+  });
+
+  test('a window holds only dated records; without a window, stats and the contract reads stay live, a record dated ahead of the clock included', () => {
+    const d = repo();
+    ledger.append(d, 'proofs', { ts: undefined, status: 'VERIFIED' });
+    const window = (m) => [Date.parse(`2026-${m}-28T00:00:00.000Z`), { since: Date.parse(`2026-${m}-01T00:00:00.000Z`) }];
+    assert.equal(ledger.stats(d, ...window('10')).proofs.verified, 0, 'an undated record belongs to no period');
+    assert.equal(ledger.stats(d).proofs.verified, 1);
+    const t = Date.now();
+    ledger.append(d, 'contracts', { ts: new Date(t - 3600e3).toISOString(), id: 'C-1', phase: 'EXECUTE' });
+    ledger.append(d, 'contracts', { ts: new Date(t + 300e3).toISOString(), id: 'C-1', phase: 'DONE' });
+    ledger.append(d, 'contracts', { ts: new Date(t - 30 * 3600e3).toISOString(), id: 'C-2', phase: 'EXECUTE' });
+    ledger.append(d, 'contracts', { ts: new Date(t + 60e3).toISOString(), id: 'C-2', phase: 'DONE' });
+    assert.equal(ledger.openContract(d), null);
+    assert.deepEqual(ledger.expiredContracts(d), []);
+    assert.deepEqual(ledger.stats(d).contracts, { open: 0, done: 2, abandoned: 0, expired: 0 });
   });
 });

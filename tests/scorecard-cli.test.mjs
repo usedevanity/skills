@@ -376,6 +376,7 @@ describe('the Devanity ledger as a provider, and the agent-governance pack', () 
     const cwd = governed();
     const old = json(cli(cwd, agent, ['import', 'devanity', '--subject', 'agents', '--period', '2026-07', '--json'], { now: at('2026-12-10T00:00:00.000Z') }));
     assert.ok(old.items.length > 0 && old.items.every((i) => /keeps 90 days/.test(i.missing)), JSON.stringify(old.items));
+    assert.equal(old.items.find((i) => i.measure === 'devanity.proofs.verified-share').origin, 'claimed', 'a proof is a saying even when it cannot be read');
     const early = cli(cwd, agent, ['import', 'devanity', '--subject', 'agents', '--period', '2027-01'], { now: at('2026-12-10T00:00:00.000Z') });
     assert.equal(early.code, 1);
     assert.match(early.stderr, /has not begun/);
