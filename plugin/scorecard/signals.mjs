@@ -22,12 +22,11 @@ function chart(instance, points, direction) {
   const head = { ...(instance ? { instance } : {}), values: points.length };
   if (points.length < MIN) return { ...head, signals: [], note: `fewer than ${MIN} values: no limits yet` };
   const xs = points.map((p) => p.value);
-  // Summed in units of the largest magnitude, each term at most 1 (2 for a range), so no sum of
-  // admitted values passes the largest double; only the limits themselves may.
+  // Summed in units of the largest magnitude, each term at most 1 (2 for a range), so the center
+  // never passes the largest double; a range of opposite extremes, and the limits, may.
   const scale = Math.max(...xs.map(Math.abs)) || 1;
   const center = (xs.reduce((a, x) => a + x / scale, 0) / xs.length) * scale;
   const mr = (xs.slice(1).reduce((a, x, i) => a + Math.abs(x / scale - xs[i] / scale), 0) / (xs.length - 1)) * scale;
-  const round = (x) => (Number.isFinite(x * 1e4) ? Math.round(x * 1e4) / 1e4 : x);
   const upper = center + 2.66 * mr;
   const lower = center - 2.66 * mr;
   if (![upper, lower].every(Number.isFinite)) return { ...head, signals: [], note: 'the values are too far apart to chart in double precision' };
@@ -43,5 +42,5 @@ function chart(instance, points, direction) {
     if (p.value - upper > tol || lower - p.value > tol) out.push(sig(p, 'beyond', p.value > upper ? 'above' : 'below'));
     if (run.length === RUN) out.push(sig(p, 'run', side));
   }
-  return { ...head, center: round(center), lower: round(lower), upper: round(upper), signals: out };
+  return { ...head, center, lower, upper, signals: out };
 }

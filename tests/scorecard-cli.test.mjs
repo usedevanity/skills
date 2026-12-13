@@ -462,6 +462,12 @@ describe('signals: a series read as a process (XmR, natural process limits)', ()
     assert.deepEqual(wide, { values: 6, signals: [], note: 'the values are too far apart to chart in double precision' });
   });
 
+  test('the chart reports the limits it judged by, unrounded', () => {
+    const [chart] = json(cli(charted([1e-5, 1e-5, 1e-5, 1e-5, 1e-5, 1e-5, 1e-5, 4e-5]), person, ['signals', 'balance', 'm.share', '--json']));
+    assert.equal(chart.center, [1e-5, 1e-5, 1e-5, 1e-5, 1e-5, 1e-5, 1e-5, 4e-5].reduce((a, x) => a + x / 4e-5, 0) / 8 * 4e-5);
+    assert.ok(chart.upper > 2e-5 && chart.signals.every((x) => x.value > chart.upper || x.value < chart.lower || x.rule === 'run'), JSON.stringify(chart));
+  });
+
   test('signals reads only a numeric measure', () => {
     const cwd = fresh();
     subject(cwd);
