@@ -706,10 +706,14 @@ describe('stats over a window (FASE-D: the ledger as a provider)', () => {
     const before = ledger.stats(d, ...november);
     ledger.append(d, 'decisions', { ts: undefined, id: 'G-1', status: 'decided', by: 'human' });
     ledger.append(d, 'contracts', { ts: 'later', id: 'C-1', phase: 'DONE' });
+    ledger.append(d, 'decisions', { ts: 0, id: 'G-1', status: 'decided', by: 'human' });
+    ledger.append(d, 'proofs', { ts: 'x 2026-11-20', status: 'VERIFIED' });
+    ledger.append(d, 'proofs', { ts: '2026-11-20', status: 'VERIFIED' });
     const after = ledger.stats(d, ...november);
     assert.equal(before.decisions.pending, 1);
     assert.deepEqual(after.decisions, before.decisions);
     assert.deepEqual(after.contracts, before.contracts);
+    assert.deepEqual(after.proofs, before.proofs, 'a time is the instant append writes, never what a lenient parser makes of text');
   });
 
   test('a window holds only dated records; without a window, stats and the contract reads stay live, a record dated ahead of the clock included', () => {

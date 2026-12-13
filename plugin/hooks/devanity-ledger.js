@@ -87,11 +87,18 @@ function read(cwd, kind) {
 }
 
 // Records of a kind folded by id: the latest record per id wins field by field.
+// When a record was written: the instant `append` stamps, and nothing a lenient parser makes of
+// other text (`Date.parse('x 2026-11-20')` is a date). NaN when it names none.
+function writtenAt(r) {
+  const t = typeof r.ts === 'string' ? Date.parse(r.ts) : NaN;
+  return Number.isNaN(t) || new Date(t).toISOString() !== r.ts ? NaN : t;
+}
+
 // Folded as it stood at `now`: a record written later, or one no clock places, never rewrites
 // what an earlier window read.
 function latestById(cwd, kind, now = Infinity) {
   const byId = new Map();
-  for (const r of read(cwd, kind)) if (r && r.id && (now === Infinity || Date.parse(r.ts) <= now)) byId.set(r.id, { ...(byId.get(r.id) || {}), ...r });
+  for (const r of read(cwd, kind)) if (r && r.id && (now === Infinity || writtenAt(r) <= now)) byId.set(r.id, { ...(byId.get(r.id) || {}), ...r });
   return [...byId.values()];
 }
 
@@ -289,7 +296,7 @@ function stats(cwd, now = Date.now(), window) {
   if (!dir) return null;
   const cutoff = Math.max(now - RETENTION_DAYS * 86400000, window?.since ?? -Infinity);
   const asOf = window ? now : Infinity;
-  const inWindow = window ? (r) => Date.parse(r.ts) >= cutoff && Date.parse(r.ts) <= now : (r) => !r.ts || Date.parse(r.ts) >= cutoff;
+  const inWindow = window ? (r) => writtenAt(r) >= cutoff && writtenAt(r) <= now : (r) => !r.ts || Date.parse(r.ts) >= cutoff;
   const count = (list, pred) => list.filter(pred).length;
   const dec = decisions(cwd, asOf).filter(inWindow);
   const proofs = read(cwd, 'proofs').filter(inWindow);

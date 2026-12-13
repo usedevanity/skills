@@ -13,7 +13,7 @@ const share = (part, whole, none) => (whole > 0 ? { value: Math.round((part / wh
 
 // Every signal is version 1: a change in what one counts is a new version, and a new measure.
 const SIGNALS = {
-  'proofs.verified-share': (s) => share(s.proofs.verified, s.proofs.verified + s.proofs.not_verified, 'no proof was recorded in the period'),
+  'proofs.verified-share': (s) => share(s.proofs.verified, s.proofs.verified + s.proofs.not_verified, 'no proof in the period was VERIFIED or NOT_VERIFIED'),
   'proofs.false-ready': (s) => ({ value: s.proofs.false_ready }),
   'decisions.pending': (s) => ({ value: s.decisions.pending }),
   'attention.acts-per-change': (s) => {
@@ -22,7 +22,7 @@ const SIGNALS = {
   },
   'attention.grants-repeated': (s) => ({ value: s.grants_repeated.length }),
   'judgment.recommendation-matched': (s) => share(s.recommendation.matched, s.recommendation.scored, 'no recommendation was scored in the period'),
-  'scope.coverage': (s) => (s.cost.scope_coverage === null ? { missing: 'no change declared a scope in the period' } : { value: s.cost.scope_coverage }),
+  'scope.coverage': (s) => (s.cost.scope_coverage === null ? { missing: 'no change in the period declared a scope that a changed file met or missed' } : { value: s.cost.scope_coverage }),
 };
 
 /**
