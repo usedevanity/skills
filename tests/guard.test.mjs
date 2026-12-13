@@ -1393,7 +1393,7 @@ describe('guard: a diff applied is a write on every path it names (PLAN item 2)'
       // verifier round 17: configuration the guard is not certain of (any case, include.path, --git-dir, HOME set any way, -C not
       // followed) before a subcommand that is not a builtin; a diff in a loop that rewrites its own file
       "git -c Alias.foo='apply p.diff' foo", 'git -c include.path=cfg foo', 'git --git-dir=x.git foo', 'read HOME <<< h; git foo',
-      'for HOME in h; do git foo; done', 'V=vendor; git -C "$V" foo', 'while git apply --reject self.diff; do :; done',
+      'for HOME in h; do git foo; done', 'HOME= HOME+=h git foo', 'V=vendor; git -C "$V" foo', 'while git apply --reject self.diff; do :; done',
       `! cat > q.diff <<'EOF' && git apply q.diff\n${diff('src/x.py')}EOF`,
       'git diff --output=p.diff HEAD -- billing; git apply p.diff', `cat > q.diff <<'EOF'\n${diff('src/x.py')}EOF\ngit apply q.diff`];
     for (const withCeiling of [false, true]) {

@@ -508,7 +508,7 @@ function shellCommands(src) {
 function commandAt(v) {
   let k = 0;
   for (;;) {
-    while (k < v.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(v[k])) k++;
+    while (k < v.length && /^[A-Za-z_][A-Za-z0-9_]*\+?=/.test(v[k])) k++;   // `X=v` and `X+=v` are assignments
     const name = base(v[k]);   // `/usr/bin/env bash` as `env bash`
     // `command -v x` names x; `command [-p] [--] x` and `builtin [--] x` run x
     if (name === 'command' && !/^-[vV]$/.test(v[k + 1] || '')) { k++; while (/^-p$/.test(v[k] || '')) k++; if (v[k] === '--') k++; continue; }
