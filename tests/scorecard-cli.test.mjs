@@ -444,6 +444,10 @@ describe('signals: a series read as a process (XmR, natural process limits)', ()
       const [chart] = json(cli(charted(Array(10).fill(v)), person, ['signals', 'balance', 'm.share', '--json']));
       assert.deepEqual(chart.signals, [], `${v} ×10`);
     }
+    const [huge] = json(cli(charted(Array(6).fill(1e308)), person, ['signals', 'balance', 'm.share', '--json']));
+    assert.deepEqual([huge.center, huge.signals], [1e308, []], 'a sum past the largest double is no reason to signal');
+    const [wide] = json(cli(charted([1e308, -1e308, 1e308, -1e308, 1e308, -1e308]), person, ['signals', 'balance', 'm.share', '--json']));
+    assert.deepEqual(wide, { values: 6, signals: [], note: 'the values are too far apart to chart in double precision' });
   });
 
   test('signals reads only a numeric measure', () => {

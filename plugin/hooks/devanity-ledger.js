@@ -290,7 +290,7 @@ function labelOf(options, text) {
 
 // The repository's numbers over the retention window. Read-only; null outside git. Given a
 // `window` ({ since }), they are those of [since, now] as the ledger stood at `now`: only dated
-// records, and none written after it, so a past period always reads the same.
+// records, and none dated after it. Areas are named by the map in the checkout, as live.
 function stats(cwd, now = Date.now(), window) {
   const dir = ledgerDir(cwd);
   if (!dir) return null;
