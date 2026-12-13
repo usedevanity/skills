@@ -127,7 +127,7 @@ Cada fatia entra com seu teste visto falhando antes e com o check do mapa verde.
 | D3 | T1: três scorecards de domínios diferentes (gestão de um sistema clínico, governança de agentes, um hospital publicado) só como dados | nenhum tipo novo no núcleo |
 | D4 | `packs/software-architecture.json` (topologia e arquitetura) e `providers/balance.mjs` | uma avaliação real do Balance vira observações julgadas pelo pacote |
 | D5 | o primeiro uso: o pacote aplicado ao próprio Balance, como propostas que o mantenedor aceita | — |
-| D6 | `providers/devanity.mjs` e `packs/agent-governance.json`: o ledger sobre o período, como estava no fim dele (`stats(cwd, now, { since })`; as áreas, pelo mapa do checkout), como observações; a prova do agente é `claimed`, o resto `extracted` | um ledger com registros dentro e fora do período, julgado pelo pacote |
+| D6 | `providers/devanity.mjs` e `packs/agent-governance.json`: os registros do ledger datados no período (`stats(cwd, now, { since })`; as áreas, pelo mapa do checkout), como observações; a prova do agente é `claimed`, o resto `extracted` | um ledger com registros dentro e fora do período, julgado pelo pacote |
 | D7 | `signals.mjs`: a série como processo (média ± 2,66 · amplitude móvel média, com 6 valores ou mais; sinal num ponto além dos limites ou no oitavo seguido de um lado do centro, lido melhor ou pior pela direção) | séries com e sem sinal |
 
 Controle estatístico é leitura, não critério: um limite natural sai dos próprios dados, e um critério que o usasse deixaria a série fixar a própria régua. O critério segue sendo o que uma pessoa fixou antes do período; o sinal diz quando o processo mudou, e a revisão decide o que fazer.
