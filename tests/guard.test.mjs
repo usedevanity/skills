@@ -1286,6 +1286,11 @@ describe('guard: a diff applied is a write on every path it names (PLAN item 2)'
     writeFileSync(join(d, 'self.diff'), diff('self.diff'));
     try { symlinkSync('/proc/self/cwd/p.diff', join(d, 'proc.diff')); } catch (e) { /* exists */ }
     writeFileSync(join(d, 'nul.diff'), '--- a/billing/x.py\0/../../src/x.py\n+++ b/billing/x.py\0/../../src/x.py\n@@ -1 +1 @@\n-a\n+b\n');
+    writeFileSync(join(d, 'sp2.diff'), '--- a/billing/x.py 2020-01-01 00:00:00.000000000 +0000\n+++ b/billing/x.py 2020-01-01 00:00:00.000000000 +0000\n'
+      + '@@ -1 +1 @@\n-a\n+b\n');
+    writeFileSync(join(d, 'dbl.diff'), `--- a/${d}/billing/x.py\n+++ b/${d}/billing/x.py\n@@ -1 +1 @@\n-a\n+b\n`.replace(/a\//, 'a//').replace(/b\//, 'b//'));
+    writeFileSync(join(d, 'dellnk.diff'), 'diff --git a/src/lnk b/src/lnk\ndeleted file mode 120000\n--- a/src/lnk\n+++ /dev/null\n@@ -1 +0,0 @@\n'
+      + '-../billing/x.py\n\\ No newline at end of file\n');
     writeFileSync(join(d, 'ctx.diff'), '*** billing/x.py\n--- billing/x.py\n***************\n*** 1 ****\n! a\n--- 1 ----\n! b\n');
   };
 
@@ -1303,7 +1308,8 @@ describe('guard: a diff applied is a write on every path it names (PLAN item 2)'
       'patch --read-only ignore billing/x.py < p.diff',
       'patch -x 1 billing/x.py < p.diff', 'patch --debug 1 billing/x.py < p.diff', 'patch -p1 < dd.diff',
       // verifier round 6: a file git apply writes itself
-      'git apply --build-fake-ancestor billing/idx src.diff',
+      'git apply --build-fake-ancestor billing/idx src.diff', 'git --bare -C billing apply ../inner.diff', 'git apply --unsafe-paths dbl.diff',
+      'git apply -R dellnk.diff',
       // verifier round 14: side files a read-only form still writes, runner long options with a separate value, git's dashed binary
       'patch --dry-run -o billing/x.py -p1 -i src.diff', 'git apply --stat --build-fake-ancestor=billing/idx src.diff',
       'env --unset FOO git apply p.diff', 'timeout --signal KILL 5 git apply p.diff', 'nice --adjustment 5 git apply p.diff',
@@ -1407,7 +1413,10 @@ describe('guard: a diff applied is a write on every path it names (PLAN item 2)'
       'X=GI; export "${X}T_DIR=x"; git apply src.diff', 'git apply proc.diff',
       // verifier round 20: a command word or git subcommand the shell builds, a name cut at a NUL
       'S=apply; git $S p.diff', 'git {apply,} p.diff', 'G=git; $G apply p.diff', '$(which git) apply p.diff', '/usr/bin/pat?h -p1 -i p.diff',
-      'git apply nul.diff', 'while git apply --reject self.diff; do :; done',
+      'git apply nul.diff',
+      // verifier round 21: a bare git (no work tree), a name past a space git may read as a timestamp, `//` git keeps with
+      // --unsafe-paths, a link a reversed diff creates
+      'git apply sp2.diff', 'while git apply --reject self.diff; do :; done',
       `! cat > q.diff <<'EOF' && git apply q.diff\n${diff('src/x.py')}EOF`,
       'git diff --output=p.diff HEAD -- billing; git apply p.diff', `cat > q.diff <<'EOF'\n${diff('src/x.py')}EOF\ngit apply q.diff`];
     for (const withCeiling of [false, true]) {
@@ -1494,6 +1503,30 @@ describe('guard: a diff applied is a write on every path it names (PLAN item 2)'
     mkdirSync(join(l, 'w', '.git'), { recursive: true }); writeFileSync(join(l, 'w', '.git', 'HEAD'), 'ref: refs/heads/main\n');
     symlinkSync('../src', join(l, 'w', 'l'));
     assertBlocked(await run(GUARD, { input: bash(l, `git -C w/l/.. apply ${join(l, 'p.diff')}`), cwd: l }), 'billing/x.py');
+    // verifier round 21: a .git git does not accept (HEAD alone), core.bare, a long line of applies inside the budget
+    const h = repo({ rules: { version: 1, paths: { 'src/billing/**': { tier: 'high-risk' } } } });
+    files(h);
+    mkdirSync(join(h, 'src', 'billing'), { recursive: true }); writeFileSync(join(h, 'src', 'billing', 'x.py'), 'a\n');
+    mkdirSync(join(h, 'src', '.git')); writeFileSync(join(h, 'src', '.git', 'HEAD'), 'ref: refs/heads/main\n');
+    writeFileSync(join(h, 'g.diff'), diff('src/billing/x.py'));
+    assertBlocked(await run(GUARD, { input: bash(join(h, 'src'), 'git apply ../g.diff'), cwd: join(h, 'src') }), 'src/billing/x.py');
+    const b = repo();
+    files(b);
+    spawnSync('git', ['config', 'core.bare', 'true'], { cwd: b });
+    // core.bare: no work tree, so git applies where it runs, as for a repository it refuses
+    const rb = await run(GUARD, { input: bash(join(b, 'billing'), 'git apply ../inner.diff'), cwd: join(b, 'billing') });
+    assert.equal(rb.code, 2, rb.stderr); assert.ok(rb.stderr.includes('billing/x.py'), rb.stderr);
+    const many = `${'git am a;'.repeat(14500)}git apply p.diff`;
+    const t = await run(GUARD, { input: bash(b, many), cwd: b });
+    assert.ok(t.ms < HOOK_BUDGET_MS, `${t.ms} ms`);
+    if (process.getuid && process.getuid() === 0) {   // a repository another user owns: git refuses it (dubious ownership)
+      const o = repo();
+      files(o);
+      spawnSync('chown', ['-R', 'nobody', join(o, '.git')]);
+      const ro = await run(GUARD, { input: bash(join(o, 'billing'), 'git apply ../inner.diff'), cwd: join(o, 'billing') });
+      spawnSync('chown', ['-R', String(process.getuid()), join(o, '.git')]);
+      assert.equal(ro.code, 2, ro.stderr); assert.ok(ro.stderr.includes('billing/x.py'), ro.stderr);
+    }
     const c = repo();
     files(c);
     writeFileSync(join(c, '.git', 'config'), `${readFileSync(join(c, '.git', 'config'), 'utf8')}[core] worktree = ${join(c, 'billing')}\n`);

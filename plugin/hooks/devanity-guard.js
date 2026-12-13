@@ -534,12 +534,14 @@ function diffNames(text, strip, prefix, strict = false) {
   const add = (raw, p) => {
     const name = unquote(raw.replace(/\r$/, ''));
     if (name === null) { ok = false; return; }
+    // an unquoted name with a blank and no TAB after it: git may read what follows the blank as a timestamp and drop it
+    if (!raw.startsWith('"') && !raw.includes('\t') && /\s/.test(name)) { ok = false; return; }
     if (name === '/dev/null') return;
     if (/[\x00-\x08\x0a-\x1f\x7f]/.test(name)) { ok = false; return; }   // git and patch cut a name at a NUL or control byte
     if (name.length > PATH_MAX) { ok = false; return; }   // longer than any path the system takes: never walked
     if (strict && /\s/.test(name)) { ok = false; return; }   // patch may cut a name at a blank
     found = true;
-    const parts = name.replace(/\/{2,}/g, '/').split('/');   // patch folds a run of slashes into one
+    const parts = (strict ? name.replace(/\/{2,}/g, '/') : name).split('/');   // patch folds a run of slashes into one; git does not
     const kept = (p === Infinity ? parts.slice(-1) : parts.slice(p)).join('/');
     if (!kept) { ok = false; return; }
     names.add(prefix ? `${prefix.replace(/\/+$/, '')}/${kept}` : kept);
@@ -562,7 +564,7 @@ function diffNames(text, strip, prefix, strict = false) {
         const t = body(lines[++j]); const h = t[0];
         // a link a diff creates (mode 120000) is a write where it points, as `ln -s` is judged: relative to the link's directory
         const to = t.slice(1);
-        if (link && current && h === '+' && to) names.add(path.posix.isAbsolute(to) ? to : path.posix.join(path.posix.dirname(current), to));
+        if (link && current && (h === '+' || h === '-') && to) names.add(path.posix.isAbsolute(to) ? to : path.posix.join(path.posix.dirname(current), to));
         if (h === '-') old--; else if (h === '+') neu--; else if (h !== '\\') { old--; neu--; }
       }
       continue;
@@ -571,11 +573,11 @@ function diffNames(text, strip, prefix, strict = false) {
     // patch also reads `Index:`, normal and context hunks and more: a line outside a hunk it is not certain of is not read
     if (strict && l && !KNOWN.test(l)) ok = false;
     let m;
-    if (/^(?:new file |new )?mode 120000$/.test(l)) link = true;
+    if (/^(?:new file |new |deleted file |old )?mode 120000$/.test(l)) link = true;   // a reversed diff creates a deleted link
     if (/^(?:--- |\+\+\+ |(?:rename|copy) (?:from|to) )/.test(l)) unnamed = false;
     if ((m = /^(?:---|\+\+\+) (.+)$/.exec(l))) {
       const k = add(m[1], strip);
-      if (k && l.startsWith('+')) current = prefix ? `${prefix.replace(/\/+$/, '')}/${k}` : k;
+      if (k && (l.startsWith('+') || !current)) current = prefix ? `${prefix.replace(/\/+$/, '')}/${k}` : k;   // a deleted file: its --- name
     }
     else if ((m = /^(?:rename|copy) (?:from|to) (.+)$/.exec(l))) { add(m[1], strip); add(m[1], Math.max(strip - 1, 0)); }   // git strips one less
     else if ((m = /^diff --git (.+)$/.exec(l))) {
@@ -595,17 +597,31 @@ function diffNames(text, strip, prefix, strict = false) {
 // As git finds it: over the real directory (a link in the path is followed, as git's chdir does), the nearest `.git` git
 // accepts: a directory holding HEAD, or a regular file that names its git directory. Any other `.git` (empty, a FIFO) git skips.
 function treeOf(dir) {
+  // a .git git accepts: a directory with HEAD, objects/ and refs/, or a regular file naming its git directory
   const accepts = (dot) => {
     let st;
     try { st = fs.statSync(dot); } catch (e) { return false; }
-    if (st.isDirectory()) return fs.existsSync(path.join(dot, 'HEAD'));
+    if (st.isDirectory()) return ['HEAD', 'objects', 'refs'].every((f) => fs.existsSync(path.join(dot, f)));
     if (!st.isFile() || st.size > 4096) return false;
     try { return /^gitdir:/.test(fs.readFileSync(dot, 'utf8')); } catch (e) { return false; }
   };
   let real = realish(path.isAbsolute(dir) ? dir : path.resolve(dir));
   try { real = fs.realpathSync(real); } catch (e) { /* a path not there yet: as named */ }
+  let dev = null;
+  try { dev = fs.statSync(real).dev; } catch (e) { /* not there yet */ }
   for (let d = real; ; d = path.dirname(d)) {
-    if (accepts(path.join(d, '.git'))) return d;
+    inBudget();
+    let here = null;
+    try { here = fs.statSync(d); } catch (e) { /* not there yet */ }
+    // git stops its search at a filesystem boundary
+    if (here && dev !== null && here.dev !== dev) return real;   // past it git finds no repository: it applies where it runs
+    if (here && dev === null) dev = here.dev;
+    const dot = path.join(d, '.git');
+    if (accepts(dot)) {
+      // a repository another user owns is refused by git (safe.directory)
+      try { if (process.getuid && fs.statSync(dot).uid !== process.getuid()) return real; } catch (e) { return real; }   // refused: as above
+      return d;
+    }
     if (path.dirname(d) === d) return real;
   }
 }
@@ -673,6 +689,7 @@ function lineFacts(cmds) {
   return f;
 }
 function diffText(cmds, k, src, dir, shell) {
+  inBudget();
   const c = cmds[k];
   const facts = lineFacts(cmds);
   // names the line redefines (PATH, a function, an alias) make no command a known reader
@@ -688,7 +705,7 @@ function diffText(cmds, k, src, dir, shell) {
     if (/^\/(?:proc|dev)\//.test(f) || throughProc(path.isAbsolute(f) ? f : `${base}${path.sep}${f}`)) return null;
     let written = null; let joined;   // computed once per file: a long chain is read in one pass
     // past the first writer, only the one heredoc writer of f may stand before the apply
-    if (firstWriter < until && facts.writers.filter((j) => j < until).length > 1) return null;
+    if (firstWriter < until && facts.writers.length > 1 && facts.writers[1] < until) return null;   // writers are in order: no scan
     for (let j = firstWriter; j < until; j++) {
       if (j % 1024 === 0) inBudget();
       const w = cmds[j];
@@ -774,6 +791,7 @@ function diffWrites(cmds, k, dir) {
   // eval runs its words as a new command line the guard does not read again: an apply among them is not followed
   if (tool === 'eval' && v.slice(c.at + 1).some((a) => /(?:^|\/)(?:git|patch)$/.test(a))) return [{ path: '<diff: applied through eval>', certain: false }];
   let tree = true;   // git: the names land in the working tree, unless it is placed elsewhere
+  let bare = false;   // git with no work tree (--bare, core.bare): the names land where it runs, as patch's do
   if (v.slice(0, c.at).some((a) => /^(?:-[CD]|--chdir)/.test(a))) dir = null;   // `env -C d`, `sudo -D d`: a directory not followed
   let inline = false;   // git configured inside the command (-c, --config-env): hooks, 3-way, defaults the guard does not follow
   let sub = null;
@@ -792,6 +810,7 @@ function diffWrites(cmds, k, dir) {
       else if (args[j] === '-c' || args[j] === '--config-env') { j++; inline = true; }
       else if (/^--config-env=|^-c./.test(args[j])) inline = true;
       else if (/^--(?:git-dir|work-tree|namespace)$/.test(args[j])) { j++; tree = false; }
+      else if (args[j] === '--bare') bare = true;   // no work tree: git applies from the directory it runs in
       else if (/^--(?:git-dir|work-tree)=/.test(args[j])) tree = false;
     }
     // a subcommand that is not a builtin may be an alias (git lets none shadow a builtin): it is unread whenever the guard is not
@@ -827,7 +846,8 @@ function diffWrites(cmds, k, dir) {
   }).join('\n');
   const threeWay = () => /threeway/i.test(config());
   // the repository's own config may place the work tree elsewhere (core.worktree): its names land where the guard does not follow
-  if (tool === 'git' && dir && /(?:^|\])\s*worktree\s*=/im.test(config())) tree = false;
+  if (tool === 'git' && dir && /(?:^|\])\s*worktree\s*=/im.test(config())) tree = false;   // core.worktree: placed elsewhere
+  if (tool === 'git' && dir && /(?:^|\])\s*bare\s*=\s*(?:true|yes|on|1)\b/im.test(config())) bare = true;
   if (tool === 'git' && (o.has('-3', '--3way') || (sub === 'am' && dir && threeWay()))) return [{ path: `<diff: git ${sub} three-way>`, certain: false }];
   // reading, never writing: a check, a dry run, git's statistics; --apply or any --no-* may turn the apply back on
   const undoes = (n) => n.startsWith('--no-') && ['check', 'stat', 'numstat', 'summary'].some((w) => w.startsWith(n.slice(5)));
@@ -840,7 +860,7 @@ function diffWrites(cmds, k, dir) {
     : { path: n, certain: false }));
   let sources = o.operands.length ? o.operands : ['-'];
   const extra = [];
-  let base = tool === 'git' ? (dir && tree ? treeOf(dir) : null) : dir;
+  let base = tool === 'git' ? (dir && bare ? dir : dir && tree ? treeOf(dir) : null) : dir;
   const p = o.last('-p', '--strip');
   const strip = p === undefined ? (tool === 'git' ? 1 : Infinity) : /^\d+$/.test(String(p)) ? Number(p) : null;
   if (tool === 'patch') {
