@@ -670,6 +670,16 @@ describe('attention ledger (A0.1, A0.2)', () => {
 });
 
 describe('stats over a window (FASE-D: the ledger as a provider)', () => {
+  test('a change closed in the window counts every act spent on it, also those before the window', () => {
+    const d = repo();
+    ledger.append(d, 'contracts', { ts: '2026-10-31T20:00:00.000Z', id: 'C-9', phase: 'FRAME' });
+    for (const h of ['21', '22', '23']) ledger.append(d, 'events', { ts: `2026-10-31T${h}:00:00.000Z`, kind: 'human_turn', act: 'allow', contract: 'C-9' });
+    ledger.append(d, 'contracts', { ts: '2026-11-01T02:00:00.000Z', id: 'C-9', phase: 'DONE' });
+    ledger.append(d, 'events', { ts: '2026-12-02T00:00:00.000Z', kind: 'human_turn', act: 'go', contract: 'C-9' });
+    const s = ledger.stats(d, Date.parse('2026-11-30T23:59:59.999Z'), { since: Date.parse('2026-11-01T00:00:00.000Z') });
+    assert.deepEqual(s.acts_per_change, { closed_changes: 1, decide: 0, accept: 0, allow: 3, go: 0 }, 'an act written after now is not yet');
+  });
+
   test('stats(cwd, now, { since }) counts only the records written in [since, now], folded as they stood at now', () => {
     const d = repo();
     const proof = (ts, status) => ledger.append(d, 'proofs', { ts, contract: ts, status });

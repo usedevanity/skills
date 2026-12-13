@@ -291,8 +291,8 @@ function labelOf(options, text) {
 
 // The repository's numbers over the retention window. Read-only; null outside git. Given a
 // `window` ({ since }), they are those of the records dated in [max(since, now − 90 days), now],
-// whenever written (the ledger is local and unsigned);
-// none undated or dated after it. Areas are named by the map in the checkout, as live.
+// whenever written (the ledger is local and unsigned), but for the acts on a change closed in it,
+// dated by now however early; none undated or dated after it. Areas are named by the map in the checkout, as live.
 function stats(cwd, now = Date.now(), window) {
   const dir = ledgerDir(cwd);
   if (!dir) return null;
@@ -337,10 +337,11 @@ function stats(cwd, now = Date.now(), window) {
       allow: count(dec, (d) => d.by === 'human' && d.status === 'decided' && isGrant(d) && !Array.isArray(d.paths)),
       go: count(dec, (d) => d.by === 'human' && d.status === 'decided' && Array.isArray(d.paths)),
     },
-    // The FASE-B §9 signals, from the typed turns (a record per id folds repeats away): acts per
-    // closed change, and the areas granted again and again (debt proposes `--standing` or an oracle).
-    acts_per_change: actsPerChange(events, all),
-    grants_repeated: grantsRepeated(cwd, events),
+    // The FASE-B §9 signals, from what was recorded one by one (a record per id folds repeats away):
+    // acts per closed change, from the typed turns, every act on a change closed in a window however
+    // early; and the areas granted again and again, from the grants (debt proposes `--standing` or an oracle).
+    acts_per_change: actsPerChange(window ? read(cwd, 'events').filter((r) => writtenAt(r) <= now) : events, all),
+    grants_repeated: grantsRepeated(cwd, read(cwd, 'decisions').filter(inWindow)),
     scope_untouched: scopeUntouched(proofs),
     attention: attention(events, open),
     recommendation: recommendation(dec),
@@ -402,12 +403,14 @@ function scopeUntouched(proofs) {
   const rows = [...last.values()];
   return { changes: rows.length, declared: rows.reduce((n, r) => n + r.declared, 0), untouched: rows.reduce((n, r) => n + (r.untouched || 0), 0) };
 }
-function grantsRepeated(cwd, events) {
+// Each grant a person's `allow` recorded, by the map area its glob falls in, else the glob: the
+// record, not the turn, since a typed path may be absolute or refused.
+function grantsRepeated(cwd, records) {
   const loaded = rulesMod.loadRules(rt.gitToplevel(cwd) || cwd);
   const counts = new Map();
-  for (const e of events) {
-    if (e.kind !== 'human_turn' || e.act !== 'allow' || typeof e.path !== 'string' || !e.path) continue;
-    const area = (!loaded.errors.length && loaded.present && rulesMod.ruleFor(loaded.rules, e.path).glob) || e.path;
+  for (const r of records) {
+    if (!r || r.by !== 'human' || r.status !== 'decided' || r.act !== 'grant' || Array.isArray(r.paths) || typeof r.path !== 'string' || !r.path) continue;
+    const area = (!loaded.errors.length && loaded.present && rulesMod.ruleFor(loaded.rules, r.path).glob) || r.path;
     counts.set(area, (counts.get(area) || 0) + 1);
   }
   return [...counts].filter(([, c]) => c >= 2).map(([area, count]) => ({ area, count })).sort((a, b) => b.count - a.count || a.area.localeCompare(b.area));

@@ -39,25 +39,25 @@
     {
       "key": "devanity.attention.acts-per-change",
       "title": "Acts per closed change",
-      "attribute": "The decide, accept, allow and go turns a person spent per change closed",
+      "attribute": "The decide, accept, allow and go turns a person spent per change closed, however early the turn",
       "method": "objective", "scale": "ratio", "unit": "acts", "direction": "down",
-      "formula": "(decide + accept + allow + go) / closed changes, over the changes closed in the period",
+      "formula": "(decide + accept + allow + go) / closed changes, over the changes closed in the period and every turn typed on them by its end",
       "source": "devanity:attention.acts-per-change@1"
     },
     {
       "key": "devanity.attention.grants-repeated",
       "title": "Permissions granted again",
-      "attribute": "The areas a person allowed twice or more: the map area a path falls in, else the path as typed",
+      "attribute": "The areas a person's allow granted twice or more: the map area a granted glob falls in, else the glob",
       "method": "objective", "scale": "ratio", "unit": "areas", "direction": "down",
-      "formula": "the areas with two or more allow turns in the period",
+      "formula": "the areas with two or more grants recorded in the period",
       "source": "devanity:attention.grants-repeated@1"
     },
     {
       "key": "devanity.decisions.pending",
       "title": "Pending decisions",
-      "attribute": "The decisions raised in the period that still wait on a person",
+      "attribute": "The decisions whose latest record in the period leaves them waiting on a person",
       "method": "objective", "scale": "ratio", "unit": "decisions", "direction": "down",
-      "formula": "the decisions recorded in the period whose status is pending",
+      "formula": "the decisions whose latest record by the period's end falls in the period and is pending",
       "source": "devanity:decisions.pending@1"
     },
     {

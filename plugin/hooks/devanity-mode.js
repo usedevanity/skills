@@ -508,8 +508,11 @@ function decide(toks, pathGlob, cwd, sessionId, opts = {}) {
   else if (known && known.standing === true) record.standing = false;   // never expires; only a typed `allow --standing` sets it
   // The answer as typed stays in `chosen`; `option` is the offered label it names, when it names
   // exactly one, so `stats` can score the recommendation against it (A0.2).
+  // Records fold field by field: an answer that names none clears an earlier answer's label, or that
+  // label would be scored for this one.
   const option = !rejected && known ? ledger.labelOf(known.options, chosen) : null;
   if (option) record.option = option;
+  else if (known && known.option) record.option = null;
   // Scope: the decision serves the open change (and lives as long as it is open), else it expires
   // after ledger.DECISION_TTL_MS; it never authorizes every later session.
   const change = ledger.openContract(cwd);
