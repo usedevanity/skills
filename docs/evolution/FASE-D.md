@@ -134,4 +134,4 @@ Controle estatístico é leitura, não critério: um limite natural sai dos pró
 
 Encerrado sem construir: uma superfície MCP. Duplicaria a CLI sem capacidade nova (um agente já a chama pelo shell, com `--json`), e uma segunda superfície é uma segunda autoridade a manter igual à primeira.
 
-Esperam fora desta fase: o ato digitado `/devanity accept`, que grava `by: human` por hook e depende da mudança dos hooks em curso (skills#99); e T3 a T7, que pedem dois ciclos de revisão de um scorecard real.
+Esperam fora desta fase: o ato digitado `/devanity accept`, que grava `by: human` por hook (PLAN, item 0); e T3 a T7, que pedem dois ciclos de revisão de um scorecard real.
