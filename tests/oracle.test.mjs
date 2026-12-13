@@ -831,6 +831,22 @@ describe('oracle: the Stop judges the diff a guard could not name (G-031)', () =
     assert.ok(calls < 40, `${calls} git spawns for ${named.length + 40} paths`);
   });
 
+  test('a path git cannot hash costs only itself the excuse of being what main holds', async () => {
+    const d = started();
+    const origin = fresh('origin'); git(origin, 'init', '-q', '--bare'); git(d, 'remote', 'add', 'origin', origin);
+    const wt = join(fresh('wt'), 'w');
+    git(d, 'worktree', 'add', '-q', '-b', 'merged', wt);
+    writeFileSync(join(wt, 'billing', 'eq.py'), 'merged\n'); git(wt, 'add', '-A');
+    git(wt, '-c', 'user.email=a@b', '-c', 'user.name=a', 'commit', '-qm', 'merged by a human');
+    git(wt, 'push', '-q', 'origin', 'merged:main');
+    writeFileSync(join(d, 'billing', 'eq.py'), 'merged\n');
+    git(d, 'config', 'filter.boom.clean', 'false'); git(d, 'config', 'filter.boom.required', 'true');
+    writeFileSync(join(d, '.git', 'info', 'attributes'), 'billing/*.boom filter=boom\n');
+    writeFileSync(join(d, 'billing', 'x.boom'), 'new\n');   // a required filter that fails: git cannot hash it
+    await stop(d);
+    assert.deepEqual(readLedger(d, 'events').filter((e) => e.kind === 'unpermitted_write').map((e) => e.paths), [['billing/x.boom']]);
+  });
+
   test('a write outside the approved ceiling stops the turn; inside it, nothing', async () => {
     const d = started();
     ledgerMod.append(d, 'contracts', { id: 'C-1', phase: 'EXECUTE', intent: 'x', scope: 'src/**', proof: 'true' }, 's1');

@@ -488,22 +488,24 @@ function sameAs(root, commit, rel) {
   return at.status === 0 && now.status === 0 && Boolean(at.stdout.trim()) && at.stdout.trim() === now.stdout.trim();
 }
 // The paths of `rels` that are the very files `commit` holds, asked in two spawns whatever their count.
-// A name the line protocols cannot carry (a line break, a leading quote git would unquote), or what is not
-// a file (a submodule, a link to a directory), whose one failure would fail the batch, is asked alone.
+// What is not a file (a directory, a submodule, a link to either, a dangling link) never is: git cannot
+// hash it. A name the line protocols cannot carry (a line break, a leading quote git would unquote) is
+// asked alone, and so is every path when the batch fails (a file that cannot be read, a required filter
+// that fails): one failure then costs only its own path its excuse.
 function sameAsMany(root, commit, rels) {
   const same = new Set();
   if (!commit || !rels.length) return same;
-  const isFile = (rel) => { try { return fs.statSync(path.join(root, rel)).isFile(); } catch (e) { return null; } };
-  const kind = new Map(rels.map((rel) => [rel, isFile(rel)]));
-  const odd = (rel) => /[\n\r]/.test(rel) || rel.startsWith('"') || kind.get(rel) === false;
-  for (const rel of rels.filter(odd)) if (sameAs(root, commit, rel)) same.add(rel);
-  const plain = rels.filter((rel) => !odd(rel) && kind.get(rel));   // gone: never what main holds
+  const files = rels.filter((rel) => { try { return fs.statSync(path.join(root, rel)).isFile(); } catch (e) { return false; } });
+  const odd = (rel) => /[\n\r]/.test(rel) || rel.startsWith('"');
+  const alone = (list) => { for (const rel of list) if (sameAs(root, commit, rel)) same.add(rel); };
+  alone(files.filter(odd));
+  const plain = files.filter((rel) => !odd(rel));
   if (!plain.length) return same;
   const at = git(root, ['cat-file', '--batch-check=%(objectname)'], { input: plain.map((rel) => `${commit}:${rel}\n`).join('') });
   const now = git(root, ['hash-object', '--stdin-paths'], { input: plain.join('\n') + '\n' });
-  if (at.status !== 0 || now.status !== 0) return same;
+  if (at.status !== 0 || now.status !== 0) { alone(plain); return same; }
   const a = at.stdout.split('\n'); const n = now.stdout.split('\n');
-  plain.forEach((rel, i) => { if (/^[0-9a-f]{40,64}$/.test(a[i] || '') && a[i] === n[i]) same.add(rel); });
+  plain.forEach((rel, k) => { if (/^[0-9a-f]{40,64}$/.test(a[k] || '') && a[k] === n[k]) same.add(rel); });
   return same;
 }
 
