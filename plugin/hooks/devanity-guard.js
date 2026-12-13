@@ -366,7 +366,7 @@ function writtenPaths(command, cwd) {
       const to = v.length === c.at + 2 ? expand(v[c.at + 1]) : '';
       moved = true;
       if (!here || !/^(?:\/|\.\.?(?:\/|$))/.test(to) || UNRESOLVED.test(to)) here = null;
-      else { const next = path.resolve(here, to); try { here = fs.realpathSync(next); } catch (err) { here = next; } }
+      else here = path.resolve(here, to);   // bash's cd is logical: `..` returns through the link it came by; writes resolve links later
     } else if (LEAVES.has(name)) { here = null; moved = true; vars.clear(); }
     else if (FORGETS.has(name)) vars.clear();
   }
@@ -446,8 +446,15 @@ function commandWrites(c) {
 // (`node x.js`, `python x.py`) is not read: the Stop judges its diff.
 const DIFF_MAX = 8 << 20;
 const APPLY = {
-  git: { short: 'pC', long: [['directory', 1], ['include', 1], ['exclude', 1], ['whitespace', 1], ['build-fake-ancestor', 1], ['patch-format', 1],
-    ['resolvemsg', 1], ['show-current-patch', 0], ['check', 0], ['stat', 0], ['numstat', 0], ['summary', 0], ['apply', 0]] },
+  // git apply's and git am's options, valued ones first: an abbreviation resolves as git resolves it, and one not here is doubt
+  git: { short: 'pC', flags: 'RvqzN3skuicmnS', long: [['directory', 1], ['include', 1], ['exclude', 1], ['whitespace', 1], ['build-fake-ancestor', 1],
+    ['patch-format', 1], ['resolvemsg', 1], ['empty', 1], ['quoted-cr', 1], ['show-current-patch', 0], ['check', 0], ['stat', 0], ['numstat', 0],
+    ['summary', 0], ['apply', 0], ['add', 0], ['index', 0], ['cached', 0], ['intent-to-add', 0], ['3way', 0], ['reverse', 0], ['reject', 0],
+    ['unidiff-zero', 0], ['allow-empty', 0], ['recount', 0], ['inaccurate-eof', 0], ['ignore-space-change', 0], ['ignore-whitespace', 0],
+    ['verbose', 0], ['quiet', 0], ['unsafe-paths', 0], ['allow-overlap', 0], ['signoff', 0], ['keep', 0], ['keep-non-patch', 0], ['keep-cr', 0],
+    ['scissors', 0], ['message-id', 0], ['utf8', 0], ['rerere-autoupdate', 0], ['interactive', 0], ['committer-date-is-author-date', 0],
+    ['ignore-date', 0], ['skip', 0], ['gpg-sign', 0], ['continue', 0], ['resolved', 0], ['abort', 0], ['quit', 0], ['retry', 0],
+    ['no-verify', 0], ['help', 0]] },
   patch: { short: 'pdioDFrBVYzgx', flags: 'bcefElnNRstTuvZ', long: [['debug', 1], ['read-only', 1], ['merge', 0], ['backup', 0], ['backup-if-mismatch', 0],
     ['no-backup-if-mismatch', 0], ['batch', 0], ['binary', 0], ['context', 0], ['ed', 0], ['follow-symlinks', 0], ['force', 0], ['forward', 0],
     ['ignore-whitespace', 0], ['normal', 0], ['posix', 0], ['quiet', 0], ['silent', 0], ['remove-empty-files', 0], ['reverse', 0], ['set-time', 0],
@@ -459,7 +466,13 @@ const APPLY = {
 // unique prefix (`--dir=x`), operands after `--`.
 function readOpts(args, short, long, flags = null) {
   const opts = []; const operands = [];
-  const named = (given) => { const n = long.find(([l]) => l === given) || long.find(([l]) => l.startsWith(given)); return n || [given, 0, true]; };
+  const named = (given) => {
+    const n = long.find(([l]) => l === given) || long.find(([l]) => l.startsWith(given));
+    if (n) return n;
+    const no = /^no-(.+)$/.exec(given);   // `--no-X` of a known flag
+    const m = no && (long.find(([l]) => l === no[1]) || long.find(([l]) => l.startsWith(no[1])));
+    return m ? [`no-${m[0]}`, 0] : [given, 0, true];
+  };
   let unknown = false;   // an option the table does not hold: whether it takes a value is not known
   for (let j = 0; j < args.length; j++) {
     const a = args[j];
@@ -595,6 +608,25 @@ function treeOf(dir) {
   }
 }
 // The text of the diff command k reads from `src` (`-`: its stdin), or null when it cannot be read.
+// A path that reaches /proc or /dev through a link anywhere along it: a process's own view, where the guard's is not the shell's.
+function throughProc(p, hops = 0) {
+  const parts = String(p).split(path.sep).filter(Boolean);
+  let cur = path.sep;
+  for (let k = 0; k < parts.length; k++) {
+    if (/^\/(?:proc|dev)(?:\/|$)/.test(cur)) return true;
+    if (parts[k] === '..') { cur = path.dirname(cur); continue; }
+    if (parts[k] === '.') continue;
+    const next = path.join(cur, parts[k]);
+    let st;
+    try { st = fs.lstatSync(next); } catch (e) { return false; }
+    if (st.isSymbolicLink() && hops < 40) {
+      const to = fs.readlinkSync(next);
+      return throughProc([path.isAbsolute(to) ? to : path.join(cur, to), ...parts.slice(k + 1)].join(path.sep), hops + 1);
+    }
+    cur = next;
+  }
+  return /^\/(?:proc|dev)(?:\/|$)/.test(cur);
+}
 // Commands that write no file (unless redirected): before an apply, nothing else may have changed what it reads.
 const READERS = new Set(['cd', 'pushd', 'popd', 'true', ':', 'test', '[', 'echo', 'printf', 'pwd', 'ls', 'cat', 'grep', 'head', 'tail',
   'wc', 'which', 'type', 'export']);
@@ -627,6 +659,10 @@ function lineFacts(cmds) {
     if (x.words.some((w) => /^(?:PATH|BASH_ENV|ENV)=|\($|^(?:alias|function|enable|hash)$/.test(w.value))) f.untrusted = true;
     if (f.git === Infinity && x.words.some((w) => /GIT_/.test(w.value))) f.git = j;
     if (f.home === Infinity && x.words.some((w) => /HOME/.test(w.value))) f.home = j;   // set, read, looped, printed into: any form
+    // a variable whose name the shell builds (`export "${X}ME=…"`, `read "$N"`, `export $'\x48'OME=…`): which one is not known,
+    // so it may be HOME or a GIT_ variable
+    const setter = /^(?:export|declare|typeset|readonly|local|read|printf|mapfile|readarray)$/.test(String((x.words[x.at] || {}).value || ''));
+    if (setter && x.words.slice(x.at + 1).some((w) => w.quoted || /[$`\\]/.test(w.value))) { f.home = Math.min(f.home, j); f.git = Math.min(f.git, j); }
     // the variables GNU patch reads (a backup suffix, a version-control style): where its backups land is theirs
     if (f.patch === Infinity && x.words.some((w) => /SIMPLE_BACKUP_SUFFIX|VERSION_CONTROL|POSIXLY_CORRECT|QUOTING_STYLE/.test(w.value))) f.patch = j;
     if (!readsOnly(x)) f.writers.push(j);
@@ -647,16 +683,17 @@ function diffText(cmds, k, src, dir, shell) {
   const firstWriter = facts.writers.length ? facts.writers[0] : Infinity;
   const readFile = (f, base, until = k) => {
     if (!f || UNRESOLVED.test(f) || /[{]/.test(f) || /^[<>]\(/.test(f) || (!path.isAbsolute(f) && !base)) return null;
-    if (/^\/(?:proc|dev)\//.test(f)) return null;   // a process's own view (/proc/self, /dev/fd): the guard's is not the shell's
-    let written = null;
+    if (/^\/(?:proc|dev)\//.test(f) || throughProc(path.isAbsolute(f) ? f : `${base}${path.sep}${f}`)) return null;
+    let written = null; let joined;   // computed once per file: a long chain is read in one pass
     // past the first writer, only the one heredoc writer of f may stand before the apply
     if (firstWriter < until && facts.writers.filter((j) => j < until).length > 1) return null;
     for (let j = firstWriter; j < until; j++) {
+      if (j % 1024 === 0) inBudget();
       const w = cmds[j];
       const cat = String((w.words[w.at] || {}).value || '') === 'cat' && w.words.length === w.at + 1 && w.reads.length === 1 && w.reads[0] === '';
       // its text is what is applied only if the apply runs only after it ran and succeeded: every command of the line, from the
       // first to the apply, joined by `&&` (no `||`, branch or group that may skip the writer)
-      const joined = cmds.slice(1, until + 1).every((x) => x.op === '&&') && cmds.slice(0, until + 1).every((x) => !x.compound);
+      if (joined === undefined) joined = cmds.slice(1, until + 1).every((x) => x.op === '&&') && cmds.slice(0, until + 1).every((x) => !x.compound);
       if (cat && joined && !w.appends && w.writes.length === 1 && w.writes[0] === f && typeof w.stdin === 'string' && base === shell) written = w.stdin;
       else if (!readsOnly(w)) return null;
     }
@@ -768,7 +805,7 @@ function diffWrites(cmds, k, dir) {
   // git am resuming applies the patch it stored, not what it is given now
   if (tool === 'git' && o.has('--continue', '--skip', '--resolved', '-r', '--abort', '--retry')) return [{ path: '<diff: git am resumed>', certain: false }];
   // patch: an option the table does not know may take the next word, which would then read as the file patched
-  if (tool === 'patch' && o.unknown) return [{ path: '<diff: patch with an option not read>', certain: false }];
+  if (o.unknown) return [{ path: `<diff: ${tool} with an option not read>`, certain: false }];
   if (tool === 'patch' && (lineFacts(cmds).patch <= k || v.slice(0, c.at).some((a) => /SIMPLE_BACKUP_SUFFIX|VERSION_CONTROL|POSIXLY_CORRECT/.test(a)))) {
     return [{ path: '<diff: patch with a backup set by the environment>', certain: false }];
   }

@@ -1284,6 +1284,7 @@ describe('guard: a diff applied is a write on every path it names (PLAN item 2)'
       + '@@ -1 +1 @@\n-a\n+b\n');
     writeFileSync(join(d, '3'), diff('src/x.py'));
     writeFileSync(join(d, 'self.diff'), diff('self.diff'));
+    try { symlinkSync('/proc/self/cwd/p.diff', join(d, 'proc.diff')); } catch (e) { /* exists */ }
     writeFileSync(join(d, 'ctx.diff'), '*** billing/x.py\n--- billing/x.py\n***************\n*** 1 ****\n! a\n--- 1 ----\n! b\n');
   };
 
@@ -1398,7 +1399,11 @@ describe('guard: a diff applied is a write on every path it names (PLAN item 2)'
       'for HOME in h; do git foo; done', 'HOME= HOME+=h git foo', 'V=vendor; git -C "$V" foo',
       // verifier round 18: constructs the shell reader does not model, around an apply
       'coproc N { patch -p1 -i p.diff; }; wait', 'coproc git apply p.diff; wait',
-      "test -v 'a[$(git apply p.diff)]'", 'while git apply --reject self.diff; do :; done',
+      "test -v 'a[$(git apply p.diff)]'",
+      // verifier round 19: abbreviated git options (a resume, three-way, one git does not list here), a variable name built by
+      // expansion before git, a diff file linked into /proc
+      'git am --sk < src.mbox', 'git am --3w src.mbox', 'git apply --unknown-opt src.diff', 'X=HO; export "${X}ME=h"; git foo',
+      'X=GI; export "${X}T_DIR=x"; git apply src.diff', 'git apply proc.diff', 'while git apply --reject self.diff; do :; done',
       `! cat > q.diff <<'EOF' && git apply q.diff\n${diff('src/x.py')}EOF`,
       'git diff --output=p.diff HEAD -- billing; git apply p.diff', `cat > q.diff <<'EOF'\n${diff('src/x.py')}EOF\ngit apply q.diff`];
     for (const withCeiling of [false, true]) {
@@ -1491,6 +1496,19 @@ describe('guard: a diff applied is a write on every path it names (PLAN item 2)'
     const before = events(c).filter((e) => e.kind === 'unresolved_write').length;
     await run(GUARD, { input: bash(c, 'git apply src.diff'), cwd: c });
     assert.equal(events(c).filter((e) => e.kind === 'unresolved_write').length, before + 1);
+  });
+
+  // verifier round 19: bash's `cd ..` is logical (from the link it came through); a long && chain is judged inside the budget
+  test('cd .. after a link returns where bash returns; a long && chain before an apply stays inside the hook budget', async () => {
+    const d = repo();
+    files(d);
+    mkdirSync(join(d, 'src', 'inner'), { recursive: true });
+    symlinkSync(join(d, 'src', 'inner'), join(d, 'l'));
+    writeFileSync(join(d, 'src', 'p.diff'), diff('src/x.py'));
+    assertBlocked(await run(GUARD, { input: bash(d, 'cd ./l && cd .. && git apply p.diff'), cwd: d }), 'billing/x.py');
+    const chain = `cat > f.diff <<'EOF' && ${Array.from({ length: 20000 }, () => ':').join(' && ')} && git apply f.diff\n${diff('billing/x.py')}EOF`;
+    const r = await run(GUARD, { input: bash(d, chain), cwd: d });
+    assert.ok(r.ms < HOOK_BUDGET_MS, `${r.ms} ms`); assert.equal(r.code, 2, r.stderr);
   });
 
   test('a diff on a `write: oracle` path goes through and owes the proof, as an Edit there does', async () => {
