@@ -39,15 +39,15 @@
     {
       "key": "devanity.attention.acts-per-change",
       "title": "Acts per closed change",
-      "attribute": "The decide, accept, allow and go turns a person spent per change closed, however early the turn",
+      "attribute": "The decide, accept, allow and go turns a person spent per change closed, however early the turn; an id closed and declared again is a new change",
       "method": "objective", "scale": "ratio", "unit": "acts", "direction": "down",
-      "formula": "(decide + accept + allow + go) / closed changes, over the changes closed in the period and every turn typed on them by its end",
+      "formula": "(decide + accept + allow + go) / closed changes, over the changes closed in the period and the turns typed on each between its opening and its closing",
       "source": "devanity:attention.acts-per-change@1"
     },
     {
       "key": "devanity.attention.grants-repeated",
       "title": "Permissions granted again",
-      "attribute": "The areas a person's allow granted twice or more: the map area a granted glob falls in, else the glob",
+      "attribute": "The areas a person granted twice or more, by `allow` or by a `decide` with a path under an id nobody asked: the map area a granted glob falls in, else the glob",
       "method": "objective", "scale": "ratio", "unit": "areas", "direction": "down",
       "formula": "the areas with two or more grants recorded in the period",
       "source": "devanity:attention.grants-repeated@1"
