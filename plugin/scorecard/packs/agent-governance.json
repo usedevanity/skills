@@ -39,9 +39,9 @@
     {
       "key": "devanity.attention.acts-per-change",
       "title": "Acts per closed change",
-      "attribute": "The decide, accept, allow and go turns a person spent per change closed, however early the turn; each closing of an id ends one change, and the next record of it opens another",
+      "attribute": "The decide, accept, allow and go turns a person spent per change closed, however early the turn; a closing ends one change, and the next record of its id opens another; a closing repeated with nothing between ends nothing",
       "method": "objective", "scale": "ratio", "unit": "acts", "direction": "down",
-      "formula": "(decide + accept + allow + go) / closed changes, over the closings dated in the period and the turns on each change's id typed after its previous closing and by this one",
+      "formula": "(decide + accept + allow + go) / closed changes, over the closings dated in the period that end a change and the turns on each change's id typed after its previous closing and by this one",
       "source": "devanity:attention.acts-per-change@1"
     },
     {
@@ -71,9 +71,9 @@
     {
       "key": "devanity.scope.coverage",
       "title": "Scope coverage",
-      "attribute": "The share of changed paths inside the scope their change declared",
+      "attribute": "The share of changed paths inside the scope declared, as the latest proof per change id records it: an id declared again keeps its latest proof, and proofs naming no change count as one",
       "method": "objective", "scale": "ratio", "unit": "share", "direction": "up",
-      "formula": "in scope / changed, over the latest proof of each change that declared a scope",
+      "formula": "in scope / changed, over the latest proof recorded in the period per change id, where that proof's change declared a scope",
       "source": "devanity:scope.coverage@1"
     }
   ],

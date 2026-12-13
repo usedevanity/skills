@@ -397,7 +397,8 @@ function actsPerChange(events, all) {
   return out;
 }
 // In a window, a change is an opening: the records of an id from its first, or from the first after a
-// closing, to its next closing. Each closing dated in [from, to] is one change closed, and its acts are
+// closing, to its next closing. Each closing dated in [from, to] that ends one is a change closed (a
+// closing repeated with nothing between ends nothing), and its acts are
 // the turns on its id dated in that opening, however early; an opening still open counts nothing.
 function actsPerOpening(cwd, from, to) {
   const byTime = (list) => list.map((r) => [writtenAt(r), r]).filter(([t, r]) => r && t <= to).sort((a, b) => a[0] - b[0]);
