@@ -684,6 +684,26 @@ describe('stats over a window (FASE-D: the ledger as a provider)', () => {
     assert.deepEqual(month('2026-12-01T00:00:00.000Z', '2026-12-31T23:59:59.999Z'), { closed_changes: 1, decide: 1, accept: 0, allow: 0, go: 0 });
   });
 
+  test('each closing in the window is a change: an id closed twice counts twice, one declared again after closing still counts', () => {
+    const d = repo();
+    const at = (day, h) => `2026-11-${day}T${h}:00:00.000Z`;
+    const phase = (ts, id, p) => ledger.append(d, 'contracts', { ts, id, phase: p });
+    const turn = (ts, id, act) => ledger.append(d, 'events', { ts, kind: 'human_turn', act, contract: id });
+    phase(at('02', '08'), 'C-1', 'FRAME');
+    for (const h of ['09', '10', '11']) turn(at('02', h), 'C-1', 'allow');
+    phase(at('04', '08'), 'C-1', 'DONE');
+    phase(at('10', '08'), 'C-1', 'FRAME');
+    turn(at('10', '09'), 'C-1', 'decide');
+    phase(at('12', '08'), 'C-1', 'DONE');
+    phase(at('05', '08'), 'C-2', 'FRAME');
+    turn(at('05', '09'), 'C-2', 'go');
+    phase(at('06', '08'), 'C-2', 'ABANDONED');
+    phase(at('29', '08'), 'C-2', 'FRAME');
+    turn(at('29', '09'), 'C-2', 'allow');
+    const s = ledger.stats(d, Date.parse('2026-11-30T23:59:59.999Z'), { since: Date.parse('2026-11-01T00:00:00.000Z') });
+    assert.deepEqual(s.acts_per_change, { closed_changes: 3, decide: 1, accept: 0, allow: 3, go: 1 }, 'the open C-2 counts nothing yet');
+  });
+
   test('a change closed in the window counts every act spent on it, also those before the window', () => {
     const d = repo();
     ledger.append(d, 'contracts', { ts: '2026-10-31T20:00:00.000Z', id: 'C-9', phase: 'FRAME' });

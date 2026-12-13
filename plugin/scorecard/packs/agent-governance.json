@@ -39,15 +39,15 @@
     {
       "key": "devanity.attention.acts-per-change",
       "title": "Acts per closed change",
-      "attribute": "The decide, accept, allow and go turns a person spent per change closed, however early the turn; an id closed and declared again is a new change",
+      "attribute": "The decide, accept, allow and go turns a person spent per change closed, however early the turn; each closing of an id ends one change, and the next record of it opens another",
       "method": "objective", "scale": "ratio", "unit": "acts", "direction": "down",
-      "formula": "(decide + accept + allow + go) / closed changes, over the changes closed in the period and the turns typed on each between its opening and its closing",
+      "formula": "(decide + accept + allow + go) / closed changes, over the closings dated in the period and the turns on each change's id typed after its previous closing and by this one",
       "source": "devanity:attention.acts-per-change@1"
     },
     {
       "key": "devanity.attention.grants-repeated",
       "title": "Permissions granted again",
-      "attribute": "The areas a person granted twice or more, by `allow` or by a `decide` with a path under an id nobody asked: the map area a granted glob falls in, else the glob",
+      "attribute": "The areas a person granted twice or more, by `allow` or by a `decide` with a path under an id the ledger does not hold: the map area a granted glob falls in, else the glob",
       "method": "objective", "scale": "ratio", "unit": "areas", "direction": "down",
       "formula": "the areas with two or more grants recorded in the period",
       "source": "devanity:attention.grants-repeated@1"
@@ -55,7 +55,7 @@
     {
       "key": "devanity.decisions.pending",
       "title": "Pending decisions",
-      "attribute": "The decisions whose latest record in the period leaves them waiting on a person",
+      "attribute": "The decisions whose latest record in the period still reads pending, a guard's request a later grant answered included",
       "method": "objective", "scale": "ratio", "unit": "decisions", "direction": "down",
       "formula": "the decisions whose latest record by the period's end falls in the period and is pending",
       "source": "devanity:decisions.pending@1"

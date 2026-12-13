@@ -292,7 +292,7 @@ function labelOf(options, text) {
 // The repository's numbers over the retention window. Read-only; null outside git. Given a
 // `window` ({ since }), they are those of the records dated in [max(since, now − 90 days), now],
 // whenever written (the ledger is local and unsigned), but for the acts on a change closed in it,
-// which are those of its opening however early; none undated or dated after it. Areas are named by the map in the checkout, as live.
+// which are those of its opening however early (`actsPerOpening`); none undated or dated after it. Areas are named by the map in the checkout, as live.
 function stats(cwd, now = Date.now(), window) {
   const dir = ledgerDir(cwd);
   if (!dir) return null;
@@ -340,7 +340,7 @@ function stats(cwd, now = Date.now(), window) {
     // The FASE-B §9 signals, from what was recorded one by one (a record per id folds repeats away):
     // acts per closed change, from the typed turns, every act on a change closed in a window however
     // early; and the areas granted again and again, from the grants (debt proposes `--standing` or an oracle).
-    acts_per_change: window ? actsPerOpening(cwd, all) : actsPerChange(events, all),
+    acts_per_change: window ? actsPerOpening(cwd, cutoff, now) : actsPerChange(events, all),
     grants_repeated: grantsRepeated(cwd, read(cwd, 'decisions').filter(inWindow)),
     scope_untouched: scopeUntouched(proofs),
     attention: attention(events, open),
@@ -396,17 +396,28 @@ function actsPerChange(events, all) {
   for (const e of events) if (e.kind === 'human_turn' && closed.has(e.contract) && Object.prototype.hasOwnProperty.call(out, e.act) && e.act !== 'closed_changes') out[e.act]++;
   return out;
 }
-// In a window, a change is an opening: an id closed and declared again is a new change (as
-// `inForce` reads it), so its acts are the turns dated after the id's previous closing, up to its closing.
-function actsPerOpening(cwd, all) {
-  const closed = all.filter((c) => isClosed(c));
-  const span = new Map(closed.map((c) => [c.id, { from: -Infinity, to: writtenAt(c) }]));
-  for (const r of read(cwd, 'contracts')) {
-    const s = r && span.get(r.id);
-    if (s && isClosed(r) && writtenAt(r) < s.to) s.from = Math.max(s.from, writtenAt(r));
+// In a window, a change is an opening: the records of an id from its first, or from the first after a
+// closing, to its next closing. Each closing dated in [from, to] is one change closed, and its acts are
+// the turns on its id dated in that opening, however early; an opening still open counts nothing.
+function actsPerOpening(cwd, from, to) {
+  const byTime = (list) => list.map((r) => [writtenAt(r), r]).filter(([t, r]) => r && t <= to).sort((a, b) => a[0] - b[0]);
+  const spans = new Map();
+  const state = new Map();
+  for (const [t, r] of byTime(read(cwd, 'contracts'))) {
+    const st = state.get(r.id) || { last: -Infinity, open: false };
+    if (!isClosed(r)) st.open = true;
+    else if (st.open) {
+      if (t >= from) (spans.get(r.id) || spans.set(r.id, []).get(r.id)).push([st.last, t]);
+      st.last = t; st.open = false;
+    }
+    state.set(r.id, st);
   }
-  const turns = read(cwd, 'events').filter((e) => { const s = span.get(e.contract); return s && writtenAt(e) > s.from && writtenAt(e) <= s.to; });
-  return actsPerChange(turns, closed);
+  const out = { closed_changes: [...spans.values()].reduce((n, l) => n + l.length, 0), decide: 0, accept: 0, allow: 0, go: 0 };
+  for (const [t, e] of byTime(read(cwd, 'events'))) {
+    if (e.kind !== 'human_turn' || !['decide', 'accept', 'allow', 'go'].includes(e.act)) continue;
+    if ((spans.get(e.contract) || []).some(([a, b]) => t > a && t <= b)) out[e.act]++;
+  }
+  return out;
 }
 // Over the latest proof per change that declared a scope: globs declared, and those no changed path met.
 function scopeUntouched(proofs) {
@@ -415,7 +426,7 @@ function scopeUntouched(proofs) {
   const rows = [...last.values()];
   return { changes: rows.length, declared: rows.reduce((n, r) => n + r.declared, 0), untouched: rows.reduce((n, r) => n + (r.untouched || 0), 0) };
 }
-// Each grant a person recorded (`allow`, or `decide --path` under an id nobody asked), by the map
+// Each grant a person recorded (`allow`, or `decide --path` under an id the ledger does not hold), by the map
 // area its glob falls in, else the glob: the record, not the turn, since a typed path may be absolute or refused.
 function grantsRepeated(cwd, records) {
   const loaded = rulesMod.loadRules(rt.gitToplevel(cwd) || cwd);
