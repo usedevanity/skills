@@ -1385,6 +1385,10 @@ describe('guard: a diff applied is a write on every path it names (PLAN item 2)'
       "env -vS 'git apply p.diff'", "env --split-s='git apply p.diff'", 'env -iu X git apply p.diff', 'timeout --sig KILL 5 git apply p.diff',
       'nice --adj 5 git apply p.diff', "env -S 'git\\_apply\\_p.diff'", `env -S "sh -c 'git apply p.diff'"`,
       `cat 1<>q.diff <<'EOF' && git apply q.diff\n${diff('src/x.py')}EOF`, 'exec 3<p.diff; git apply <src.diff 0>&3',
+      // verifier round 16: a redirect on another descriptor is not stdin, a loop rewrites the file between runs, a path the guard
+      // would open in its own process, an alias env -S expands
+      '{ git apply 3<src.diff; } < p.diff', '(git apply 3<src.diff) < p.diff', 'while git apply q.diff; do cp p.diff q.diff; done',
+      'cd ./src && git -C .. apply < /proc/self/cwd/q.diff', "X=apply env -S 'git ${X} p.diff'",
       `! cat > q.diff <<'EOF' && git apply q.diff\n${diff('src/x.py')}EOF`,
       'git diff --output=p.diff HEAD -- billing; git apply p.diff', `cat > q.diff <<'EOF'\n${diff('src/x.py')}EOF\ngit apply q.diff`];
     for (const withCeiling of [false, true]) {
@@ -1440,6 +1444,18 @@ describe('guard: a diff applied is a write on every path it names (PLAN item 2)'
     const before = events(d).filter((e) => e.kind === 'unresolved_write').length;
     await run(GUARD, { input: bash(d, 'git apply src.diff'), cwd: d });
     assert.equal(events(d).filter((e) => e.kind === 'unresolved_write').length, before + 1);
+  });
+
+  // verifier round 16: an alias the repository's own config defines; a redirect on another descriptor writes nothing
+  test('an alias the repository config defines is an unresolved write; git apply 3<file is not a block', async () => {
+    const d = repo();
+    files(d);
+    spawnSync('git', ['config', 'alias.ap', 'apply'], { cwd: d });
+    const before = events(d).filter((e) => e.kind === 'unresolved_write').length;
+    assertAllowed(await run(GUARD, { input: bash(d, 'git ap p.diff'), cwd: d }));
+    assert.equal(events(d).filter((e) => e.kind === 'unresolved_write').length, before + 1);
+    assertAllowed(await run(GUARD, { input: bash(d, 'git apply 3<p.diff'), cwd: d }));
+    assertAllowed(await run(GUARD, { input: bash(d, 'git status'), cwd: d }));
   });
 
   test('a diff on a `write: oracle` path goes through and owes the proof, as an Edit there does', async () => {

@@ -620,7 +620,7 @@ function parseShell(s, i, inner, out) {
 }
 
 function readShell(s, i, inner, out) {
-  let cmd = null; let word = null; let redirect = null; let op = ';'; let depth = 0; let block = 0;
+  let cmd = null; let word = null; let redirect = null; let op = ';'; let depth = 0; let block = 0; let otherFd = null;
   const heredocs = [];
   const w = () => (word = word || { value: '', shown: '', quoted: false });
   // `grouped`: inside `( )` or a block (`{ }`, if, while, for, case): its output and status are the group's, not its own
@@ -628,6 +628,7 @@ function readShell(s, i, inner, out) {
   const endWord = () => {
     if (!word) return;
     const r = redirect; redirect = null;
+    const other = r ? otherFd : null; if (r) otherFd = null;
     if (word.quoted) out.data.push(word.value);
     if (!r) {
       if (word.quoted || (cmd && cmd.words.length) || !RESERVED.has(word.value)) startCmd().words.push(word);
@@ -638,6 +639,12 @@ function readShell(s, i, inner, out) {
       }   // after `!`, `if`, `then`, `else`, `{`…: whether it runs, or what its status means, is the shell's
     }
     else if (r === 'write' || r === 'append') { startCmd().writes.push(word.value); if (r === 'append') cmd.appends = true; }   // `>>` keeps what was there
+    // an input on another descriptor (`3<f`, `3<<EOF`) is not the command's stdin: kept as a descriptor, never as its text
+    else if (other && r === 'herestring') { startCmd().reads.push(`&${other}`); out.data.push(word.value); }
+    else if (other && r !== 'dup') {
+      startCmd().reads.push(`&${other}`);
+      if (r !== 'in') heredocs.push({ delim: word.value, strip: r === 'heredoc-', expand: !word.quoted, cmd: {} });
+    }
     else if (r === 'in') startCmd().reads.push(word.value);
     else if (r === 'dup') startCmd().reads.push(`&${word.value}`);
     else if (r === 'herestring') {   // its text, unless the shell expands or decodes something in it (`$'a\nb'`, `~/x`)
@@ -716,6 +723,8 @@ function readShell(s, i, inner, out) {
       REDIRECT.lastIndex = i;
       const m = REDIRECT.exec(s);
       const tok = m[1]; i += m[0].length;
+      const fd = m[0].slice(0, -tok.length);
+      otherFd = /^\d+$/.test(fd) && !/^0+$/.test(fd) && /^</.test(tok) && tok !== '<>' ? fd : null;   // an input not on stdin
       if (tok === '<<<') redirect = 'herestring';
       else if (tok === '<<' || tok === '<<-') redirect = tok === '<<' ? 'heredoc' : 'heredoc-';
       else if (tok === '<') redirect = 'in';

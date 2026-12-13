@@ -606,12 +606,13 @@ const LINES = new WeakMap();
 function lineFacts(cmds) {
   let f = LINES.get(cmds);
   if (f) return f;
-  f = { untrusted: false, background: false, writers: [], git: Infinity, patch: Infinity };
+  f = { untrusted: false, background: false, writers: [], git: Infinity, patch: Infinity, home: Infinity };
   cmds.forEach((x, j) => {
     if (j % 1024 === 0) inBudget();
     if (x.op === '&') f.background = true;
     if (x.words.some((w) => /^(?:PATH|BASH_ENV|ENV)=|\($|^(?:alias|function|enable|hash)$/.test(w.value))) f.untrusted = true;
     if (f.git === Infinity && x.words.some((w) => /GIT_/.test(w.value))) f.git = j;
+    if (f.home === Infinity && x.words.some((w) => /^(?:HOME|XDG_CONFIG_HOME)=/.test(w.value))) f.home = j;
     // the variables GNU patch reads (a backup suffix, a version-control style): where its backups land is theirs
     if (f.patch === Infinity && x.words.some((w) => /SIMPLE_BACKUP_SUFFIX|VERSION_CONTROL|POSIXLY_CORRECT|QUOTING_STYLE/.test(w.value))) f.patch = j;
     if (!readsOnly(x)) f.writers.push(j);
@@ -627,9 +628,12 @@ function diffText(cmds, k, src, dir, shell) {
   // a background job or a pipeline runs beside the apply: then nothing else in the line may write
   const beside = facts.background || /^\|/.test(c.op) || /^\|/.test((cmds[k + 1] || {}).op || '');
   if (beside && facts.writers.some((j) => j !== k)) return null;
+  // inside a loop or block the apply may run again after a later command rewrote its input: nothing else there may write
+  if ((c.grouped || c.compound) && facts.writers.some((j) => j !== k)) return null;
   const firstWriter = facts.writers.length ? facts.writers[0] : Infinity;
   const readFile = (f, base, until = k) => {
     if (!f || UNRESOLVED.test(f) || /[{]/.test(f) || /^[<>]\(/.test(f) || (!path.isAbsolute(f) && !base)) return null;
+    if (/^\/(?:proc|dev)\//.test(f)) return null;   // a process's own view (/proc/self, /dev/fd): the guard's is not the shell's
     let written = null;
     // past the first writer, only the one heredoc writer of f may stand before the apply
     if (firstWriter < until && facts.writers.filter((j) => j < until).length > 1) return null;
@@ -682,6 +686,12 @@ function mailRewrites(text) {
   }
   return false;
 }
+const GIT_BUILTINS = new RegExp(`^(?:${[
+  'add|am|apply|archive|bisect|blame|branch|bundle|cat-file|checkout|cherry|cherry-pick|clean|clone|commit|config|describe|diff',
+  'fetch|for-each-ref|format-patch|fsck|gc|grep|help|init|log|ls-files|ls-remote|ls-tree|merge|merge-base|mv|notes|pull|push',
+  'range-diff|rebase|reflog|remote|reset|restore|rev-list|rev-parse|revert|rm|shortlog|show|show-ref|sparse-checkout|stash',
+  'status|submodule|switch|symbolic-ref|tag|update-index|version|worktree',
+].join('|')})$`);
 const RUNNER_WORDS = /^(?:env|timeout|nice|sudo|doas|exec|time|nohup|command|builtin)$/;
 // The writes of command k when it applies a diff: [{path, certain}], absolute where certain.
 function diffWrites(cmds, k, dir) {
@@ -694,7 +704,8 @@ function diffWrites(cmds, k, dir) {
   // command it read is not an apply but one is named among its words, the apply is not followed
   if (!/^(?:git|patch|git-apply|git-am)$/.test(tool) && (c.at > 0 || RUNNER_WORDS.test(tool))) {
     const text = v.map((a) => a.replace(/^-[A-Za-z]*S=?|^--split[\w-]*=?/, '')).join(' ').replace(/\\_/g, ' ');
-    if (/(?:^|[^\w.-])(?:git\b[\s\S]*?\b(?:apply|am)|git-apply|git-am|patch)(?:[^\w.-]|$)/.test(text)) {
+    const named = /(?:^|[^\w.-])(?:git\b[\s\S]*?\b(?:apply|am)|git-apply|git-am|patch)(?:[^\w.-]|$)/.test(text);
+    if (named || (/(?:^|[^\w.-])git(?:[^\w.-]|$)/.test(text) && /\$/.test(text))) {   // `git ${X}` that env -S expands
       return [{ path: '<diff: applied through a runner not read>', certain: false }];
     }
   }
@@ -724,6 +735,14 @@ function diffWrites(cmds, k, dir) {
     }
     // an alias named in the command may run anything, an apply included: not read (one from git's config is not seen)
     if (aliases.has(args[j]) || (configured && !/^(?:apply|am)$/.test(args[j] || ''))) return [{ path: `<diff: git ${args[j]}>`, certain: false }];
+    // an alias the repository's own config (or a HOME set in the line) defines may run an apply: git lets no alias shadow a
+    // builtin, so only a subcommand that is not one is in doubt
+    if (args[j] !== 'apply' && args[j] !== 'am' && !GIT_BUILTINS.test(args[j] || '')) {
+      let cfg = '';
+      try { cfg = fs.readFileSync(path.join(commonDirOf(treeOf(dir || '.')) || '', 'config'), 'utf8'); } catch (e) { /* no repository config */ }
+      const home = v.slice(0, c.at).some((a) => /^(?:HOME|XDG_CONFIG_HOME)=/.test(a)) || lineFacts(cmds).home <= k;
+      if (/^\s*\[\s*(?:alias|include)/im.test(cfg) || home) return [{ path: `<diff: git ${args[j]} may be an alias>`, certain: false }];
+    }
     if (args[j] !== 'apply' && args[j] !== 'am') return [];
     if (inline) return [{ path: `<diff: git ${args[j]} configured in the command>`, certain: false }];
     sub = args[j];
