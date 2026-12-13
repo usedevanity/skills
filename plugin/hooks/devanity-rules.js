@@ -52,7 +52,8 @@ function stripBom(text) { return String(text || '').replace(/^﻿/, ''); }
 function authorityRank(a) { return AUTHORITIES.indexOf(a); }
 
 // Minimal glob → RegExp: `**` crosses directories, `*` and `?` stay within one segment.
-// Anchored, POSIX separators; a Windows path is normalized by the caller (relPath).
+// Anchored, POSIX separators; a Windows path is normalized by the caller (relPath). Dot-all, so a
+// newline a file name may hold never takes the path out of the entry that covers it.
 function globToRegExp(glob) {
   let re = '';
   for (let i = 0; i < glob.length; i++) {
@@ -66,7 +67,7 @@ function globToRegExp(glob) {
     else if ('.+^${}()|[]\\'.includes(c)) re += '\\' + c;
     else re += c;
   }
-  return new RegExp('^' + re + '$');
+  return new RegExp('^' + re + '$', 's');
 }
 
 // Paths no rules file can demote: rewriting them is how an agent would grant itself authority. Only

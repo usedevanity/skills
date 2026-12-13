@@ -487,6 +487,27 @@ function sameAs(root, commit, rel) {
   const now = git(root, ['hash-object', '--', rel]);
   return at.status === 0 && now.status === 0 && Boolean(at.stdout.trim()) && at.stdout.trim() === now.stdout.trim();
 }
+// The paths of `rels` that are the very files `commit` holds, asked in two spawns whatever their count.
+// What is not a file (a directory, a submodule, a link to either, a dangling link) never is: git cannot
+// hash it. A name the line protocols cannot carry (a line break, a leading quote git would unquote) is
+// asked alone, and so is every path when the batch fails (a file that cannot be read, a required filter
+// that fails): one failure then costs only its own path its excuse.
+function sameAsMany(root, commit, rels) {
+  const same = new Set();
+  if (!commit || !rels.length) return same;
+  const files = rels.filter((rel) => { try { return fs.statSync(path.join(root, rel)).isFile(); } catch (e) { return false; } });
+  const odd = (rel) => /[\n\r]/.test(rel) || rel.startsWith('"');
+  const alone = (list) => { for (const rel of list) if (sameAs(root, commit, rel)) same.add(rel); };
+  alone(files.filter(odd));
+  const plain = files.filter((rel) => !odd(rel));
+  if (!plain.length) return same;
+  const at = git(root, ['cat-file', '--batch-check=%(objectname)'], { input: plain.map((rel) => `${commit}:${rel}\n`).join('') });
+  const now = git(root, ['hash-object', '--stdin-paths'], { input: plain.join('\n') + '\n' });
+  if (at.status !== 0 || now.status !== 0) { alone(plain); return same; }
+  const a = at.stdout.split('\n'); const n = now.stdout.split('\n');
+  plain.forEach((rel, k) => { if (/^[0-9a-f]{40,64}$/.test(a[k] || '') && a[k] === n[k]) same.add(rel); });
+  return same;
+}
 
 // G-033 = a: a test question closes when its premise is measured gone: the test is back as at the start
 // of the session that asked, or is what main holds (a human merged it). The reason is recorded; the
@@ -838,7 +859,9 @@ function committedForeign(root, anchor, events) {
   }
   return out;
 }
-function unpermittedWrites(cwd, sid, env) {
+// `at` is where it is told: 'stop', or 'tool' right after a Bash call. Each tells a set of paths once, so a
+// set told after a tool still holds the Stop.
+function unpermittedWrites(cwd, sid, env, at = 'stop') {
   const info = repoInfo(cwd);
   if (!info || !sid) return [];
   const root = info.root;
@@ -851,27 +874,35 @@ function unpermittedWrites(cwd, sid, env) {
   if (!Number.isFinite(start)) return [];
   const granted = new Set(events.filter((e) => e.kind === 'oracle_write' && typeof e.path === 'string').map((e) => e.path));
   const ceiling = writeCeiling(root);
-  const out = [];
-  let main;   // asked of the remote once, only when some path is left to judge
+  let out = [];   // the remote's main is asked once, only when some path is left to judge
   // A record committed since the start is judged by what HEAD holds too: the tree may hold the
   // hook's bytes again over a commit no hook wrote.
   const forged = committedForeign(root, anchor, events);
   for (const rel of new Set([...changedPaths(root, anchor), ...forged])) {
     if (!forged.has(rel) && state.isOwn(root, rel, events)) continue;   // a record a hook wrote, as it wrote it
+    // What the map does not hold is passed first: the costlier excuses below are asked only of a path
+    // that would be named, and the remote's main of all of them together (sameAsMany says which are asked
+    // alone), so this loop costs no spawn per ordinary file.
+    const prot = rulesMod.PROTECTED.find((p) => p.re.test(rel));
+    const rule = prot ? { tier: 'high-risk', glob: prot.glob } : rulesMod.ruleFor(loaded.rules, rel);
+    const w = rule.tier === 'high-risk' ? { path: rel, glob: rule.glob || rel }
+      : ceiling && !inCeiling(ceiling, rel) ? { path: rel, glob: rel, contract: ceiling.contract } : null;
+    if (!w) continue;
     let mtime = Infinity;   // gone: deleted by this session
     try { mtime = fs.statSync(path.join(root, rel)).mtimeMs; } catch (e) { /* deleted */ }
     // A record no hook wrote is the session's to answer for, whatever its mtime says: it is read as settled.
     if ((mtime < start - MTIME_SLACK_MS && !state.isState(rel)) || granted.has(rel) || ledger.humanDecisionFor(root, rel, rulesMod.globToRegExp)) continue;
-    if (sameAs(root, main === undefined ? (main = remoteMain(root, false)) : main, rel)) continue;   // a human merged it (G-033)
-    const prot = rulesMod.PROTECTED.find((p) => p.re.test(rel));
-    const rule = prot ? { tier: 'high-risk', glob: prot.glob } : rulesMod.ruleFor(loaded.rules, rel);
-    if (rule.tier === 'high-risk') out.push({ path: rel, glob: rule.glob || rel });
-    else if (ceiling && !inCeiling(ceiling, rel)) out.push({ path: rel, glob: rel, contract: ceiling.contract });
+    out.push(w);
+  }
+  if (out.length) {   // a human merged it (G-033)
+    const merged = sameAsMany(root, remoteMain(root, false), out.map((w) => w.path));
+    out = out.filter((w) => !merged.has(w.path));
   }
   const key = (ps) => ps.slice().sort().join('\0');
-  const told = new Set(events.filter((e) => e.kind === 'unpermitted_write' && e.session_id === sid && Array.isArray(e.paths)).map((e) => key(e.paths)));
+  const toldHere = (e) => e.kind === 'unpermitted_write' && e.session_id === sid && Array.isArray(e.paths) && (e.at || 'stop') === at;
+  const told = new Set(events.filter(toldHere).map((e) => key(e.paths)));
   if (!out.length || told.has(key(out.map((w) => w.path)))) return [];
-  ledger.append(root, 'events', { kind: 'unpermitted_write', paths: out.map((w) => w.path) }, sid);
+  ledger.append(root, 'events', { kind: 'unpermitted_write', paths: out.map((w) => w.path), ...(at === 'tool' ? { at } : {}) }, sid);
   return out;
 }
 const unpermittedNote = (ws) => [
@@ -1234,8 +1265,28 @@ const axisNote = (refused) => [
   ]),
 ];
 
+// After a Bash call: what the command wrote is judged by its effect on the diff, not by the form the shell
+// gave it; the guard before it reads only the forms it can name. What the Stop does not see is not seen
+// here either: a file left with an mtime before the session's start (`git mv`, `cp -p`, a link), or one
+// the diff does not show (an index flag, `.git/info/exclude`, a gitignored path), or one outside the checkout
+// the payload's cwd is in. Calls that overlap may each tell the same set. A subagent's call is not judged
+// after it: what it wrote in the session's tree, like a write that lands after its call returns (a
+// background job, a failed call), is named by the session's next Bash call or its Stop; a subagent in its
+// own worktree is judged by neither until its work reaches the session's tree.
+function afterTool(payload) {
+  let ws = [];
+  try {
+    const cwd = payload.cwd && String(payload.cwd).trim() ? String(payload.cwd) : process.cwd();
+    if (rt.readState() !== 'off' && !payload.agent_id) ws = unpermittedWrites(cwd, payload.session_id || null, process.env, 'tool');
+  } catch (e) {
+    ledger.append(payload.cwd || process.cwd(), 'events', { kind: 'oracle_error', ...rt.errorTrace(e) }, payload.session_id || null);
+  }
+  if (ws.length) block(unpermittedNote(ws).join('\n')); else rt.exitSoon(0);
+}
+
 function main() {
   rt.readStdinJson((payload) => {
+    if (payload.hook_event_name === 'PostToolUse') { afterTool(payload); return; }
     let d;
     try { d = decide(payload); } catch (e) {
       ledger.append(payload.cwd || process.cwd(), 'events', { kind: 'oracle_error', ...rt.errorTrace(e) }, payload.session_id || null);

@@ -50,6 +50,19 @@
         ]
       }
     ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/devanity-oracle.js\"",
+            "timeout": 5,
+            "statusMessage": "devanity: checking what the command wrote..."
+          }
+        ]
+      }
+    ],
     "Stop": [
       {
         "hooks": [
