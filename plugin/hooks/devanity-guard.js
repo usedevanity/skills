@@ -535,6 +535,8 @@ function diffNames(text, strip, prefix, strict = false) {
     const name = unquote(raw.replace(/\r$/, ''));
     if (name === null) { ok = false; return; }
     if (name === '/dev/null') return;
+    if (/[\x00-\x08\x0a-\x1f\x7f]/.test(name)) { ok = false; return; }   // git and patch cut a name at a NUL or control byte
+    if (name.length > PATH_MAX) { ok = false; return; }   // longer than any path the system takes: never walked
     if (strict && /\s/.test(name)) { ok = false; return; }   // patch may cut a name at a blank
     found = true;
     const parts = name.replace(/\/{2,}/g, '/').split('/');   // patch folds a run of slashes into one
@@ -760,6 +762,12 @@ function diffWrites(cmds, k, dir) {
       return [{ path: '<diff: applied through a runner not read>', certain: false }];
     }
   }
+  // a command word the shell builds (`$G`, `$(which git)`, `{git,}`, `pat?h`) may be git or patch: with an applier's words, unread
+  const word = String(v[c.at] || '');
+  if (/[$`*?[{]/.test(word) && (/git|patch/.test(word)
+    || v.slice(c.at + 1).some((a) => /^(?:apply|am)$|\.(?:diff|patch|mbox|eml)$|^-p\d*$|^-i$|^--(?:strip|input)/.test(a)))) {
+    return [{ path: '<diff: a command the shell builds>', certain: false }];
+  }
   // git's dashed binaries (`git-apply`, `git-am` in its exec path) are the subcommand itself
   const dashed = /^git-(apply|am)$/.exec(tool);
   if (dashed) { tool = 'git'; args = [dashed[1], ...args]; }
@@ -769,7 +777,10 @@ function diffWrites(cmds, k, dir) {
   if (v.slice(0, c.at).some((a) => /^(?:-[CD]|--chdir)/.test(a))) dir = null;   // `env -C d`, `sudo -D d`: a directory not followed
   let inline = false;   // git configured inside the command (-c, --config-env): hooks, 3-way, defaults the guard does not follow
   let sub = null;
-  const into = (base, to) => (!base || !to || UNRESOLVED.test(to) || /[{]/.test(to) ? null : path.isAbsolute(to) ? to : `${base}${path.sep}${to}`);
+  const into = (base, to) => {
+    const at = !base || !to || UNRESOLVED.test(to) || /[{]/.test(to) ? null : path.isAbsolute(to) ? to : `${base}${path.sep}${to}`;
+    return at && at.length <= PATH_MAX ? at : null;   // deeper than any path the system takes: not followed
+  };
   if (tool === 'git') {
     // set before git or exported earlier in the command: a tree placed elsewhere, configuration that may define an alias
     // any GIT_ variable named before git (set, exported, read, printed into): a tree or configuration the guard does not follow
@@ -787,11 +798,12 @@ function diffWrites(cmds, k, dir) {
     // certain of the configuration git reads: git configured in the command (any key, any case: an alias, an include), a git
     // directory, work tree or home placed elsewhere, a -C it does not follow, or a repository config that defines an alias or include
     const subword = args[j] || '';
+    if (/[$`*?[{]/.test(subword)) return [{ path: '<diff: a git subcommand the shell builds>', certain: false }];
     if (subword !== 'apply' && subword !== 'am' && !GIT_BUILTINS.test(subword)) {
       let cfg = '';
       if (dir) try { cfg = fs.readFileSync(path.join(commonDirOf(treeOf(dir)) || '', 'config'), 'utf8'); } catch (e) { /* no repository config */ }
       const home = v.slice(0, c.at).some((a) => /HOME/.test(a)) || lineFacts(cmds).home <= k;
-      const aliased = /^\s*\[\s*(?:alias|include)/im.test(cfg);
+      const aliased = /\[\s*(?:alias|include)/i.test(cfg);   // a section header anywhere on a line (`[core][alias] ap = apply`)
       if (inline || !tree || !dir || home || aliased) return [{ path: `<diff: git ${subword} may be an alias>`, certain: false }];
     }
     if (args[j] !== 'apply' && args[j] !== 'am') return [];

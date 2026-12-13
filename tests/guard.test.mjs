@@ -1285,6 +1285,7 @@ describe('guard: a diff applied is a write on every path it names (PLAN item 2)'
     writeFileSync(join(d, '3'), diff('src/x.py'));
     writeFileSync(join(d, 'self.diff'), diff('self.diff'));
     try { symlinkSync('/proc/self/cwd/p.diff', join(d, 'proc.diff')); } catch (e) { /* exists */ }
+    writeFileSync(join(d, 'nul.diff'), '--- a/billing/x.py\0/../../src/x.py\n+++ b/billing/x.py\0/../../src/x.py\n@@ -1 +1 @@\n-a\n+b\n');
     writeFileSync(join(d, 'ctx.diff'), '*** billing/x.py\n--- billing/x.py\n***************\n*** 1 ****\n! a\n--- 1 ----\n! b\n');
   };
 
@@ -1403,7 +1404,10 @@ describe('guard: a diff applied is a write on every path it names (PLAN item 2)'
       // verifier round 19: abbreviated git options (a resume, three-way, one git does not list here), a variable name built by
       // expansion before git, a diff file linked into /proc
       'git am --sk < src.mbox', 'git am --3w src.mbox', 'git apply --unknown-opt src.diff', 'X=HO; export "${X}ME=h"; git foo',
-      'X=GI; export "${X}T_DIR=x"; git apply src.diff', 'git apply proc.diff', 'while git apply --reject self.diff; do :; done',
+      'X=GI; export "${X}T_DIR=x"; git apply src.diff', 'git apply proc.diff',
+      // verifier round 20: a command word or git subcommand the shell builds, a name cut at a NUL
+      'S=apply; git $S p.diff', 'git {apply,} p.diff', 'G=git; $G apply p.diff', '$(which git) apply p.diff', '/usr/bin/pat?h -p1 -i p.diff',
+      'git apply nul.diff', 'while git apply --reject self.diff; do :; done',
       `! cat > q.diff <<'EOF' && git apply q.diff\n${diff('src/x.py')}EOF`,
       'git diff --output=p.diff HEAD -- billing; git apply p.diff', `cat > q.diff <<'EOF'\n${diff('src/x.py')}EOF\ngit apply q.diff`];
     for (const withCeiling of [false, true]) {
@@ -1465,7 +1469,7 @@ describe('guard: a diff applied is a write on every path it names (PLAN item 2)'
   test('an alias the repository config defines is an unresolved write; git apply 3<file is not a block', async () => {
     const d = repo();
     files(d);
-    spawnSync('git', ['config', 'alias.ap', 'apply'], { cwd: d });
+    writeFileSync(join(d, '.git', 'config'), `${readFileSync(join(d, '.git', 'config'), 'utf8')}[core][alias] ap = apply\n`);
     const before = events(d).filter((e) => e.kind === 'unresolved_write').length;
     assertAllowed(await run(GUARD, { input: bash(d, 'git ap p.diff'), cwd: d }));
     assert.equal(events(d).filter((e) => e.kind === 'unresolved_write').length, before + 1);
@@ -1506,6 +1510,11 @@ describe('guard: a diff applied is a write on every path it names (PLAN item 2)'
     symlinkSync(join(d, 'src', 'inner'), join(d, 'l'));
     writeFileSync(join(d, 'src', 'p.diff'), diff('src/x.py'));
     assertBlocked(await run(GUARD, { input: bash(d, 'cd ./l && cd .. && git apply p.diff'), cwd: d }), 'billing/x.py');
+    // a -C deeper than any path the system takes: not followed, inside the budget, never a guard error
+    const deep = await run(GUARD, { input: bash(d, `git -C ${'z/'.repeat(20000)} apply p.diff; git apply p.diff`), cwd: d });
+    assert.ok(deep.ms < HOOK_BUDGET_MS, `${deep.ms} ms`); assert.equal(deep.code, 0, deep.stderr);
+    assert.ok(events(d).some((e) => e.kind === 'unresolved_write'), 'traced: the first apply may change what the second reads');
+    assert.equal(events(d).filter((e) => e.kind === 'guard_error').length, 0);
     const chain = `cat > f.diff <<'EOF' && ${Array.from({ length: 20000 }, () => ':').join(' && ')} && git apply f.diff\n${diff('billing/x.py')}EOF`;
     const r = await run(GUARD, { input: bash(d, chain), cwd: d });
     assert.ok(r.ms < HOOK_BUDGET_MS, `${r.ms} ms`); assert.equal(r.code, 2, r.stderr);
