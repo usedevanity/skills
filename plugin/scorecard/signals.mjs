@@ -27,14 +27,16 @@ function chart(instance, points, direction) {
   const round = (x) => Math.round(x * 1e4) / 1e4;
   const upper = center + 2.66 * mr;
   const lower = center - 2.66 * mr;
+  // A sum in floating point misses an exact mean by an ulp; a difference that small is no side.
+  const tol = 1e-9 * Math.max(1, ...xs.map(Math.abs));
   const reading = (side) => (direction === 'up' ? (side === 'above' ? 'better' : 'worse') : direction === 'down' ? (side === 'above' ? 'worse' : 'better') : undefined);
   const sig = (p, rule, side) => ({ period: p.period, value: p.value, rule, side, ...(reading(side) ? { reading: reading(side) } : {}) });
   const out = [];
   let run = { side: null, length: 0 };
   for (const p of points) {
-    const side = p.value > center ? 'above' : p.value < center ? 'below' : null;
+    const side = p.value - center > tol ? 'above' : center - p.value > tol ? 'below' : null;
     run = side && side === run.side ? { side, length: run.length + 1 } : { side, length: side ? 1 : 0 };
-    if (p.value > upper || p.value < lower) out.push(sig(p, 'beyond', p.value > upper ? 'above' : 'below'));
+    if (p.value - upper > tol || lower - p.value > tol) out.push(sig(p, 'beyond', p.value > upper ? 'above' : 'below'));
     if (run.length === RUN) out.push(sig(p, 'run', side));
   }
   return { ...head, center: round(center), lower: round(lower), upper: round(upper), signals: out };

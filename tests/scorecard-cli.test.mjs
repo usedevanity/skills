@@ -439,6 +439,13 @@ describe('signals: a series read as a process (XmR, natural process limits)', ()
     assert.deepEqual(chart.signals.filter((x) => x.period === '2027-04').map((x) => x.rule), ['beyond', 'run']);
   });
 
+  test('a constant series is predictable: a mean that floating point misses by an ulp signals nothing', () => {
+    for (const v of [0.1, 0.7]) {
+      const [chart] = json(cli(charted(Array(10).fill(v)), person, ['signals', 'balance', 'm.share', '--json']));
+      assert.deepEqual(chart.signals, [], `${v} ×10`);
+    }
+  });
+
   test('signals reads only a numeric measure', () => {
     const cwd = fresh();
     subject(cwd);
