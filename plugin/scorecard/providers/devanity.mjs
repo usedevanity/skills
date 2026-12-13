@@ -32,7 +32,7 @@ export function observationsFromLedger(stats, state, { subject, period, window, 
   for (const d of state.defs.values()) {
     if (d.kind !== 'measure' || d.head.retired) continue;
     const m = SOURCE.exec(d.head.source ?? '');
-    if (!m || !SIGNALS[m[1]]) continue;
+    if (!m || !Object.hasOwn(SIGNALS, m[1])) continue;
     const item = { measure: d.head.key };
     if (Number(m[2]) !== VERSION) item.missing = `the ledger gives ${m[1]} at version ${VERSION}; ${d.head.key} is defined on version ${m[2]}`;
     else if (!held) item.missing = `the ledger keeps ${stats.window_days} days, and ${period} begins before them`;

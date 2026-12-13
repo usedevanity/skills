@@ -87,16 +87,17 @@ function read(cwd, kind) {
 }
 
 // Records of a kind folded by id: the latest record per id wins field by field.
-function latestById(cwd, kind) {
+// Folded as it stood at `now`: a record written later never rewrites what an earlier window read.
+function latestById(cwd, kind, now = Infinity) {
   const byId = new Map();
-  for (const r of read(cwd, kind)) if (r && r.id) byId.set(r.id, { ...(byId.get(r.id) || {}), ...r });
+  for (const r of read(cwd, kind)) if (r && r.id && !(Date.parse(r.ts) > now)) byId.set(r.id, { ...(byId.get(r.id) || {}), ...r });
   return [...byId.values()];
 }
 
 // Decisions are records {id, path?, kind: reversible|irreversible|human, status: pending|decided,
 // by: agent-default|human, chosen?}. The latest record per id wins.
-function decisions(cwd) {
-  return latestById(cwd, 'decisions');
+function decisions(cwd, now) {
+  return latestById(cwd, 'decisions', now);
 }
 
 function pendingDecisions(cwd) {
@@ -187,8 +188,8 @@ function owed(cwd, globToRegExp) {
 // Contracts are records {id, phase, intent, scope, forbidden?, proof?, pending?}, a compact
 // projection of the Change Contract (skills/devanity/reference/change.schema.json). The latest
 // record per id wins; `ts` is then the time of the latest phase declaration.
-function contracts(cwd) {
-  return latestById(cwd, 'contracts');
+function contracts(cwd, now) {
+  return latestById(cwd, 'contracts', now);
 }
 
 function contractAge(c, now) {
@@ -205,7 +206,7 @@ function openContracts(cwd, now = Date.now()) {
   // newest first; two declared in the same millisecond, the later written first
   const written = new Map();
   read(cwd, 'contracts').forEach((r, k) => { if (r && r.id) written.set(r.id, k); });
-  return contracts(cwd)
+  return contracts(cwd, now)
     .filter((c) => !isClosed(c) && contractAge(c, now) <= CONTRACT_TTL_MS)
     .sort((a, b) => contractAge(a, now) - contractAge(b, now) || written.get(b.id) - written.get(a.id));
 }
@@ -217,7 +218,7 @@ function openContract(cwd, now = Date.now()) {
 
 // Unclosed contracts older than 24 h: no longer injected, reported by `stats` as expired.
 function expiredContracts(cwd, now = Date.now()) {
-  return contracts(cwd).filter((c) => !isClosed(c) && contractAge(c, now) > CONTRACT_TTL_MS);
+  return contracts(cwd, now).filter((c) => !isClosed(c) && contractAge(c, now) > CONTRACT_TTL_MS);
 }
 
 // Drops records older than RETENTION_DAYS from every kind. Best effort; never throws.
@@ -287,10 +288,10 @@ function stats(cwd, now = Date.now(), since = -Infinity) {
   const cutoff = Math.max(now - RETENTION_DAYS * 86400000, since);
   const inWindow = (r) => !r.ts || (Date.parse(r.ts) >= cutoff && Date.parse(r.ts) <= now);
   const count = (list, pred) => list.filter(pred).length;
-  const dec = decisions(cwd).filter(inWindow);
+  const dec = decisions(cwd, now).filter(inWindow);
   const proofs = read(cwd, 'proofs').filter(inWindow);
   const events = read(cwd, 'events').filter(inWindow);
-  const all = contracts(cwd).filter(inWindow);
+  const all = contracts(cwd, now).filter(inWindow);
   const open = openContracts(cwd, now).filter(inWindow);
   const expired = expiredContracts(cwd, now).filter(inWindow);
   const phase = (c) => String(c.phase || '').toUpperCase();

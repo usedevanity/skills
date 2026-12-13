@@ -35,7 +35,7 @@ function chart(instance, points, direction) {
     const side = p.value > center ? 'above' : p.value < center ? 'below' : null;
     run = side && side === run.side ? { side, length: run.length + 1 } : { side, length: side ? 1 : 0 };
     if (p.value > upper || p.value < lower) out.push(sig(p, 'beyond', p.value > upper ? 'above' : 'below'));
-    else if (run.length === RUN) out.push(sig(p, 'run', side));
+    if (run.length === RUN) out.push(sig(p, 'run', side));
   }
   return { ...head, center: round(center), lower: round(lower), upper: round(upper), signals: out };
 }

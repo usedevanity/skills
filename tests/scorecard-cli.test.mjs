@@ -386,6 +386,14 @@ describe('the Devanity ledger as a provider, and the agent-governance pack', () 
     assert.match(cli(cwd, agent, ['import', 'nosuch', '--subject', 'agents', '--period', '2026-11']).stderr, /import balance .* \| import devanity/);
   });
 
+  test('a source naming no signal of the ledger, an inherited name included, is left alone', () => {
+    const cwd = governed();
+    for (const name of ['__proto__', 'constructor', 'toString', 'nosuch']) cli(cwd, person, ['record', '-'], { stdin: JSON.stringify({ kind: 'measure', key: `x.${name.replace(/_/g, '')}`, title: 'X', method: 'objective', scale: 'ratio', source: `devanity:${name}@1` }), now: clock('2026-10-02') });
+    const o = json(cli(cwd, agent, ['import', 'devanity', '--subject', 'agents', '--period', '2026-11', '--json'], { now: at('2026-12-10T00:00:00.000Z') }));
+    assert.equal(o.items.length, 7);
+    assert.ok(o.items.every((i) => i.measure.startsWith('devanity.')));
+  });
+
   test('a measure on another version of a ledger signal is recorded as not measurable', () => {
     const cwd = governed();
     cli(cwd, person, ['record', '-'], { stdin: JSON.stringify({ kind: 'measure', key: 'devanity.proofs.false-ready', title: 'False ready', method: 'objective', scale: 'ratio', direction: 'down', source: 'devanity:proofs.false-ready@2' }), now: clock('2026-10-02') });
@@ -421,6 +429,13 @@ describe('signals: a series read as a process (XmR, natural process limits)', ()
     const cwd = charted([6, 4, 6, 4, 4.7, 4.5, 4.7, 4.5, 4.7, 4.5, 4.7, 4.5]);
     const [chart] = json(cli(cwd, person, ['signals', 'balance', 'm.share', '--json']));
     assert.deepEqual(chart.signals, [{ period: '2026-11', value: 4.7, rule: 'run', side: 'below', reading: 'worse' }], 'the 4 in April opens the run below 4.73');
+  });
+
+  test('a run is a signal even when its eighth point is also beyond the limits: the two rules are read apart', () => {
+    const cwd = charted([0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1]);
+    for (const [i, v] of [1, 1, 1, 5].entries()) cli(cwd, { DEVANITY_PRINCIPAL: 'tool:probe' }, ['record', '-'], { stdin: JSON.stringify({ kind: 'observation', subject: 'balance', period: `2027-0${i + 1}`, activity: { name: 'probe' }, origin: 'extracted', items: [{ measure: 'm.share', value: v }] }), now: clock(`2027-0${i + 1}-15`) });
+    const [chart] = json(cli(cwd, person, ['signals', 'balance', 'm.share', '--json']));
+    assert.deepEqual(chart.signals.filter((x) => x.period === '2027-04').map((x) => x.rule), ['beyond', 'run']);
   });
 
   test('signals reads only a numeric measure', () => {
