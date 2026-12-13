@@ -512,6 +512,7 @@ function diffNames(text, strip, prefix, strict = false) {
   const names = new Set(); let ok = true; let found = false; let git = false;
   let current = null; let link = false;   // the file the hunks below change, and whether git makes it a link
   const indents = new Set();   // git reads only unindented headers, patch any: one indent across them, or not read
+  let unnamed = false;   // the section under a header the guard could not split, until a line of it names its files
   const lines = text.split('\n');
   const add = (raw, p) => {
     const name = unquote(raw.replace(/\r$/, ''));
@@ -549,6 +550,7 @@ function diffNames(text, strip, prefix, strict = false) {
     if (strict && l && !KNOWN.test(l)) ok = false;
     let m;
     if (/^(?:new file |new )?mode 120000$/.test(l)) link = true;
+    if (/^(?:--- |\+\+\+ |(?:rename|copy) (?:from|to) )/.test(l)) unnamed = false;
     if ((m = /^(?:---|\+\+\+) (.+)$/.exec(l))) {
       const k = add(m[1], strip);
       if (k && l.startsWith('+')) current = prefix ? `${prefix.replace(/\/+$/, '')}/${k}` : k;
@@ -557,11 +559,15 @@ function diffNames(text, strip, prefix, strict = false) {
     else if ((m = /^diff --git (.+)$/.exec(l))) {
       git = true; link = false; current = null;
       const both = gitHeaderNames(m[1]);
-      if (strict && !both.length) ok = false;   // patch reads names from a header whose halves the guard cannot tell apart
+      // a header whose halves the guard cannot tell apart (a TAB, one half quoted, -p past the first segment) is read only
+      // when its own section names the files (---/+++, rename, copy): otherwise git and patch write by the header's names
+      if (unnamed) ok = false;
+      unnamed = !both.length;
+      if (strict && unnamed) ok = false;   // patch takes the names from the header itself, rename lines or not
       both.forEach((n) => add(n, strip));
     }
   }
-  return { ok: ok && found && indents.size <= 1, git, paths: [...names] };
+  return { ok: ok && !unnamed && found && indents.size <= 1, git, paths: [...names] };
 }
 // The working tree git applies a diff's names in: the nearest directory holding `.git`, else dir.
 function treeOf(dir) {

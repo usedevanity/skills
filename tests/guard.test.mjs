@@ -1276,6 +1276,8 @@ describe('guard: a diff applied is a write on every path it names (PLAN item 2)'
     writeFileSync(join(d, 'sp.diff'), '--- a/billing/x.py /../../src/x.py\n+++ b/billing/x.py /../../src/x.py\n@@ -1 +1 @@\n-a\n+b\n');
     writeFileSync(join(d, 'hdr.diff'), 'diff --git a/src/x.py b/billing/z.py\nsimilarity index 100%\nrename from src/q\nrename to src/r\n');
     writeFileSync(join(d, 'cr.mbox'), 'From 0 Mon Sep 17 00:00:00 2001\nSubject: x\nContent-Transfer-Encoding: 7bit\rbase64\n\n---\n' + diff('src/x.py'));
+    writeFileSync(join(d, 'tab.diff'), `${diff('src/x.py')}diff --git a/billing/x.py\tb/billing/x.py\nindex 7898192..6178079 100644\n@@ -1 +1 @@\n-a\n+b\n`);
+    writeFileSync(join(d, 'q2.diff'), `${diff('src/x.py')}diff --git a/billing/x.py "b/billing/x.py"\nold mode 100644\nnew mode 100755\n`);
     writeFileSync(join(d, 'ctx.diff'), '*** billing/x.py\n--- billing/x.py\n***************\n*** 1 ****\n! a\n--- 1 ----\n! b\n');
   };
 
@@ -1289,8 +1291,6 @@ describe('guard: a diff applied is a write on every path it names (PLAN item 2)'
       'git apply src.diff p.diff', 'git apply - p.diff < src.diff', 'git am src.mbox p.mbox', 'git apply --check --apply p.diff',
       'git apply --check --no-check p.diff', 'git apply --stat --no-stat p.diff', 'git -C billing apply ../plain.diff',
       'cd ./billing && git apply ../plain.diff', 'patch -p0 < ws.diff', 'patch -b -B billing/ -p1 < src.diff', 'patch -p1 -r billing/r.rej < src.diff',
-      // verifier round 2: an indented diff (patch reads it), a 1.5 MB header line read inside the hook budget
-      'git apply pad.diff',
       // verifier round 3: every `patch` option that takes a value, doubled slashes
       'patch --read-only ignore billing/x.py < p.diff',
       'patch -x 1 billing/x.py < p.diff', 'patch --debug 1 billing/x.py < p.diff', 'patch -p1 < dd.diff',
@@ -1364,6 +1364,9 @@ describe('guard: a diff applied is a write on every path it names (PLAN item 2)'
       // inside the command (hooks, defaults)
       'SIMPLE_BACKUP_SUFFIX=g/x.py patch -b -p1 -i src.diff', 'export VERSION_CONTROL=numbered && patch -b -p1 -i src.diff', 'git am -3 src.mbox',
       'git apply --3way src.diff', 'git -c am.threeWay=true am src.mbox', 'git -c core.hooksPath=h am src.mbox',
+      // verifier round 12: a `diff --git` header the guard cannot split, in a diff where another file is read (git writes by the
+      // header's name when the file has no ---/+++ lines), and one too long to split
+      'git apply tab.diff', 'git apply q2.diff', 'git apply pad.diff',
       `! cat > q.diff <<'EOF' && git apply q.diff\n${diff('src/x.py')}EOF`,
       'git diff --output=p.diff HEAD -- billing; git apply p.diff', `cat > q.diff <<'EOF'\n${diff('src/x.py')}EOF\ngit apply q.diff`];
     for (const withCeiling of [false, true]) {
