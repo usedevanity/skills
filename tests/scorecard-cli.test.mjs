@@ -468,6 +468,17 @@ describe('signals: a series read as a process (XmR, natural process limits)', ()
     assert.ok(chart.upper > 2e-5 && chart.signals.every((x) => x.value > chart.upper || x.value < chart.lower || x.rule === 'run'), JSON.stringify(chart));
   });
 
+  test('a series and its chart name what they could not count, as read does', () => {
+    const cwd = charted([0.51, 0.52, 0.53, 0.54, 0.55, 0.56, 0.9]);
+    const july = readdirSync(join(cwd, '.scorecard', 'records', '2026', '07'))[0];
+    writeFileSync(join(cwd, '.scorecard', 'records', '2026', '07', july), 'not json');
+    for (const command of ['signals', 'series']) {
+      const r = cli(cwd, person, [command, 'balance', 'm.share', '--json']);
+      assert.equal(r.code, 0);
+      assert.match(r.stderr, /1 file\(s\) unreadable and not counted/, command);
+    }
+  });
+
   test('signals reads only a numeric measure', () => {
     const cwd = fresh();
     subject(cwd);

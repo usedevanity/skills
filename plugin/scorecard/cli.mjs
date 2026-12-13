@@ -210,11 +210,15 @@ export function run(argv, { env = process.env, cwd = process.cwd(), stdin = () =
         break;
       }
       case 'series':
-        emit(series(reg.state(asOf), need(rest[0], 'a subject'), need(rest[1], 'a measure')), (rows) => rows.map((p) => `${p.period}: ${p.results.map((r) => renderResult({}, r)).join('; ')}`).join('\n'));
+      case 'signals': {
+        const state = reg.state(asOf);
+        const rows = (command === 'series' ? series : signals)(state, need(rest[0], 'a subject'), need(rest[1], 'a measure'));
+        emit(rows, command === 'series' ? (x) => x.map((p) => `${p.period}: ${p.results.map((r) => renderResult({}, r)).join('; ')}`).join('\n') : renderSignals);
+        // Its value is the series, so what it could not count goes beside it, as `read` names it.
+        if (state.unreadable?.length) err.push(`${state.unreadable.length} file(s) unreadable and not counted: devanity scorecard verify`);
+        if (state.rejected.length) err.push(`${state.rejected.length} record(s) not admitted and not counted: devanity scorecard verify`);
         break;
-      case 'signals':
-        emit(signals(reg.state(asOf), need(rest[0], 'a subject'), need(rest[1], 'a measure')), renderSignals);
-        break;
+      }
       case 'history':
         emit(history(reg.state(asOf), need(rest[0], 'a key')), (h) => h.versions.map((v) => `${v.id} ${v.by.kind}:${v.by.id}${v.retired ? ' retired' : ''}${v.accepts ? ` accepts ${v.accepts}` : ''}`).join('\n'));
         break;
