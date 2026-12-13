@@ -24,8 +24,9 @@ Companheiro de [SPEC.md](SPEC.md): a SPEC diz o que o devanity é; este arquivo 
    sem redirecionamento nem grupo ou bloco antes do pipe, um `cat > f <<'EOF'` anterior no mesmo comando), com `-p`, `-d`, `-C`,
    `--directory`, a árvore do git (e o subdiretório, para um diff sem `diff --git`), os arquivos laterais (`patch -r`, `-B`, `-o`; `git
    apply --build-fake-ancestor`) e o alvo de um link que o diff cria (como `ln -s`); `--check` e `--stat` só não escrevem sem `--apply`
-   nem o `--no-` que os desfaz, e `--dry-run` não escreve. A regra é de certeza: o diff só é lido quando o guard sabe o texto que o
-   comando aplica; o stdin vem do diretório onde o shell o abre, todo comando anterior na mesma linha só lê (pelo nome, nunca por um
+   nem o `--no-` que os desfaz, e `--dry-run` não escreve, mas um arquivo lateral que eles nomeiam (`-o`, `--build-fake-ancestor`) é
+   escrita; o binário `git-apply`/`git-am` é o próprio subcomando. A regra é de certeza: o diff só é lido quando o guard sabe o texto que
+   o comando aplica; o stdin vem do diretório onde o shell o abre, todo comando anterior na mesma linha só lê (pelo nome, nunca por um
    caminho; sem PATH, função ou alias redefinido na linha), um job em segundo plano ou pipeline ao lado da aplicação também só lê, (ou é o
    `cat > f <<'EOF'` que escreveu o próprio arquivo, numa linha toda ligada por `&&` desde o primeiro comando, sem `!`, `||`, ramo ou
    grupo, nunca um `>>`; um leitor com `--output` ou `printf -v` escreve; uma variável `GIT_` nomeada antes não é seguida; um nome com
@@ -36,13 +37,14 @@ Companheiro de [SPEC.md](SPEC.md): a SPEC diz o que o devanity é; este arquivo 
    git quando a própria seção, só com linhas de cabeçalho estendido, não nomeia os arquivos por `---` ou rename), aplicação via `eval` ou
    série de patches que ele abre, opção do `patch` fora da tabela ou variável que ele lê (`SIMPLE_BACKUP_SUFFIX`, `VERSION_CONTROL`)
    nomeada na linha, git configurado no próprio comando (`-c`, `--config-env`), aplicação de três vias (`-3`, ou `am.threeWay` no
-   repositório), `-d` repetido, backup com `-Y` ou sufixo com `/`, diretório ou alias que ele não segue) é escrita não resolvida:
-   registrada e presa ao escopo aprovado; um diff com mais nomes do que o orçamento do hook julga é bloqueado inteiro. `sed -i` em caminho
-   nomeado já era escrita nesse caminho e continua. **Fronteira:** um programa arbitrário (`node x.js`, `python x.py`, um binário, um
-   alias ou configuração do git vindos de arquivos fora do repositório ou do ambiente da sessão, os hooks que o git roda) não é lido; um
-   comando dentro de `eval` ou de um executor (`xargs`, `find -exec`, `stdbuf`, `flock`, `setsid`, `ionice`, `chrt`, `taskset`, `unshare`)
-   não é lido para nenhuma escrita, `cp` incluído, e fica para um item próprio. O que eles escrevem é julgado pelo `Stop` sobre o diff da
-   sessão e pelo CI no PR, nunca antes da escrita.
+   repositório), `-d` repetido, backup com `-Y` ou sufixo com `/`, diretório ou alias que ele não segue, `core.worktree` na configuração
+   do repositório, descritor duplicado com `<&`) é escrita não resolvida: registrada e presa ao escopo aprovado; um diff com mais nomes do
+   que o orçamento do hook julga é bloqueado inteiro. `sed -i` em caminho nomeado já era escrita nesse caminho e continua. **Fronteira:**
+   um programa arbitrário (`node x.js`, `python x.py`, um binário, um alias ou configuração do git vindos de arquivos fora do repositório
+   ou do ambiente da sessão, os hooks que o git roda, um job em segundo plano deixado por uma chamada anterior) não é lido; um comando
+   dentro de `eval` ou de um executor (`xargs`, `find -exec`, `stdbuf`, `flock`, `setsid`, `ionice`, `chrt`, `taskset`, `unshare`) não é
+   lido para nenhuma escrita, `cp` incluído, e fica para um item próprio. O que eles escrevem é julgado pelo `Stop` sobre o diff da sessão
+   e pelo CI no PR, nunca antes da escrita.
 3. **Repetir marcos no mesmo domínio** da linha de base, com a fase ativa: é o que o gate de saída da #44 compara (a fração derivável cai).
 4. **Reativar a rodada viva** (F1.13): destrava O5 e volta a ler o alerta permanente (abaixo). Gate: SPEC §13.
 5. **F4, calibração e compressão**, só com SPEC §13 verde: F4.1 calibração no install (3 sondas; em Haiku `false_ready` cai, senão remover); F4.2 compressão medida das referências (gramática inalterada, tokens −30% sem regressão); F4.3 outros hosts só com `AGENTS.md` gerado e nenhum hook sem medição no host.

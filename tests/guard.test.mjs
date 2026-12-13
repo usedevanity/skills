@@ -1282,6 +1282,7 @@ describe('guard: a diff applied is a write on every path it names (PLAN item 2)'
       + '@@ -1 +1 @@\n-a\n+b\n');
     writeFileSync(join(d, 'blank.diff'), 'diff --git a/billing/x.py\tb/billing/x.py\nnew file mode 100644\n\n--- a/src/x.py\n+++ b/src/x.py\n'
       + '@@ -1 +1 @@\n-a\n+b\n');
+    writeFileSync(join(d, '3'), diff('src/x.py'));
     writeFileSync(join(d, 'ctx.diff'), '*** billing/x.py\n--- billing/x.py\n***************\n*** 1 ****\n! a\n--- 1 ----\n! b\n');
   };
 
@@ -1300,6 +1301,10 @@ describe('guard: a diff applied is a write on every path it names (PLAN item 2)'
       'patch -x 1 billing/x.py < p.diff', 'patch --debug 1 billing/x.py < p.diff', 'patch -p1 < dd.diff',
       // verifier round 6: a file git apply writes itself
       'git apply --build-fake-ancestor billing/idx src.diff',
+      // verifier round 14: side files a read-only form still writes, runner long options with a separate value, git's dashed binary
+      'patch --dry-run -o billing/x.py -p1 -i src.diff', 'git apply --stat --build-fake-ancestor=billing/idx src.diff',
+      'env --unset FOO git apply p.diff', 'timeout --signal KILL 5 git apply p.diff', 'nice --adjustment 5 git apply p.diff',
+      'sudo --user root git apply p.diff', '/usr/lib/git-core/git-apply p.diff',
       // verifier round 4: a link a diff creates to a high-risk file (as `ln -s` is judged)
       'git apply lnk.diff',
       'patch -p1 < p.diff', 'patch -p1 -i p.diff', 'patch --strip=1 --input=p.diff', 'patch < p0.diff -p0', 'cd ./billing && patch -p2 < ../p.diff',
@@ -1373,6 +1378,8 @@ describe('guard: a diff applied is a write on every path it names (PLAN item 2)'
       'git apply tab.diff', 'git apply q2.diff', 'git apply pad.diff',
       // verifier round 13: an unsplit header whose section git closes before a later patch's --- line, an apply run through eval
       'git apply junk.diff', 'git apply blank.diff', 'eval git apply p.diff', 'builtin eval patch -p1 -i p.diff',
+      // verifier round 14: a descriptor duplicated, never a file named by its number
+      'exec 3<p.diff; git apply <&3',
       `! cat > q.diff <<'EOF' && git apply q.diff\n${diff('src/x.py')}EOF`,
       'git diff --output=p.diff HEAD -- billing; git apply p.diff', `cat > q.diff <<'EOF'\n${diff('src/x.py')}EOF\ngit apply q.diff`];
     for (const withCeiling of [false, true]) {
@@ -1416,6 +1423,16 @@ describe('guard: a diff applied is a write on every path it names (PLAN item 2)'
     spawnSync('git', ['config', 'am.threeWay', 'true'], { cwd: d });
     const before = events(d).filter((e) => e.kind === 'unresolved_write').length;
     assertAllowed(await run(GUARD, { input: bash(d, 'git am src.mbox'), cwd: d }));
+    assert.equal(events(d).filter((e) => e.kind === 'unresolved_write').length, before + 1);
+  });
+
+  // verifier round 14: a work tree the repository's own config places elsewhere
+  test('git apply in a repository whose config sets core.worktree is an unresolved write', async () => {
+    const d = repo();
+    files(d);
+    spawnSync('git', ['config', 'core.worktree', join(d, 'billing')], { cwd: d });
+    const before = events(d).filter((e) => e.kind === 'unresolved_write').length;
+    await run(GUARD, { input: bash(d, 'git apply src.diff'), cwd: d });
     assert.equal(events(d).filter((e) => e.kind === 'unresolved_write').length, before + 1);
   });
 

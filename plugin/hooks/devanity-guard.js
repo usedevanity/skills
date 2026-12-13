@@ -662,6 +662,7 @@ function diffText(cmds, k, src, dir, shell) {
   }
   const from = c.reads[c.reads.length - 1];
   if (from === undefined) return null;
+  if (from.startsWith('&')) return null;   // a descriptor copied (`<&3`): what it holds is not read
   if (from !== '') return readFile(from, shell);
   if (firstWriter < k) return null;   // a heredoc's text is certain; a write before it still may change the tree
   return typeof c.stdin === 'string' && c.stdin.length <= DIFF_MAX ? c.stdin : null;
@@ -688,6 +689,9 @@ function diffWrites(cmds, k, dir) {
   const v = c.words.map((w) => w.value);
   let args = v.slice(c.at + 1);
   let tool = path.posix.basename(String(v[c.at] || ''));
+  // git's dashed binaries (`git-apply`, `git-am` in its exec path) are the subcommand itself
+  const dashed = /^git-(apply|am)$/.exec(tool);
+  if (dashed) { tool = 'git'; args = [dashed[1], ...args]; }
   // eval runs its words as a new command line the guard does not read again: an apply among them is not followed
   if (tool === 'eval' && v.slice(c.at + 1).some((a) => /(?:^|\/)(?:git|patch)$/.test(a))) return [{ path: '<diff: applied through eval>', certain: false }];
   let tree = true;   // git: the names land in the working tree, unless it is placed elsewhere
@@ -727,16 +731,17 @@ function diffWrites(cmds, k, dir) {
     return [{ path: '<diff: patch with a backup set by the environment>', certain: false }];
   }
   // a 3-way apply may follow a rename to a path the diff does not name; so may git am where the repository turns it on
-  const threeWay = () => {
-    try { return /threeway/i.test(fs.readFileSync(path.join(commonDirOf(treeOf(dir)) || '', 'config'), 'utf8')); } catch (e) { return false; }
-  };
+  const config = () => { try { return fs.readFileSync(path.join(commonDirOf(treeOf(dir)) || '', 'config'), 'utf8'); } catch (e) { return ''; } };
+  const threeWay = () => /threeway/i.test(config());
+  // the repository's own config may place the work tree elsewhere (core.worktree): its names land where the guard does not follow
+  if (tool === 'git' && dir && /^\s*worktree\s*=/im.test(config())) tree = false;
   if (tool === 'git' && (o.has('-3', '--3way') || (sub === 'am' && dir && threeWay()))) return [{ path: `<diff: git ${sub} three-way>`, certain: false }];
   // reading, never writing: a check, a dry run, git's statistics; --apply or any --no-* may turn the apply back on
   const undoes = (n) => n.startsWith('--no-') && ['check', 'stat', 'numstat', 'summary'].some((w) => w.startsWith(n.slice(5)));
   const applies = o.all.filter((n) => n === '--apply' || (n.startsWith('--no-') && 'apply'.startsWith(n.slice(5)))).pop() === '--apply';
   const reads = o.has('--check', '--stat', '--numstat', '--summary') && !applies && !o.all.some(undoes);
-  if (tool === 'git' && reads) return [];
-  if (tool === 'patch' && o.has('--dry-run')) return [];
+  // a check, a stat or a dry run applies nothing, but a side file it names is still written (`--build-fake-ancestor`, patch -o)
+  const dry = (tool === 'git' && reads) || (tool === 'patch' && o.has('--dry-run'));
   const at = (names, base) => names.map((n) => (base
     ? { path: path.isAbsolute(n) ? n : `${base}${path.sep}${n}`, certain: true }
     : { path: n, certain: false }));
@@ -759,6 +764,7 @@ function diffWrites(cmds, k, dir) {
     // `patch [original [patchfile]]`: a named original takes the whole diff, and -o writes elsewhere instead
     const output = o.last('-o', '--output');
     if (output !== undefined) return output === '-' ? extra : [...extra, ...typed(String(output))];
+    if (dry) return extra;
     if (o.operands[0] !== undefined) return [...extra, ...typed(o.operands[0])];
     const input = o.last('-i', '--input');
     sources = [input === undefined ? '-' : String(input)];
@@ -766,6 +772,7 @@ function diffWrites(cmds, k, dir) {
   // a file git apply writes itself: the index it builds
   const ancestor = tool === 'git' ? o.last('--build-fake-ancestor') : undefined;
   if (ancestor !== undefined) extra.push(UNRESOLVED.test(String(ancestor)) ? { path: String(ancestor), certain: false } : at([String(ancestor)], dir)[0]);
+  if (dry) return extra;
   const out = [...extra];
   for (const src of sources) {
     const text = strip === null ? null : diffText(cmds, k, src, dir, shell);

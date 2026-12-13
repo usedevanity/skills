@@ -417,8 +417,10 @@ const ONLY_SUB = /^(?:\$\([\s\S]*\)|`[\s\S]*`)$/;
 const RESERVED = new Set(['if', 'then', 'else', 'elif', 'fi', 'do', 'done', 'while', 'until', 'for', 'case', 'esac', '!', '{', '}']);
 // Words that run the command after them: [options that take a value, operands before the command].
 // (combined flags: the last letter takes the value, as in `sudo -iu app`)
-const PREFIXES = new Map([['sudo', [/^-[A-Za-z]*[ugCDhpRrT]$/, 0]], ['env', [/^-[uCS]$/, 0]], ['nice', [/^-n$/, 0]], ['exec', [/^-a$/, 0]],
-  ['timeout', [/^-[sk]$/, 1]], ['time', [null, 0]], ['nohup', [null, 0]]]);
+// (a long option with its value in the next word counts the same: `env --unset X`, `timeout --signal KILL`, `sudo --user root`)
+const PREFIXES = new Map([['sudo', [/^-[A-Za-z]*[ugCDhpRrT]$|^--(?:user|group|close-from|chdir|host|prompt|role|type|other-user|command-timeout)$/, 0]],
+  ['env', [/^-[uCS]$|^--(?:unset|chdir|split-string)$/, 0]], ['nice', [/^-n$|^--adjustment$/, 0]], ['exec', [/^-a$/, 0]],
+  ['timeout', [/^-[sk]$|^--(?:signal|kill-after)$/, 1]], ['time', [null, 0]], ['nohup', [null, 0]]]);
 // Commands that run text as a script: eval, ssh's remote side, a trap, a scheduled job, another
 // user's shell, a repeated command. (`source`/`.` run a file, as a shell does its operand.)
 const INTERPRETERS = new Set(['eval', 'trap', 'at', 'batch', 'su', 'watch', 'parallel', 'script']);
@@ -637,6 +639,7 @@ function readShell(s, i, inner, out) {
     }
     else if (r === 'write' || r === 'append') { startCmd().writes.push(word.value); if (r === 'append') cmd.appends = true; }   // `>>` keeps what was there
     else if (r === 'in') startCmd().reads.push(word.value);
+    else if (r === 'dup') startCmd().reads.push(`&${word.value}`);
     else if (r === 'herestring') {   // its text, unless the shell expands or decodes something in it (`$'a\nb'`, `~/x`)
       startCmd().reads.push(''); startCmd().stdin = /[$`\\~]/.test(word.value) ? undefined : `${word.value}\n`; out.data.push(word.value);
     }
@@ -715,7 +718,8 @@ function readShell(s, i, inner, out) {
       const tok = m[1]; i += m[0].length;
       if (tok === '<<<') redirect = 'herestring';
       else if (tok === '<<' || tok === '<<-') redirect = tok === '<<' ? 'heredoc' : 'heredoc-';
-      else if (tok === '<' || tok === '<&') redirect = 'in';
+      else if (tok === '<') redirect = 'in';
+      else if (tok === '<&') redirect = 'dup';   // a descriptor copied (`<&3`), never a file named by its number
       else if (tok === '>&' && /^[\d-]/.test(s[i] || '')) { i++; while (/\d/.test(s[i] || '')) i++; }   // a descriptor copy writes no file
       else redirect = tok === '>>' || tok === '&>>' ? 'append' : 'write';
     } else if (c === "'") {
