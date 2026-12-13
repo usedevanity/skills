@@ -1,5 +1,5 @@
 // What the Devanity ledger holds of one period, as one batch of observations. The ledger counts;
-// this only carries its numbers. A proof's status is the agent saying so, hence `claimed`; the rest
+// this divides its counts, exactly, and carries the results. A proof's status is the agent saying so, hence `claimed`; the rest
 // is what the hooks recorded of the session, hence `extracted`.
 import { ProviderError } from './balance.mjs';
 
