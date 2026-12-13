@@ -596,12 +596,14 @@ const LINES = new WeakMap();
 function lineFacts(cmds) {
   let f = LINES.get(cmds);
   if (f) return f;
-  f = { untrusted: false, background: false, writers: [], git: Infinity };
+  f = { untrusted: false, background: false, writers: [], git: Infinity, patch: Infinity };
   cmds.forEach((x, j) => {
     if (j % 1024 === 0) inBudget();
     if (x.op === '&') f.background = true;
     if (x.words.some((w) => /^(?:PATH|BASH_ENV|ENV)=|\($|^(?:alias|function|enable|hash)$/.test(w.value))) f.untrusted = true;
     if (f.git === Infinity && x.words.some((w) => /GIT_/.test(w.value))) f.git = j;
+    // the variables GNU patch reads (a backup suffix, a version-control style): where its backups land is theirs
+    if (f.patch === Infinity && x.words.some((w) => /SIMPLE_BACKUP_SUFFIX|VERSION_CONTROL|POSIXLY_CORRECT|QUOTING_STYLE/.test(w.value))) f.patch = j;
     if (!readsOnly(x)) f.writers.push(j);
   });
   LINES.set(cmds, f);
@@ -679,6 +681,8 @@ function diffWrites(cmds, k, dir) {
   let tree = true;   // git: the names land in the working tree, unless it is placed elsewhere
   if (v.slice(0, c.at).some((a) => /^(?:-[CD]|--chdir)/.test(a))) dir = null;   // `env -C d`, `sudo -D d`: a directory not followed
   const aliases = new Set();
+  let inline = false;   // git configured inside the command (-c, --config-env): hooks, 3-way, defaults the guard does not follow
+  let sub = null;
   const into = (base, to) => (!base || !to || UNRESOLVED.test(to) || /[{]/.test(to) ? null : path.isAbsolute(to) ? to : `${base}${path.sep}${to}`);
   if (tool === 'git') {
     // set before git or exported earlier in the command: a tree placed elsewhere, configuration that may define an alias
@@ -688,14 +692,16 @@ function diffWrites(cmds, k, dir) {
     let j = 0;
     for (; j < args.length && args[j].startsWith('-'); j++) {
       if (args[j] === '-C') dir = into(dir, args[++j]);
-      else if (args[j] === '-c' || args[j] === '--config-env') { const a = /^alias\.([^=]+)=/.exec(args[++j] || ''); if (a) aliases.add(a[1]); }
-      else if (/^--config-env=alias\./.test(args[j])) aliases.add(/^--config-env=alias\.([^=]+)=/.exec(args[j])?.[1]);
+      else if (args[j] === '-c' || args[j] === '--config-env') { const a = /^alias\.([^=]+)=/.exec(args[++j] || ''); if (a) aliases.add(a[1]); inline = true; }
+      else if (/^--config-env=/.test(args[j])) { const a = /^--config-env=alias\.([^=]+)=/.exec(args[j]); if (a) aliases.add(a[1]); inline = true; }
       else if (/^--(?:git-dir|work-tree|namespace)$/.test(args[j])) { j++; tree = false; }
       else if (/^--(?:git-dir|work-tree)=/.test(args[j])) tree = false;
     }
     // an alias named in the command may run anything, an apply included: not read (one from git's config is not seen)
     if (aliases.has(args[j]) || (configured && !/^(?:apply|am)$/.test(args[j] || ''))) return [{ path: `<diff: git ${args[j]}>`, certain: false }];
     if (args[j] !== 'apply' && args[j] !== 'am') return [];
+    if (inline) return [{ path: `<diff: git ${args[j]} configured in the command>`, certain: false }];
+    sub = args[j];
     args = args.slice(j + 1);
   } else if (tool !== 'patch') return [];
   const o = readOpts(args, APPLY[tool].short, APPLY[tool].long, APPLY[tool].flags || null);
@@ -705,6 +711,14 @@ function diffWrites(cmds, k, dir) {
   if (tool === 'git' && o.has('--continue', '--skip', '--resolved', '-r', '--abort', '--retry')) return [{ path: '<diff: git am resumed>', certain: false }];
   // patch: an option the table does not know may take the next word, which would then read as the file patched
   if (tool === 'patch' && o.unknown) return [{ path: '<diff: patch with an option not read>', certain: false }];
+  if (tool === 'patch' && (lineFacts(cmds).patch <= k || v.slice(0, c.at).some((a) => /SIMPLE_BACKUP_SUFFIX|VERSION_CONTROL|POSIXLY_CORRECT/.test(a)))) {
+    return [{ path: '<diff: patch with a backup set by the environment>', certain: false }];
+  }
+  // a 3-way apply may follow a rename to a path the diff does not name; so may git am where the repository turns it on
+  const threeWay = () => {
+    try { return /threeway/i.test(fs.readFileSync(path.join(commonDirOf(treeOf(dir)) || '', 'config'), 'utf8')); } catch (e) { return false; }
+  };
+  if (tool === 'git' && (o.has('-3', '--3way') || (sub === 'am' && dir && threeWay()))) return [{ path: `<diff: git ${sub} three-way>`, certain: false }];
   // reading, never writing: a check, a dry run, git's statistics; --apply or any --no-* may turn the apply back on
   const undoes = (n) => n.startsWith('--no-') && ['check', 'stat', 'numstat', 'summary'].some((w) => w.startsWith(n.slice(5)));
   const applies = o.all.filter((n) => n === '--apply' || (n.startsWith('--no-') && 'apply'.startsWith(n.slice(5)))).pop() === '--apply';

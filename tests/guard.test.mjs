@@ -1360,6 +1360,10 @@ describe('guard: a diff applied is a write on every path it names (PLAN item 2)'
       // an encoding past a carriage return
       '(cat p.diff; cat src.diff) | git apply', '{ cat p.diff; cat src.diff; } | git apply', 'if true; then cat p.diff; cat src.diff; fi | git apply',
       'patch -p1 < hdr.diff', 'git am --continue < src.diff', 'git am --skip < src.diff', 'git am cr.mbox',
+      // verifier round 11: a backup suffix patch takes from the environment, a 3-way apply that may follow a rename, git configured
+      // inside the command (hooks, defaults)
+      'SIMPLE_BACKUP_SUFFIX=g/x.py patch -b -p1 -i src.diff', 'export VERSION_CONTROL=numbered && patch -b -p1 -i src.diff', 'git am -3 src.mbox',
+      'git apply --3way src.diff', 'git -c am.threeWay=true am src.mbox', 'git -c core.hooksPath=h am src.mbox',
       `! cat > q.diff <<'EOF' && git apply q.diff\n${diff('src/x.py')}EOF`,
       'git diff --output=p.diff HEAD -- billing; git apply p.diff', `cat > q.diff <<'EOF'\n${diff('src/x.py')}EOF\ngit apply q.diff`];
     for (const withCeiling of [false, true]) {
@@ -1394,6 +1398,16 @@ describe('guard: a diff applied is a write on every path it names (PLAN item 2)'
     for (const c of ['git -C .. apply < p.diff', 'cat p.diff | git -C .. apply']) {
       assertBlocked(await run(GUARD, { input: bash(cwd, c), cwd }), 'billing/x.py', '/devanity allow billing/**');
     }
+  });
+
+  // verifier round 11: a repository that turns three-way on for git am
+  test('git am in a repository whose config turns three-way on is an unresolved write', async () => {
+    const d = repo();
+    files(d);
+    spawnSync('git', ['config', 'am.threeWay', 'true'], { cwd: d });
+    const before = events(d).filter((e) => e.kind === 'unresolved_write').length;
+    assertAllowed(await run(GUARD, { input: bash(d, 'git am src.mbox'), cwd: d }));
+    assert.equal(events(d).filter((e) => e.kind === 'unresolved_write').length, before + 1);
   });
 
   test('a diff on a `write: oracle` path goes through and owes the proof, as an Edit there does', async () => {
