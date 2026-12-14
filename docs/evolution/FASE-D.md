@@ -99,7 +99,7 @@ plugin/skills/scorecard/  a segunda capacidade: como um agente usa o registro se
 
 | Perigo | Prevenção | Detecção | Resíduo |
 |---|---|---|---|
-| agente grava um registro `human` contornando a superfície (escrevendo o arquivo à mão, ou tirando `CLAUDECODE` do ambiente) | a superfície grava `agent` numa sessão de agente; o guard já barra escrita em caminho do mapa | o PR mostra o arquivo; `verify` confere digest e autoridade | aceito até um ato digitado (`/devanity accept`) gravar por hook, como o `decide` grava `by: human`; revisar quando um registro `human` for achado sem merge humano |
+| agente grava um registro `human` contornando a superfície (escrevendo o arquivo à mão, ou tirando `CLAUDECODE` do ambiente) | a superfície grava `agent` numa sessão de agente; o guard já barra escrita em caminho do mapa | o PR mostra o arquivo; `verify` confere digest e autoridade | o ato digitado `/devanity accept proposals` grava por hook, como o `decide` grava `by: human`; revisar quando um registro `human` for achado sem merge humano |
 | relógio de quem grava mente (`at` no passado para julgar com régua antiga) | `verify --base` recusa registro novo com `at` anterior ao último da base | idem | um `at` falso mas posterior à base passa; o merge revisado é o controle |
 | dado pessoal entra como valor | o esquema só aceita número, booleano ou um nível declarado; texto livre só em definições e notas | revisão do PR | uma nota de julgamento ou revisão pode conter texto sensível: a skill instrui a nunca pôr dado individual |
 | um registro do ledger do Devanity escrito à mão com data dentro de um período já importado | `import devanity` grava a janela lida, e a parcela de provas, que pode trazer a palavra do agente, é `claimed` | reimportar o período muda o valor, e a observação nova fica ao lado da antiga | o ledger é local e não assinado: o que vem dele vale o que vale o repositório de quem o roda |
@@ -134,4 +134,4 @@ Controle estatístico é leitura, não critério: um limite natural sai dos pró
 
 Encerrado sem construir: uma superfície MCP. Duplicaria a CLI sem capacidade nova (um agente já a chama pelo shell, com `--json`), e uma segunda superfície é uma segunda autoridade a manter igual à primeira.
 
-Esperam fora desta fase: o ato digitado `/devanity accept`, que grava `by: human` por hook (PLAN, item 0); e T3 a T7, que pedem dois ciclos de revisão de um scorecard real.
+O ato digitado `/devanity accept proposals` grava `by: human` por hook (PLAN, item 0). Esperam fora desta fase T3 a T7, que pedem dois ciclos de revisão de um scorecard real.

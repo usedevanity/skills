@@ -194,6 +194,15 @@ export function openRegistry(dir = DEFAULT_DIR) {
       }
       return record;
     },
+    /** Accept a proposal as `by`: what it proposes becomes the definition in force now. */
+    accept(id, by, now = new Date()) {
+      const p = registry.state().proposals.get(id);
+      if (!p) throw new RegistryError(`${id} is no proposal`);
+      // Accepting is defining now: the version in force now is the one superseded.
+      const proposed = { ...p.record.proposes, accepts: id };
+      delete proposed.supersedes;
+      return registry.write(proposed, by, now);
+    },
   };
   return registry;
 }

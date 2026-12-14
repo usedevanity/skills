@@ -378,12 +378,58 @@ function go(cwd, sessionId) {
   });
 }
 
+// `/devanity accept proposals [<id> ...]`: a person accepts what an agent proposed to the scorecard
+// registry: every open proposal in the order they were made, or the ones named in the order typed. A
+// registry that cannot be read whole (a file unread, a record not admitted) is never signed against: what it hides could be what is accepted
+// over. The agent's own
+// command line writes only as the agent; this hook writes as the person who typed the act, named by
+// DEVANITY_PRINCIPAL (`human:<id>`) or else by the session the act was typed in.
+function acceptProposals(args, cwd, sessionId) {
+  const dir = path.join(rt.gitToplevel(cwd) || cwd, '.scorecard');
+  if (!fs.existsSync(dir)) return 'DEVANITY ACCEPT: no scorecard registry here (.scorecard); nothing recorded.';
+  const { openRegistry } = require('../scorecard/core/registry.mjs');
+  const { openProposals } = require('../scorecard/core/read.mjs');
+  const reg = openRegistry(dir);
+  const s = reg.state();
+  const faults = [...s.unreadable, ...s.rejected.map((x) => `${x.record.id}: not admitted: ${x.reason}`)];
+  if (faults.length) {
+    const more = faults.length > 1 ? `, and ${faults.length - 1} more` : '';
+    return `DEVANITY ACCEPT: .scorecard cannot be read whole (${rt.clip(faults[0], 200)}${more}); `
+      + 'nothing recorded. `devanity scorecard verify` lists what to repair.';
+  }
+  const open = new Set(openProposals(s).map((p) => p.id));
+  const named = String(args || '').trim().split(/[\s,]+/).filter(Boolean);
+  if (String(args || '').trim() && !named.length) return 'DEVANITY ACCEPT: usage is `/devanity accept proposals [<id> …]`; nothing recorded.';
+  const ids = named.length ? named : [...open];
+  if (!ids.length) return 'DEVANITY ACCEPT: no open proposal in .scorecard; nothing recorded.';
+  const principal = /^human:(.+)$/.exec(process.env.DEVANITY_PRINCIPAL || '');
+  const by = { kind: 'human', id: principal ? principal[1] : `typed:${sessionId || 'session'}` };
+  const done = [];
+  const said = [];
+  for (const id of ids) {
+    if (!open.has(id)) { said.push(`  ${rt.clip(id, 40)} is no open proposal`); continue; }
+    try {
+      const r = reg.accept(id, by);
+      done.push(`${r.kind} ${r.key}`);
+    } catch (e) { said.push(`  ${rt.clip(id, 40)} not accepted: ${rt.clip(e.message, 200)}`); }
+  }
+  const keys = done.length ? `: ${done.slice(0, 10).join(', ')}${done.length > 10 ? ', …' : ''}` : '';
+  return [
+    `DEVANITY ACCEPT: ${done.length} proposal(s) accepted as human:${by.id} in .scorecard${keys}.`,
+    ...said.slice(0, 10),
+    ...(said.length > 10 ? [`  … and ${said.length - 10} more not accepted`] : []),
+    ...(done.length ? ['The records are files in the working tree: commit them like any change.'] : []),
+  ].join('\n');
+}
+
 // `/devanity accept [--except <id> <option>, <id> <option>]`: the review batch. Every pending
 // provisional decision is answered with the label its recommendation named; the exceptions are
 // answered as given (a `no` rejects: the slice is reverted by the agent, the rule is not written).
 function accept(args, cwd, sessionId) {
-  if (!ledger.ledgerDir(cwd)) return 'DEVANITY ACCEPT: no ledger here (not a git repository); nothing recorded.';
   const text = String(args || '').trim();
+  const props = /^proposals?(?:\s+([\s\S]*))?$/i.exec(text);
+  if (props) return acceptProposals(props[1], cwd, sessionId);
+  if (!ledger.ledgerDir(cwd)) return 'DEVANITY ACCEPT: no ledger here (not a git repository); nothing recorded.';
   const m = /^(?:--except\s+(.*))?$/s.exec(text);
   if (!m) return 'DEVANITY ACCEPT: usage is `/devanity accept [--except <id> <option>, <id> <option>]`.';
   const out = [];
@@ -729,6 +775,7 @@ const HELP = [
   '  /devanity go                approve the open change\'s scope: it may write there until it closes, 24 h at most',
   '  /devanity decide <id> <n>   answer a question with option n (or its label); several: `G-1 1, G-2 2`',
   '  /devanity accept            answer every provisional question with its recommendation',
+  '  /devanity accept proposals  accept the scorecard proposals (or the ids named) as yours',
   '  /devanity allow <glob>      let edits under a path through (`--standing`: for good)',
   '  /devanity pending           the questions and permissions waiting, with their options',
   '  /devanity status            the open change, what is owed, and what devanity caught here',
