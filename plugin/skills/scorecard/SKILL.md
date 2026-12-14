@@ -24,7 +24,7 @@ Inside an agent session every write is yours, as an agent, whatever you pass:
 
 | Record | You | A person |
 |---|---|---|
-| subject, scorecard, element, measure, link, criterion | `propose` it, with the reason | `record` it, or `accept <proposal-id>` |
+| subject, scorecard, element, measure, link, criterion | `propose` it, with the reason | `record` it, `accept <proposal-id>`, or type `/devanity accept proposals` in the session |
 | observation | `record` or `import`; your own report is origin `claimed`, never `extracted` or `attested` | `record` |
 | judgment, review | never: draft it in your reply | `record` it |
 

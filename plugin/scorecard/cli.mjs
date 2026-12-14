@@ -243,12 +243,8 @@ export function run(argv, { env = process.env, cwd = process.cwd(), stdin = () =
       }
       case 'accept': {
         const id = need(rest[0], 'a proposal id');
-        const p = reg.state().proposals.get(id);
-        if (!p) throw new UsageError(`${id} is no proposal`);
-        // Accepting is defining now: the version in force now is the one superseded.
-        const proposed = { ...p.record.proposes, accepts: id };
-        delete proposed.supersedes;
-        const r = write(proposed);
+        if (!reg.state().proposals.get(id)) throw new UsageError(`${id} is no proposal`);
+        const r = reg.accept(id, by, now());
         emit(r, (x) => `${x.id} ${x.kind} ${x.key} accepts ${id}`);
         break;
       }
