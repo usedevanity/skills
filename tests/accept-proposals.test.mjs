@@ -4,12 +4,13 @@
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, rmSync, renameSync, symlinkSync, readdirSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, renameSync, symlinkSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { run as cliRun } from '../plugin/scorecard/cli.mjs';
-import { openRegistry } from '../plugin/scorecard/core/registry.mjs';
+import { openRegistry, pathOf } from '../plugin/scorecard/core/registry.mjs';
+import { digestOf } from '../plugin/scorecard/core/records.mjs';
 import { openProposals } from '../plugin/scorecard/core/read.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -74,7 +75,7 @@ describe('a typed act accepts the scorecard proposals (PLAN item 0)', () => {
     assert.match(out, /1 proposal\(s\) accepted/, out);
     assert.match(out, /nope is no open proposal/, out);
     assert.deepEqual(openProposals(state(d)).map((p) => p.id), [ids[0]]);
-    assert.equal(state(d).defs.get('m.y').head.by.kind, 'human', 'a person with no principal named is still a person');
+    assert.deepEqual(state(d).defs.get('m.y').head.by, { kind: 'human', id: 'typed:s1' }, 'a person with no principal named is named by the session');
   });
 
   test('the agent cannot do it: not by the command line, nor by a message that only quotes the act', async () => {
@@ -91,6 +92,14 @@ describe('a typed act accepts the scorecard proposals (PLAN item 0)', () => {
     symlinkSync(join(d, '.scorecard', 'real'), join(d, '.scorecard', 'records'));
     assert.match(await typed(d, '/devanity accept proposals'), /cannot be read whole.*nothing recorded/s);
     assert.equal(readdirSync(join(d, '.scorecard', 'real'), { recursive: true }).filter((f) => f.endsWith('.json')).length, 3);
+    const r = withProposals().d;   // a record the registry does not admit, placed by hand
+    const sealed = cliRun(['propose', '-', '--rationale', 'x', '--json'], { env: agent, cwd: r, stdin: () => JSON.stringify({ kind: 'measure', key: 'm.z', title: 'z', method: 'objective', scale: 'ratio' }) });
+    const p = JSON.parse(sealed.stdout)[0];
+    const forged = { ...p, kind: 'measure', key: 'm.z', title: 'z', method: 'objective', scale: 'ratio', supersedes: null };
+    delete forged.proposes; delete forged.rationale;
+    forged.digest = digestOf(forged);
+    writeFileSync(join(r, '.scorecard', pathOf(p.id)), JSON.stringify(forged));
+    assert.match(await typed(r, '/devanity accept proposals'), /not admitted.*nothing recorded/s);
     const e = withProposals().d;
     assert.match(await typed(e, '/devanity accept proposals , ,'), /usage/);
     assert.equal(openProposals(state(e)).length, 2);

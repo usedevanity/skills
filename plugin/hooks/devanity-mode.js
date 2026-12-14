@@ -380,7 +380,7 @@ function go(cwd, sessionId) {
 
 // `/devanity accept proposals [<id> ...]`: a person accepts what an agent proposed to the scorecard
 // registry: every open proposal in the order they were made, or the ones named in the order typed. A
-// registry that cannot be read whole is never signed against: what it hides could be what is accepted
+// registry that cannot be read whole (a file unread, a record not admitted) is never signed against: what it hides could be what is accepted
 // over. The agent's own
 // command line writes only as the agent; this hook writes as the person who typed the act, named by
 // DEVANITY_PRINCIPAL (`human:<id>`) or else by the session the act was typed in.
@@ -391,9 +391,10 @@ function acceptProposals(args, cwd, sessionId) {
   const { openProposals } = require('../scorecard/core/read.mjs');
   const reg = openRegistry(dir);
   const s = reg.state();
-  if (s.unreadable.length) {
-    const more = s.unreadable.length > 1 ? `, and ${s.unreadable.length - 1} more` : '';
-    return `DEVANITY ACCEPT: .scorecard cannot be read whole (${rt.clip(s.unreadable[0], 200)}${more}); `
+  const faults = [...s.unreadable, ...s.rejected.map((x) => `${x.record.id}: not admitted: ${x.reason}`)];
+  if (faults.length) {
+    const more = faults.length > 1 ? `, and ${faults.length - 1} more` : '';
+    return `DEVANITY ACCEPT: .scorecard cannot be read whole (${rt.clip(faults[0], 200)}${more}); `
       + 'nothing recorded. `devanity scorecard verify` lists what to repair.';
   }
   const open = new Set(openProposals(s).map((p) => p.id));
