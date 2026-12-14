@@ -379,7 +379,9 @@ function go(cwd, sessionId) {
 }
 
 // `/devanity accept proposals [<id> ...]`: a person accepts what an agent proposed to the scorecard
-// registry, every open proposal or the ones named, in the order they were made. The agent's own
+// registry: every open proposal in the order they were made, or the ones named in the order typed. A
+// registry that cannot be read whole is never signed against: what it hides could be what is accepted
+// over. The agent's own
 // command line writes only as the agent; this hook writes as the person who typed the act, named by
 // DEVANITY_PRINCIPAL (`human:<id>`) or else by the session the act was typed in.
 function acceptProposals(args, cwd, sessionId) {
@@ -388,8 +390,15 @@ function acceptProposals(args, cwd, sessionId) {
   const { openRegistry } = require('../scorecard/core/registry.mjs');
   const { openProposals } = require('../scorecard/core/read.mjs');
   const reg = openRegistry(dir);
-  const open = new Set(openProposals(reg.state()).map((p) => p.id));
+  const s = reg.state();
+  if (s.unreadable.length) {
+    const more = s.unreadable.length > 1 ? `, and ${s.unreadable.length - 1} more` : '';
+    return `DEVANITY ACCEPT: .scorecard cannot be read whole (${rt.clip(s.unreadable[0], 200)}${more}); `
+      + 'nothing recorded. `devanity scorecard verify` lists what to repair.';
+  }
+  const open = new Set(openProposals(s).map((p) => p.id));
   const named = String(args || '').trim().split(/[\s,]+/).filter(Boolean);
+  if (String(args || '').trim() && !named.length) return 'DEVANITY ACCEPT: usage is `/devanity accept proposals [<id> …]`; nothing recorded.';
   const ids = named.length ? named : [...open];
   if (!ids.length) return 'DEVANITY ACCEPT: no open proposal in .scorecard; nothing recorded.';
   const principal = /^human:(.+)$/.exec(process.env.DEVANITY_PRINCIPAL || '');
@@ -406,7 +415,8 @@ function acceptProposals(args, cwd, sessionId) {
   const keys = done.length ? `: ${done.slice(0, 10).join(', ')}${done.length > 10 ? ', …' : ''}` : '';
   return [
     `DEVANITY ACCEPT: ${done.length} proposal(s) accepted as human:${by.id} in .scorecard${keys}.`,
-    ...said,
+    ...said.slice(0, 10),
+    ...(said.length > 10 ? [`  … and ${said.length - 10} more not accepted`] : []),
     ...(done.length ? ['The records are files in the working tree: commit them like any change.'] : []),
   ].join('\n');
 }

@@ -4,7 +4,7 @@
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, renameSync, symlinkSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -83,6 +83,17 @@ describe('a typed act accepts the scorecard proposals (PLAN item 0)', () => {
     assert.equal(r.code, 2);
     assert.equal(await typed(d, 'as I said: /devanity accept proposals').then((o) => /accepted/.test(o)), false);
     assert.equal(openProposals(state(d)).length, 2);
+  });
+
+  test('a registry that cannot be read whole is never signed against; an act naming nothing is no act', async () => {
+    const { d } = withProposals();
+    renameSync(join(d, '.scorecard', 'records'), join(d, '.scorecard', 'real'));
+    symlinkSync(join(d, '.scorecard', 'real'), join(d, '.scorecard', 'records'));
+    assert.match(await typed(d, '/devanity accept proposals'), /cannot be read whole.*nothing recorded/s);
+    assert.equal(readdirSync(join(d, '.scorecard', 'real'), { recursive: true }).filter((f) => f.endsWith('.json')).length, 3);
+    const e = withProposals().d;
+    assert.match(await typed(e, '/devanity accept proposals , ,'), /usage/);
+    assert.equal(openProposals(state(e)).length, 2);
   });
 
   test('no registry here: nothing is written, and the act says so', async () => {
