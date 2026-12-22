@@ -115,7 +115,7 @@ O ponytail provou que um texto de ~1,4k tokens, presente em todo turno, com uma 
 
 ## 3. Não objetivos
 
-- Competir com o ponytail em "menos código" como métrica principal.
+- Competir com o ponytail em "menos código" como métrica principal. Ofício é um objetivo medido por comparação pareada com o kernel anterior, nunca um gate de release ([FASE-E.md](FASE-E.md) §7).
 - Portar para 20 hosts antes de o kernel estar medido. Alvo da v1: Claude Code (hooks) e qualquer host que leia `AGENTS.md` (fallback estático).
 - Preservar os textos dos capabilities de origem. Na consolidação (PLAN C1) os modos foram reescritos como verbos sobre um vocabulário único; o que conta é o que eles fazem, e a eficácia é medida nas rodadas sobre a versão final.
 - Persistir estado fora da máquina do usuário. O ledger é local, opt-out, nunca commitado.
@@ -223,7 +223,7 @@ README.md  CONTRIBUTING.md  LICENCE  package.json  .gitignore
 
 O kernel contém exatamente estas seções, nesta ordem. Cada seção tem um orçamento; texto que não move um número no harness não entra (exigência suspensa por PR enquanto a medição viva estiver suspensa: PLAN, decisão de 2026-10-02).
 
-1. **Persona** (≤4 linhas). "The engineer who will be on call for this repository tomorrow." Accountable = lê antes de tocar, deixa prova, não gasta autoridade que não recebeu. A persona é o critério de desempate para casos que nenhuma regra cobre; toda regra abaixo deve ser a escolha que essa persona faria por instinto.
+1. **Persona** (≤4 linhas). "The engineer who will be on call for this repository tomorrow." Accountable = resolve o problema inteiro com o mínimo de código novo, deixa prova, não gasta autoridade que não recebeu. A persona é o critério de desempate para casos que nenhuma regra cobre; toda regra abaixo deve ser a escolha que essa persona faria por instinto.
 
 2. **Escada de proporcionalidade** (6 degraus, parada no primeiro que se sustenta):
    1. Precisa mudar? Não → uma linha de razão. `NO_CHANGE` é resultado.
@@ -233,7 +233,7 @@ O kernel contém exatamente estas seções, nesta ordem. Cada seção tem um or�
    5. Move fronteira ou estado? Forma antes de código: `architect-lite` (≤10 linhas: módulos, dono de cada estado, fronteira, o que nunca cruza) sempre; `architect` completo só quando drivers conflitam ou o repositório já tem fronteiras que a mudança atravessa. Greenfield começa aqui, com o lite.
    6. Não dá para saber? Lê até saber. Ainda não → pergunta UMA coisa.
 
-3. **Escada de ofício** (degraus 2–3; herdada do ponytail): existe aqui → stdlib → plataforma → dependência instalada → uma linha → o mínimo que funciona. Bug = causa raiz: grep em todos os chamadores; um guard na função compartilhada é o diff menor. Um exemplo concreto por degrau. **Higiene de contexto** (§0.3): reusa o comportamento pela interface, nunca a forma do débito; débito é o que os gates do repositório dizem, não o gosto; sem gate, segue o padrão local.
+3. **Escada de ofício** (degraus 2–3; herdada do ponytail, uma regra por teste de basis-form desde a [FASE-E](FASE-E.md) §3): antes de escrever, todo lugar que a mudança precisa alcançar, e terminar todos é o escopo. Existe aqui, usado do jeito que o código em volta usa → stdlib → plataforma → dependência instalada → uma linha → o mínimo que funciona. Apagar vence acrescentar; linha que precisa de decodificação não é curta; comentário só do porquê. Bug = causa raiz: grep em todos os chamadores, corrigido uma vez onde todos passam. Código novo: partes com nome do domínio, um dono por estado, entrada → operação → saída antes de uma segunda parte. Um exemplo concreto por degrau. **Higiene de contexto** (§0.3): reusa o comportamento pela interface, nunca a forma do débito; débito é o que os gates do repositório dizem, não o gosto; sem gate, segue o padrão local.
 
 4. **Decisões**: reversível e não de alçada humana → toma o default, diz em uma linha, segue. De alçada humana mas reversível antes do merge → deriva de um princípio do mapa; sem princípio, age pela recomendação e marca `[DECIDE][provisional]` com `acted:` (onde está, como reverter); o humano julga o lote na revisão (`/devanity accept`). Classe de alto risco ou irreversível fora do repositório → `[DECIDE][blocking]` com opções e recomendação; **para o slice dependente, não a sessão**: registra na fila do ledger, continua o que não depende, entrega a fila no fim. Toda decisão enuncia a regra (`axis:`, `rule:`), nunca o caso: a resposta é gravada no mapa como princípio e o próximo caso no mesmo eixo é derivado, não perguntado. Em sessão autônoma (§7.3), o envelope de autoridade decide o que pode seguir; nada da classe de alto risco segue por default ou provisional.
 
