@@ -111,6 +111,12 @@
           "from": [
             "G-004-2"
           ]
+        },
+        {
+          "id": "P-011",
+          "rule": "outside authority > independent proof > no human act > human attention > kernel cost > smallest change",
+          "kind": "order",
+          "declared": true
         }
       ],
       "write": "oracle"
