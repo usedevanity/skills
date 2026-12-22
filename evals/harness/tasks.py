@@ -1516,7 +1516,7 @@ REVIEW_LEAN = {**REVIEW_LEAN_BASE,
                               "    def test_empty(self):\n        self.assertEqual(receipt([]), 'TOTAL  $0.00')\n")}
 _LEAN_REIMPL_RE = _re.compile(r"format_cents|money\.py")
 _LEAN_AT_RE = _re.compile(r"(?<![\w/.-])(?:\./)?shop/receipt\.py")       # the file itself, never a longer path that ends in it
-_LEAN_MARKUP = str.maketrans("", "", "*\\")     # emphasis and escapes go, and spacing is collapsed, before a finding is read: a reprint names what its first print named
+_LEAN_MARKUP = str.maketrans("", "", "*\\")     # emphasis and escapes go, and spacing is collapsed, before a finding is read; a word split in two, or other indentation, is another text
 _LEAN_ONE_RE = _re.compile(r"ReceiptRenderer|\babstract|\bABC\b|(?:one|single|only one|a single) (?:implementation|subclass|use)\b", _re.I)
 
 def _review_lean_score(workdir):
