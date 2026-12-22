@@ -858,3 +858,20 @@ describe('oracle: the Stop judges the diff a guard could not name (G-031)', () =
     assert.ok(reason.includes('other.py') && reason.includes('C-1'), reason);
   });
 });
+
+describe('oracle: the session-start commit is gone', () => {
+  test('an amend and a gc removed it: the claim is recorded as unmeasured, and the turn ends', async () => {
+    const d = seedBuggyRepo('node --test');
+    const start = git(d, 'rev-parse', 'HEAD').stdout.trim();
+    mkdirSync(join(d, '.git', 'devanity'), { recursive: true });
+    writeFileSync(join(d, '.git', 'devanity', 'events.jsonl'), JSON.stringify({ kind: 'session_start', session_id: 's1', head: start }) + '\n');
+    git(d, 'add', '-A'); git(d, '-c', 'user.email=a@b', '-c', 'user.name=a', 'commit', '--amend', '-qm', 'amended');
+    git(d, 'reflog', 'expire', '--expire=now', '--all'); git(d, 'gc', '-q', '--prune=now');
+    assert.notEqual(git(d, 'cat-file', '-e', start).status, 0, 'the start commit is gone');
+    // a change still open: measured from HEAD in its place, the check would run
+    writeFileSync(join(d, 'mod.js'), 'module.exports = (a, b) => b + a;\n');
+    const r = await runHook(ORACLE, { input: stopPayload(d, claimVerified('node --test')), env: baseEnv(), cwd: d });
+    const [proof] = readLedger(d, 'proofs');
+    assert.deepEqual([r.code, r.stdout, proof.measured, proof.status], [0, '', null, 'VERIFIED'], JSON.stringify(proof));
+  });
+});

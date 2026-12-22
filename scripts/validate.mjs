@@ -7,6 +7,7 @@ import { readdirSync, readFileSync, existsSync, statSync } from 'node:fs';
 import { join, dirname, resolve, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import { isBuiltin } from 'node:module';
 
 // Drop fenced code blocks so illustrative example paths (e.g. src/foo.ts) aren't treated as references.
 const stripFences = (text) => {
@@ -384,6 +385,17 @@ export function validate(skillsDir) {
   return [...new Set(errors)];
 }
 
+// The modules a source names in an ordinary import, export … from, or require.
+// deferred: a tripwire over text, not a parser, so it can err both ways. A load it misses (a name built
+// at run time, another loader, a comment marker inside a string on the same line) is review's to catch,
+// and one it reads in a string or a trailing comment is reworded; revisit when a dependency gets past it.
+export function loadsOf(source) {
+  const code = source.replace(/^[ \t]*\/\*[^]*?\*\//gm, '').replace(/(^|\s)\/\/.*$/gm, '');
+  const called = [...code.matchAll(/\b(?:require|import)\s*\(\s*(['"`])([^'"`\n$]+)\1/g)].map((m) => m[2]);
+  const stated = [...code.matchAll(/(?:^|[;}])\s*(?:import|export)\b\s*(?:[^'"`;()]*?\bfrom\s*)?['"]([^'"\n]+)['"]/gm)].map((m) => m[1]);
+  return [...called, ...stated];
+}
+
 // The repository around the skill, checked against what is on disk: the deliberate capability, mode
 // and agent sets, retired names and token spellings, canonical repository identity, one release
 // version, protocol JSON, and the ported harness attribution.
@@ -427,6 +439,26 @@ export function checkRepository(root) {
   const agents = readdirSync(join(root, 'plugin', 'agents')).filter((name) => name.endsWith('.md')).sort();
   if (agents.join(',') !== expectedAgents.join(',')) {
     fail(`plugin/agents/ must be the deliberate role set (${expectedAgents.join(', ')}); found: ${agents.join(', ')}`);
+  }
+
+  // Always on is the product: the host loads the skill for any coding task, by a description that says
+  // so and names what it is not for, never by a keyword. A key that hides it from the model ends that.
+  const always = 'plugin/skills/devanity/SKILL.md';
+  const front = existsSync(join(root, always)) ? (/^---\n([^]*?)\n---/.exec(read(always)) || ['', ''])[1] : '';
+  if (front.includes('disable-model-invocation')) fail(`${always} sets disable-model-invocation: the skill is always on`);
+  const described = (/(?:^|\n)description:([^]*?)(?=\n\S|$)/.exec(front) || ['', ''])[1].replace(/\s#.*/g, '').replace(/\s+/g, ' ');
+  for (const phrase of ['any coding task', 'Do NOT use for']) if (!described.includes(phrase)) fail(`${always}: the description lacks "${phrase}"`);
+  // The route is the main session's: a subagent works from its own contract.
+  for (const name of agents) if (read(`plugin/agents/${name}`).includes('modes/lead.md')) fail(`plugin/agents/${name} loads modes/lead.md: the route is never a subagent's`);
+  // Dependency-free: what runs in a user's session or gates CI loads node's own modules, files beside
+  // it and, in the band, what the host provides.
+  const allowed = (rel, id) => isBuiltin(id) || (id.startsWith('.') && !id.split('/').includes('node_modules'))
+    || (rel.startsWith('plugin/hooks/band/') && /^claude-code(?:\/|$)/.test(id));
+  for (const dir of ['plugin/hooks', 'plugin/scripts', 'plugin/scorecard', 'scripts']) {
+    for (const name of readdirSync(join(root, dir), { recursive: true }).map((n) => String(n).replace(/\\/g, '/')).filter((n) => /\.[cm]?[jt]sx?$/.test(n))) {
+      const rel = `${dir}/${name}`;
+      for (const id of loadsOf(read(rel))) if (!allowed(rel, id)) fail(`${rel} loads ${id}: only node's own modules and relative files`);
+    }
   }
 
   // Repository migration is complete only when published install/source references use the canonical repo.

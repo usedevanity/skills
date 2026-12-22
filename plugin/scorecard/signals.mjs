@@ -1,6 +1,7 @@
 // A series read as a process: an individuals chart (XmR) with natural process limits, the mean
 // ± 2.66 times the mean moving range (Wheeler). A signal says the process changed; inside the limits
-// a value is routine variation, and reading a rise or a fall into it is reading noise.
+// a value is routine variation, and reading a rise or a fall into it is reading noise. A reading, never
+// a criterion: the limits come from the series, so a criterion on them would let it set its own bar.
 import { ReadError, series } from './core/index.mjs';
 
 const MIN = 6;
