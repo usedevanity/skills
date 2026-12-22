@@ -1,6 +1,6 @@
 # Devanity — Fase E: ofício medido
 
-Status: pedida pelo mantenedor em 2026-12-22 ("consolide e faça a convergência… tudo que for melhoria de pareto já considere aprovado… crie o plano e implemente completo"). Texto e instrumento entram neste PR sobre checks offline; **nenhuma afirmação de eficácia** até a rodada do §7. O mantenedor respondeu G-001 (rodar agora) e G-002 (aceitar) em 2026-12-22 e fechou a implementação no mesmo dia, julgando-a melhoria: juízo dele, não medida. A rodada do §7 não rodou (o ambiente não tem a credencial da API); segue devida, com o caminho provado até a autenticação (RUNBOOK, passo 5b e notas do ambiente), e o critério de saída vale quando ela rodar.
+Status: pedida pelo mantenedor em 2026-12-22 ("consolide e faça a convergência… tudo que for melhoria de pareto já considere aprovado… crie o plano e implemente completo"). Texto e instrumento entraram no PR #107 sobre checks offline; **nenhuma afirmação de eficácia** até a rodada do §7. O mantenedor respondeu G-001 (rodar agora), G-002 (aceitar) e G-003 (aceitar) em 2026-12-22 e fechou a implementação no mesmo dia, julgando-a melhoria: juízo dele, não medida. A rodada do §7 não rodou (o ambiente não tem a credencial da API); segue devida, com o caminho provado até a autenticação (RUNBOOK, passo 5b e notas do ambiente), e o critério de saída vale quando ela rodar.
 
 Companheiro de [SPEC.md](SPEC.md) e [PLAN.md](PLAN.md).
 
@@ -99,6 +99,7 @@ Emenda de 2026-12-22, antes de qualquer célula: a pergunta da rodada é se o te
   - derivation: SPEC §3 (não competir em "menos código" como métrica principal).
   - acted: as tarefas do estágio `craft` estão em `DIAGNOSTIC` (`evals/harness/tasks.py`); vira gate movendo-as para `CRITERIA`.
   - recommendation: aceitar, p=0.8.
+  - **respondida** pelo mantenedor em 2026-12-22: aceitar (`/devanity decide G-003 accept --path evals/harness/**`).
 
 ## 9. Os invariantes
 
