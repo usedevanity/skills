@@ -191,6 +191,33 @@ describe('rules: matching', () => {
     assert.ok(rules.globToRegExp('src/**/*.py').test('src/a\n/b.py'));
   });
 
+  // In a child with a deadline: a matcher that backtracks would hold this process, not fail it.
+  test('a glob of many stars is matched in time, whatever the path', () => {
+    const cases = [
+      [`${'*a'.repeat(12)}*b`, 'a'.repeat(40)], [`${'**/'.repeat(12)}x`, `${'a/'.repeat(200)}y`], [`${'*?'.repeat(20)}Z`, 'a'.repeat(400)],
+      ['*'.repeat(41) + 'Z', 'a'.repeat(400)], [`${'*a'.repeat(40)}Z`, 'a'.repeat(4096)], [`${'**a'.repeat(3)}Z`, 'a'.repeat(4096)],
+      [`*${'a'.repeat(2000)}*${'a'.repeat(1000)}b`, 'a'.repeat(4096)],
+    ];
+    const code = `const { globToRegExp } = require(${JSON.stringify(join(root, 'plugin', 'hooks', 'devanity-rules.js'))});
+      for (const [g, p] of ${JSON.stringify(cases)}) if (globToRegExp(g).test(p)) throw new Error('matched ' + g.slice(0, 20));`;
+    const r = spawnSync(process.execPath, ['-e', code], { encoding: 'utf8', timeout: 4000 });
+    assert.equal(r.status, 0, r.error ? String(r.error) : r.stderr);
+  });
+
+  // The expression the glob spells is the reference: every glob answers as it does, however it is run.
+  test('a glob answers as the expression it spells', () => {
+    const spelled = (glob) => new RegExp(`^${glob.replace(/\*\*\/|\*\*|\*|\?|[.+^${}()|[\]\\]/g, (t) => ({ '**/': '(?:.*/)?', '**': '.*', '*': '[^/]*', '?': '[^/]' })[t] || `\\${t}`)}$`, 's');
+    let seed = 7; const rnd = (n) => { seed = (seed * 48271) % 2147483647; return seed % n; };
+    const G = ['*', '**', '**/', '?', 'a', 'b', '/', '.', '(', '$', '\\', '\n', '*', '**/']; const P = ['a', 'b', '/', '.', '(', '$', '\\', '\n', 'a', '/'];
+    const draw = (from, n) => Array.from({ length: n }, () => from[rnd(from.length)]).join('');
+    let hits = 0;
+    for (let n = 0; n < 40000; n++) {
+      const g = draw(G, 1 + rnd(8)); const p = draw(P, rnd(9)); const want = spelled(g).test(p);
+      assert.equal(rules.globToRegExp(g).test(p), want, JSON.stringify([g, p])); hits += want;
+    }
+    assert.ok(hits > 2000, `${hits} pairs matched: the draw must exercise both answers`);
+  });
+
   test('relPath normalizes and rejects escapes', () => {
     const d = fresh();
     assert.equal(rules.relPath(d, join(d, 'a', 'b.py')), 'a/b.py');

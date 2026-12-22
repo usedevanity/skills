@@ -51,23 +51,37 @@ function stripBom(text) { return String(text || '').replace(/^﻿/, ''); }
 
 function authorityRank(a) { return AUTHORITIES.indexOf(a); }
 
-// Minimal glob → RegExp: `**` crosses directories, `*` and `?` stay within one segment.
-// Anchored, POSIX separators; a Windows path is normalized by the caller (relPath). Dot-all, so a
-// newline a file name may hold never takes the path out of the entry that covers it.
+// Minimal glob matcher, read through `.test(path)`: `**` crosses directories, `*` and `?` stay within
+// one segment. Anchored, POSIX separators; a Windows path is normalized by the caller (relPath). A
+// newline is a character like any other: a file name that holds one stays in the entry that covers it.
+// A glob with at most one star is run as the expression it spells. With more, the engine would try every
+// way the stars can share the path, without bound, so `walkGlob` reads it instead.
+const SPELLED = { '**/': '(?:.*/)?', '**': '.*', '*': '[^/]*', '?': '[^/]' };
 function globToRegExp(glob) {
-  let re = '';
-  for (let i = 0; i < glob.length; i++) {
-    const c = glob[i];
-    if (c === '*') {
-      if (glob[i + 1] === '*') {
-        i++;
-        if (glob[i + 1] === '/') { i++; re += '(?:.*/)?'; } else re += '.*';
-      } else re += '[^/]*';
-    } else if (c === '?') re += '[^/]';
-    else if ('.+^${}()|[]\\'.includes(c)) re += '\\' + c;
-    else re += c;
+  const tokens = glob.match(/\*\*\/|\*\*|[^]/g) || [];
+  if (tokens.filter((t) => t[0] === '*').length > 1) return { test: (path) => walkGlob(tokens, String(path)) };
+  return new RegExp(`^${tokens.map((t) => SPELLED[t] || t.replace(/[.+^${}()|[\]\\]/, '\\$&')).join('')}$`, 's');
+}
+
+// Every place in the glob the path read so far can stand at, moved together one character at a time: at
+// most the path's length times the glob's. A place is the index of the next token; `~k` is inside the
+// directories a `**/` at k is crossing, which only a `/` leaves.
+function walkGlob(tokens, path) {
+  const reach = (places, k) => {   // a star may also match nothing, so the place after it is reached too
+    for (; !places.has(k); k++) { places.add(k); if (!tokens[k] || tokens[k][0] !== '*') return; if (tokens[k] === '**/') places.add(~k); }
+  };
+  let places = new Set(); reach(places, 0);
+  for (let i = 0; i < path.length && places.size; i++) {
+    const c = path[i]; const next = new Set();
+    for (const k of places) {
+      const t = tokens[k];
+      if (k < 0) { next.add(k); if (c === '/') reach(next, ~k + 1); }
+      else if (t === '**' || (t === '*' && c !== '/')) reach(next, k);
+      else if (t === c || (t === '?' && c !== '/')) reach(next, k + 1);
+    }
+    places = next;
   }
-  return new RegExp('^' + re + '$', 's');
+  return places.has(tokens.length);
 }
 
 // Paths no rules file can demote: rewriting them is how an agent would grant itself authority. Only
