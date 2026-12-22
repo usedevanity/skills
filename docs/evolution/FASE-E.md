@@ -98,7 +98,7 @@ Braços `baseline`, `ponytail`, `devanity-base`, `devanity`; estágio `craft` ma
 
 ## 9. O que espera um ato do mantenedor
 
-`scripts/**` e `plugin/hooks/**` são `high-risk` com `"write": "oracle"`, e o oráculo só concede a sessões com início registrado no repositório; a sessão que escreveu esta fase começou fora dele, então o guard parou as duas escritas abaixo. Elas esperam `/devanity allow scripts/** plugin/hooks/**` ou uma sessão iniciada no repositório:
+`scripts/**` e `plugin/hooks/**` são `high-risk` com `"write": "oracle"`, e o oráculo só concede a sessões com início registrado no repositório; a sessão que escreveu esta fase começou fora dele, então o guard parou as duas escritas abaixo. Elas esperam `/devanity allow scripts/**` e `/devanity allow plugin/hooks/**`, cada um como mensagem inteira, ou uma sessão iniciada no repositório:
 
 1. `scripts/kernel.mjs`, `INVARIANTS`: acrescentar `must reach`, `Deletion beats addition`, `one owner`, `needs decoding`. Hoje quem as segura é `tests/kernel-craft.test.mjs`, que sai quando elas entrarem ali.
 2. `plugin/hooks/devanity-runtime.js`, `FALLBACK_KERNEL`: a linha "Writing code" passa a carregar as quatro frases (o teste de `tests/hooks.test.mjs` exige todo invariante no fallback).
