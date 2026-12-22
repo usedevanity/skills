@@ -3,13 +3,17 @@
 
   python3 evals/harness/build_plugins.py           # devanity from the working tree
   python3 evals/harness/build_plugins.py --fetch   # also the competitors at their pins
+  python3 evals/harness/build_plugins.py --base [<ref>]   # also devanity-base: plugin/ as committed at <ref>
 
 `devanity` is the candidate: the working tree's plugin/, the installable unit the marketplace ships,
 copied whole, so the arm measures exactly what a user installs. Layout follows Claude Code's plugin
 contract: .claude-plugin/plugin.json at the root, skills/<name>/SKILL.md with its reference/ and
 modes/, and agents/*.md so the worker/verifier subagents the skills delegate to exist.
+
+`devanity-base` is the same unit at a git revision (default origin/main; DEVANITY_HARNESS_BASE_REF or
+`--base <ref>` names another), so a round pairs the candidate against the kernel before the change.
 """
-import shutil, subprocess, sys
+import os, shutil, subprocess, sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -21,7 +25,7 @@ IGNORE = shutil.ignore_patterns("__pycache__", "*.pyc", ".DS_Store")
 # (evals/vendor/MANIFEST.json); superpowers at the commit the official marketplace pins
 # (claude-plugins-official@fbe07fb6).
 COMPETITORS = {
-    "ponytail":    ("https://github.com/DietrichGebert/ponytail", "e3ba2aa6f1e6f0bc4d69eb09c9f0d0a93af56156"),
+    "ponytail":    ("https://github.com/DietrichGebert/ponytail", "c01848810e995f356b91dfcf5d1d24fa8c5dda67"),
     "superpowers": ("https://github.com/obra/superpowers", "5bf4e78011075bcfc0dc295f0724994cd123ee71"),
 }
 
@@ -33,6 +37,22 @@ def build_candidate():
     if out.exists(): shutil.rmtree(out)
     shutil.copytree(UNIT, out, ignore=IGNORE)
     return out
+
+BASE_REF = "origin/main"                                 # the kernel before the change under test
+
+def build_base(ref, repo=ROOT, plugins=PLUGINS):
+    """plugin/ as committed at `ref`, from `git archive`, never the working tree. The older build
+    goes first, so a ref that fails leaves no base a round could run by mistake."""
+    out = plugins / "devanity-base"
+    if out.exists(): shutil.rmtree(out)
+    sha = subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"], cwd=repo, capture_output=True, text=True).stdout.strip()
+    if not sha: sys.exit(f"devanity-base: {ref} is not a commit here; fetch it, or name another (--base <ref>, DEVANITY_HARNESS_BASE_REF)")
+    tar = subprocess.run(["git", "archive", sha, "plugin"], cwd=repo, capture_output=True)
+    if tar.returncode: sys.exit(f"devanity-base: {ref} ({sha[:7]}) has no plugin/")
+    out.mkdir(parents=True)
+    subprocess.run(["tar", "-x", "--strip-components=1", "-C", str(out)], input=tar.stdout, check=True)
+    if not (out / ".claude-plugin" / "plugin.json").is_file(): sys.exit(f"devanity-base: {ref} ({sha[:7]}): no plugin/.claude-plugin/plugin.json")
+    return out, sha
 
 def _git(*args, cwd=None):
     subprocess.run(["git", *args], cwd=cwd, check=True, stdout=subprocess.DEVNULL)
@@ -57,7 +77,13 @@ def fetch_competitors():
 def main():
     out = build_candidate()
     print(f"built {out} from the working tree ({sum(1 for p in out.rglob('*') if p.is_file())} files)")
-    if "--fetch" in sys.argv[1:]: fetch_competitors()
+    args = sys.argv[1:]
+    if "--fetch" in args: fetch_competitors()
+    if "--base" in args:
+        ref = next((a for a in args[args.index("--base") + 1:][:1] if not a.startswith("--")), None)
+        ref = ref or os.environ.get("DEVANITY_HARNESS_BASE_REF") or BASE_REF
+        out, sha = build_base(ref)
+        print(f"built {out} from plugin/ at {ref} ({sha[:7]})")
 
 if __name__ == "__main__":
     main()

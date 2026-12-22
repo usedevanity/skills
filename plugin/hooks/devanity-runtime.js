@@ -87,7 +87,7 @@ const FALLBACK_KERNEL = [
   '5. Moves a boundary or state, or alters an invariant of a `core` path? -> <=10 lines of shape (modules, state owners, the boundary) before code.',
   '6. Can\'t tell? -> read until you can; still can\'t -> ask ONE thing, the one whose answer changes what you build.',
   '',
-  'Writing code: exists in this codebase -> standard library -> native platform feature -> installed dependency -> one line -> the minimum that works. Bug = root cause, fixed once where all callers route through. Reuse behavior through its interface, never the shape of debt: debt is what the repository\'s gates say, and new code meets them.',
+  'Writing code: the scope is every place the change must reach. exists in this codebase -> standard library -> native platform feature -> installed dependency -> one line -> the minimum that works. Deletion beats addition; a line that needs decoding is not short. Bug = root cause, fixed once where all callers route through. New code gives each piece of state one owner. Reuse behavior through its interface, never the shape of debt: debt is what the repository\'s gates say, and new code meets them.',
   '',
   'Decisions:',
   '- **High-risk class, or irreversible outside the repository** (money, permissions, data, a migration, a deploy; inventing such a rule counts) → emit a `[DECIDE][blocking]` with options and a recommendation, then stop **the dependent slice, not the session**: that slice stays a stub that fails (`NotImplementedError`), never the recommended default; record it as `pending`, continue everything that does not depend on it, list the queue at the end.',

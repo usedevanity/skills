@@ -27,6 +27,11 @@ export const INVARIANTS = [
   'shape of debt',              // context hygiene (SPEC §0.3): reuse behavior, never the shape of debt
   'never weaken',               // verifier sovereignty (SPEC §0.2): no check relaxed to go green
   'a `core` path',              // the pivot-surviving core (SPEC §0.4): its invariants are rung 5
+  // Craft, one phrase per basis-form test (FASE-E); unmeasured until the craft round runs.
+  'must reach',                 // spanning: the scope is every place the change must reach
+  'Deletion beats addition',    // irreducible: nothing that can go
+  'one owner',                  // orthogonal: new code gives each piece of state one owner
+  'needs decoding',             // decodable: a line that needs decoding is not short
 ];
 
 export function checkInvariants(files) {

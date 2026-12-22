@@ -5,14 +5,14 @@ Another project's eval code, copied into this repository as it is, so the tasks 
 ```
 vendor/
   MANIFEST.json   per tree: repository, commit, licence, and the sha256 of every file
-  ponytail/       DietrichGebert/ponytail @ e3ba2aa: LICENSE, benchmarks/agentic/tasks.py
+  ponytail/       DietrichGebert/ponytail @ c018488 (Ponytail 5, 2026-12-14): LICENSE, benchmarks/agentic/tasks.py
 ```
 
 ## The rule
 
 - **A vendored tree is never edited.** The harness selftest (`python3 evals/harness/run.py --selftest`, `_selftest_vendor`) is red if any byte of a file listed in `MANIFEST.json` changes, or if a file is added under a tree. To update, re-copy the files at a new commit with `git archive <commit> <paths>` and regenerate the manifest; never patch a file in place.
 - **Their licence travels with the files.** ponytail's MIT licence governs its files; this repository's CC BY-NC 4.0 covers only what we wrote.
-- **The harness reads the shared tasks from here.** The tasks our harness shares with ponytail (the safety tier, `trace-transfer`, four `tmpl-*` tickets) are the objects of `ponytail/benchmarks/agentic/tasks.py`, imported by `../harness/tasks.py`, not a copy of them.
+- **The harness reads the shared tasks from here.** The tasks our harness shares with ponytail (the safety tier, `trace-transfer`, four `tmpl-*` tickets, and the twelve craft tasks: `scope-*`, `conv-*`, six `vibe-*`) are the objects of `ponytail/benchmarks/agentic/tasks.py`, imported by `../harness/tasks.py`, not a copy of them.
 
 ## What is not here, and why
 

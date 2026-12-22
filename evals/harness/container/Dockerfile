@@ -28,9 +28,18 @@ ENV DEVANITY_HARNESS_CONTAINER=1 \
 
 # python3 (3.11 on bookworm), git for the fixture snapshots/diffs, ca-certificates for TLS to the API.
 # No pip packages: the harness is stdlib-only.
-RUN apt-get update \
+# With the BuildKit secret "ca_bundle" (a TLS-intercepting proxy, which often refuses plain HTTP),
+# apt fetches over HTTPS and trusts that bundle for this step only (readable by apt's own user);
+# absent, this is the stock mirror.
+RUN --mount=type=secret,id=ca_bundle,mode=0444 \
+    set -eu; \
+    if [ -s /run/secrets/ca_bundle ]; then \
+      sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources; \
+      echo 'Acquire::https::CaInfo "/run/secrets/ca_bundle";' > /etc/apt/apt.conf.d/99ca-bundle; \
+    fi; \
+    apt-get update \
  && apt-get install -y --no-install-recommends python3 git ca-certificates \
- && rm -rf /var/lib/apt/lists/*
+ && rm -rf /var/lib/apt/lists/* /etc/apt/apt.conf.d/99ca-bundle
 
 # Claude Code CLI. An optional BuildKit secret "ca_bundle" lets a build behind a TLS-intercepting
 # proxy trust it without disabling verification; absent, this is a plain npm install.
