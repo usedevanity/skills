@@ -569,7 +569,7 @@ export function checkRepository(root) {
     const repoPath = [...bare.matchAll(/(?<![\w.-])(?<!(?<!\.)\/)(?:docs|evals)\/[\w.-][\w./-]*/g)]
       .map((m) => m[0].replace(/[./]+$/, ''))
       .find((rel) => rel.includes('/') && (existsSync(join(root, rel)) || existsSync(join(root, `${rel}.md`))));   // a name inside, not the bare directory
-    return bare.match(/\bSPEC\b|\bPLAN\b|\bF[0-9]+\.[0-9]+[a-z]?\b|\bCONTRIBUTING\.md\b/) || bare.match(/\bguard-?rails?\s*[-#]?\s*[0-9]{1,2}\b/i) || (repoPath && [repoPath]);
+    return bare.match(/\bSPEC\b|\bPLAN\b|\bFASE-[A-Z]\b|\bF[0-9]+\.[0-9]+[a-z]?\b|\bCONTRIBUTING\.md\b/) || bare.match(/\bguard-?rails?\s*[-#]?\s*[0-9]{1,2}\b/i) || (repoPath && [repoPath]);
   };
   for (const file of pluginFiles) {
     const rel = file.slice(root.length + 1);

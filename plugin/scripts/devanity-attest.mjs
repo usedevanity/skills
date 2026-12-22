@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// devanity — the verifier's word, signed by the CI's key (FASE-C, C1). Two subcommands:
+// devanity — the verifier's word, signed by the CI's key. Two subcommands:
 //
 //   node plugin/scripts/devanity-attest.mjs touched --commit <sha> [--root <dir>] [--plugin-dir <dir>]
 //   node plugin/scripts/devanity-attest.mjs sign --commit <sha> --report <file> --key <file> [--root <dir>]

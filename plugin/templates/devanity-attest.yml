@@ -1,4 +1,4 @@
-# devanity — the verifier's word on a merged high-risk change, signed by a key only CI holds (FASE-C, C1).
+# devanity — the verifier's word on a merged high-risk change, signed by a key only CI holds.
 # Copy to .github/workflows/devanity-attest.yml and pin DEVANITY_REF. Balance counts what it writes in
 # `software.verification.high-risk-attested` when the reader names the key (`--attester`).
 #

@@ -23,9 +23,9 @@
 //    in the PR body, it is reported); a reference the diff adds that does not resolve is reported. A proof that
 //    says `failed_before: yes` on a diff with no test and no declared check is reported, never failed;
 //    a proof that says `status: VERIFIED` with no probe run fails when the diff touches a high-risk path
-//    that is not `write: oracle` (FASE-C, C1: an author does not certify such a change alone), or when
+//    that is not `write: oracle` (an author does not certify such a change alone), or when
 //    Balance's compare (--balance-compare, or DEVANITY_BALANCE_COMPARE) names a surface the change
-//    opens outside the map's high-risk entries (FASE-C, C2); with no compare, or one that fails,
+//    opens outside the map's high-risk entries; with no compare, or one that fails,
 //    that is reported and fails nothing;
 // 7. --self-check: the dogfood mode for the plugin repository itself: validates its rules and runs
 //    steps 2–6 on HEAD~1..HEAD (the checks execute) without requiring a PR body (a shallow clone
@@ -362,10 +362,10 @@ if (base && rulesMod && !loaded.errors.length) {
       else if (!p.status) fail('the PR body has a `devanity-proof:` block without a `status:` line');
       else {
         note(`devanity-proof in PR body: status ${p.status}`);
-        // Who certifies (FASE-C, C1): the author's own `VERIFIED` on a high-risk path needs a probe run.
+        // Who certifies: the author's own `VERIFIED` on a high-risk path needs a probe run.
         const unprobed = rulesMod.unprobedPaths(rules, files.flatMap((f) => (f.from ? [f.path, f.from] : [f.path])));
         if (/^VERIFIED\b/i.test(p.status) && unprobed.length && !rulesMod.probesRun(p.probes)) fail(`the proof says \`status: VERIFIED\` with no probe run, on a high-risk change (${unprobed.slice(0, 5).join(', ')}): an author does not certify such a change alone. Run the verifier and write its \`probes: <run>/<survived>\`, or say \`status: NOT_VERIFIED: <reason>\``);
-        // The sensor picks the rung (FASE-C, C2): asked only where its answer can change the outcome.
+        // The sensor picks the rung: asked only where its answer can change the outcome.
         else if (/^VERIFIED\b/i.test(p.status) && !rulesMod.probesRun(p.probes)) surfaceRule(rules, fromRev(base));
         // A claim that a check failed first needs an oracle the diff carries or the map declares.
         // Observed only: an existing test can legitimately be the one that failed.
