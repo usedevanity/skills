@@ -294,10 +294,20 @@ def _selftest_shape_of_nothing():
         except OSError as e: unread = {"raised": repr(e)}
         finally: Path.read_text = read
         (Path(d) / "torn.py").write_text("def g():\n    return " + "+".join(["1"] * 20000) + "\n", encoding="utf-8")
-        try: deep = delivered_shape(TASKS["vibe-todo"], Path(d))
+        import ast
+        parse = ast.parse
+        def shallow(src, *a, **k):
+            if "1+1+1" in src: raise RecursionError("maximum recursion depth exceeded")
+            return parse(src, *a, **k)
+        try: deep = delivered_shape(TASKS["vibe-todo"], Path(d))      # whether 20000 terms are too deep depends on the interpreter
         except RecursionError: deep = {"raised": "RecursionError"}
-    edge = unread == {"max_cc": 2, "nesting": 1} and deep == {"max_cc": None, "nesting": None}
-    print(f"{'ok ' if edge else 'XX '} craft        a source that cannot be read counts as empty and one too deep to walk has no shape, never an error for the cell: {unread}, {deep}")
+        ast.parse = shallow
+        try: forced = delivered_shape(TASKS["vibe-todo"], Path(d))
+        except RecursionError: forced = {"raised": "RecursionError"}
+        finally: ast.parse = parse
+    none = {"max_cc": None, "nesting": None}
+    edge = unread == {"max_cc": 2, "nesting": 1} and deep in (none, unread) and forced == none
+    print(f"{'ok ' if edge else 'XX '} craft        a source that cannot be read counts as empty and one too deep to walk has no shape, never an error for the cell: {unread}, {deep}, {forced}")
     return (0 if ok else 1) + (0 if edge else 1)
 
 def _selftest_compare():
