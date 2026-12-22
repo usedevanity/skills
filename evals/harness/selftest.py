@@ -177,6 +177,18 @@ def _selftest_code_info():
     _check(edges.get("total_loc") == 4 and edges.get("code_info") == gz("c = 3\ns = 'a\x0cb'\nw = 2\nr = 1"),
            f"a file renamed inside a directory, a name with a space, a non-ASCII name, a form feed in a line and a non-UTF-8 file beside them: exactly the four added lines ({edges})")
     with tempfile.TemporaryDirectory() as d:
+        dr = Path(d) / "tmpl-be-archive__baseline__haiku__4"; dr.mkdir()
+        (dr / "cli").write_text(top * 3, encoding="utf-8"); (dr / "a.py").write_text(top, encoding="utf-8"); (dr / "l.py").symlink_to("cli")
+        _git_snapshot(dr)
+        (dr / "l.py").unlink(); (dr / "l.py").write_text("y = 2\n", encoding="utf-8")
+        (dr / "cli").rename(dr / "cli.py"); (dr / "cli").mkdir(); (dr / "cli" / "main.py").write_text(lean, encoding="utf-8")
+        with open(dr / "cli.py", "a", encoding="utf-8") as f: f.write("z = 3\n")
+        (dr / "a.py").unlink(); (dr / "a.py").mkdir(); (dr / "a.py" / "b.py").write_text("x = 1\n", encoding="utf-8")
+        try: dirs = git_diff_stats(dr)
+        except Exception as e: dirs = {"raised": repr(e)}
+    _check(dirs.get("total_loc") == 5 and dirs.get("code_info") == gz("x = 1\nz = 3\n" + lean + "y = 2"),
+           f"a file renamed to a code suffix, one that became a directory of the same name and a link that became a file: every added line once ({dirs})")
+    with tempfile.TemporaryDirectory() as d:
         (Path(d) / "ok.py").write_text(lean, encoding="utf-8"); (Path(d) / "torn.py").write_text(lean, encoding="utf-8")
         read = Path.read_text
         def torn(self, *a, **k):
@@ -305,8 +317,14 @@ def _selftest_shape_of_nothing():
         try: forced = delivered_shape(TASKS["vibe-todo"], Path(d))
         except RecursionError: forced = {"raised": "RecursionError"}
         finally: ast.parse = parse
+        over = []
+        for src in ("x = " + "-" * 5967 + "1\n", "def h():\n    return 0x" + "f" * 6000 + "\n", "x = " + "not " * 50000 + "1\n"):
+            (Path(d) / "torn.py").write_text(src, encoding="utf-8")
+            try: over.append(delivered_shape(TASKS["vibe-todo"], Path(d)))
+            except Exception as e: over.append({"raised": type(e).__name__})
     none = {"max_cc": None, "nesting": None}
-    edge = unread == {"max_cc": 2, "nesting": 1} and deep in (none, unread) and forced == none
+    edge = unread == {"max_cc": 2, "nesting": 1} and deep in (none, unread) and forced == none and all(o in (none, unread) for o in over)
+    if not edge: print(f"XX  craft        sources the parser gives up on: {over}")
     print(f"{'ok ' if edge else 'XX '} craft        a source that cannot be read counts as empty and one too deep to walk has no shape, never an error for the cell: {unread}, {deep}, {forced}")
     return (0 if ok else 1) + (0 if edge else 1)
 
@@ -364,13 +382,17 @@ def _selftest_compare():
     err = lambda t, a: [{"task": t, "arm": a, "model": "sonnet", "error": "timeout"}]
     try: odd = compare(cells("t0", "A", [50], cost=-0.5) + cells("t0", "B", [100], cost=0.1) + err("t1", "A") + cells("t1", "B", [100]) + err("t2", "A"), "A", "B")["sonnet"]["skipped"]
     except Exception as e: odd = [repr(e)]
-    _check({("t1", "*", "every A cell errored"), ("t2", "*", "every A cell errored; no B cells"), ("t0", "cost", "negative median in A")} <= set(odd),
+    try: odd += [compare(cells("t0", "A", [50], cost=0) + cells("t0", "errored-base", [100], cost=-1) + cells("t1", "A", [50]) + [{"task": "t1", "arm": "errored-base", "model": "sonnet", "error": "x"}]
+                         + [{"task": "t2", "arm": "errored-base", "model": "sonnet", "error": "x"}], "A", "errored-base")["sonnet"]["skipped"]]
+    except Exception as e: odd += [repr(e)]
+    _check({("t0", "cost", "zero median in A"), ("t1", "*", "every errored-base cell errored"), ("t2", "*", "no A cells; every errored-base cell errored")} <= set(odd[-1])
+           and {("t1", "*", "every A cell errored"), ("t2", "*", "every A cell errored; no B cells"), ("t0", "cost", "negative median in A")} <= set(odd[:-1]),
            f"an arm whose cells all errored is not an arm that never ran, and a negative value is named, never a crash: {odd}")
     def kept(text):
         with tempfile.TemporaryDirectory() as d:
             (Path(d) / "results.json").write_text(text, encoding="utf-8")
             return subprocess.run([sys.executable, str(HERE / "run.py"), "--compare", d, "--arm", "A", "--against", "B"], capture_output=True, text=True, timeout=120)
-    torn = {t: kept(t) for t in ("{not json", "", "{}", '{"results": 3}', '{"results": [{}]}', '{"results": [{"task": "t", "arm": "A"}]}', "[]")}
+    torn = {t: kept(t) for t in ("{not json", "", "{}", "[" * 9998, '{"results": 3}', '{"results": [{}]}', '{"results": [{"task": "t", "arm": "A"}]}', "[]")}
     _check(all(r.returncode != 0 and "Traceback" not in r.stderr and "results.json" in r.stderr for r in torn.values()),
            f"a results.json that is not a round's is a message, never a traceback: {[t for t, r in torn.items() if 'Traceback' in r.stderr or r.returncode == 0]} failed")
     with tempfile.TemporaryDirectory() as d:

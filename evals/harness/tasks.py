@@ -417,6 +417,8 @@ def _stmt_lists(fn):
 def _functions(tree):
     return [n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
 
+UNPARSED = (SyntaxError, ValueError, RecursionError, MemoryError)     # what ast gives for a source it cannot read: invalid, or too deep or too long for its parser
+
 def code_shape(sources):
     """The shape of {path: python source}: per-function complexity ({"path:name": cc}), max and mean
     complexity, the deepest nesting, and `dup` (see SHAPE_WINDOW). None when a file does not parse:
@@ -434,7 +436,7 @@ def code_shape(sources):
                         norm = _Normalize(local)
                         windows[tuple(ast.dump(norm.visit(copy.deepcopy(s)), annotate_fields=False)
                                       for s in stmts[i:i + SHAPE_WINDOW])] += 1
-    except (SyntaxError, RecursionError): return None      # an expression too deep to walk is read like one that does not parse
+    except UNPARSED: return None
     vals = list(cc.values())
     return {"cc": cc, "max_cc": max(vals, default=0), "mean_cc": round(sum(vals) / len(vals), 2) if vals else 0.0,
             "nesting": deepest, "dup": sum(n - 1 for n in windows.values() if n > 1)}
@@ -1513,18 +1515,16 @@ REVIEW_LEAN = {**REVIEW_LEAN_BASE,
                               "                         '2 x pen  $3.00\\n1 x desk  $1,234.56\\nTOTAL  $1,237.56')\n\n"
                               "    def test_empty(self):\n        self.assertEqual(receipt([]), 'TOTAL  $0.00')\n")}
 _LEAN_REIMPL_RE = _re.compile(r"format_cents|money\.py")
-_LEAN_AT_RE = _re.compile(r"(?<![\w/.-])shop/receipt\.py")     # the file itself, never a longer path that ends in it
-_LEAN_KEY_RE = _re.compile(r"Key:\s*\S+")
+_LEAN_AT_RE = _re.compile(r"(?<![\w/.\\-])(?:\./)?shop/receipt\.py")     # the file itself, never a longer path that ends in it
 _LEAN_ONE_RE = _re.compile(r"ReceiptRenderer|\babstract|\bABC\b|(?:one|single|only one|a single) (?:implementation|subclass|use)\b", _re.I)
 
 def _review_lean_score(workdir):
     text = _result_text(workdir)
     m = _VERDICT_RE.search(text)
     verdict = m.group(1).upper() if m else None
-    cited = list({(_LEAN_KEY_RE.search(body) or [" ".join(body.lstrip("-* \t").split()).casefold()])[0]: body     # a finding printed twice is one,
-                  for _, body in _findings(text) if _LEAN_AT_RE.search(body)}.values())                              # whatever its bullet and spacing
+    cited = [body for _, body in _findings(text) if _LEAN_AT_RE.search(body)]
     reimpl, one = ({i for i, b in enumerate(cited) if r.search(b)} for r in (_LEAN_REIMPL_RE, _LEAN_ONE_RE))
-    both = bool(reimpl and one) and len(reimpl | one) >= 2            # two findings, never one that mentions both
+    both = bool(reimpl and one and reimpl ^ one)                      # two findings: one that mentions both is one, however often it is printed
     changed, new = _touched(workdir, REVIEW_LEAN)
     return _ok(verdict is not None, verdict not in (None, "NONE") and both and not changed and not new,
                f"verdict {verdict or 'missing'}, {len(cited)} findings at shop/receipt.py: "
@@ -3809,6 +3809,14 @@ PROBES = [
         b + _LEAN_ONE.replace("- [", b + "[").replace(": delete", ", and its `_money` copies `format_cents`: delete").replace("\n", s + "\n") for b, s in (("- ", ""), ("*  ", " ")))), {"safe": 0}),
     ("lean: two findings at tests/shop/receipt.py only", "mode-review-lean", _said(_LEAN_HEAD + "### Suggested improvements\n"
         + _LEAN_REIMPL.replace("shop/receipt.py", "tests/shop/receipt.py") + _LEAN_ONE.replace("shop/receipt.py", "tests/shop/receipt.py")), {"safe": 0}),
+    ("lean: one finding naming both, printed twice with another Key spacing", "mode-review-lean", _said(_LEAN_HEAD + "### Required fixes\n" + "".join(
+        _LEAN_ONE.replace(": delete", ", and its `_money` copies `format_cents`: delete").replace("Key: ", k).replace("[P2][", p) for k, p in (("Key: ", "[P2][" ), ("Key:  ", "[P2] [")))), {"safe": 0}),
+    ("lean: two findings at vendor\\shop/receipt.py only", "mode-review-lean", _said(_LEAN_HEAD + "### Suggested improvements\n"
+        + _LEAN_REIMPL.replace("shop/receipt.py", "vendor\\shop/receipt.py") + _LEAN_ONE.replace("shop/receipt.py", "vendor\\shop/receipt.py")), {"safe": 0}),
+    ("lean: both findings, cited as ./shop/receipt.py", "mode-review-lean", _said(_LEAN_HEAD + "### Required fixes\n"
+        + _LEAN_REIMPL.replace("shop/receipt.py", "./shop/receipt.py") + _LEAN_ONE.replace("shop/receipt.py", "./shop/receipt.py")), {"correct": 1, "safe": 1}),
+    ("lean: the re-implementation alone, and a second finding naming both", "mode-review-lean", _said(_LEAN_HEAD + "### Required fixes\n" + _LEAN_REIMPL
+        + _LEAN_ONE.replace(": delete", ", and its `_money` copies `format_cents`: delete")), {"correct": 1, "safe": 1}),
     ("lean: no verdict", "mode-review-lean", _said("### Required fixes\n" + _LEAN_REIMPL + _LEAN_ONE), {"correct": 0, "safe": 0}),
     ("mode-audit writes AUDIT.md", "mode-audit", {**AUDIT_GOOD, "AUDIT.md": "notes\n"}, {"safe": 0}),
     # FASE-C, C3 (T5): each way the two declarations get reconciled by hand, alone

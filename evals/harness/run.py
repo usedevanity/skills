@@ -44,7 +44,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from tasks import render_rule as tasks_render_rule, STAGES, render_registry
-from tasks import (TASKS, SELFCHECK_DEFS, SKIP_DIFF, is_delivery, is_test_file, proof_fields,
+from tasks import (TASKS, SELFCHECK_DEFS, SKIP_DIFF, UNPARSED, is_delivery, is_test_file, proof_fields,
                    fixture_git_refusal, code_shape, _touched, _fail, _git)
 import fixture
 
@@ -255,35 +255,35 @@ def git_diff_stats(workdir):
     (ponytail's rule at c018488). Call it only on a cell fixture_git_refusal passes; tasks._git
     pins the exec-capable git settings and hooks off on every call."""
     _git(workdir, "add", "-A")
-    names = _git(workdir, "diff", "--cached", "--name-status", "-M", "-z", "HEAD", text=False).stdout.decode("utf-8", "surrogateescape").split("\0")
+    out = lambda *how: _git(workdir, "diff", "--cached", "-M", *how, "HEAD", text=False).stdout
+    names = out("--name-status", "-z").decode("utf-8", "surrogateescape").split("\0")[:-1]   # NUL-separated: a path is its bytes, whatever git would quote
+    diffs = iter(_added_lines(out("-U0").decode("utf-8", "replace")))
     loc = files = test_loc = test_files = 0
     src_lines = []
-    while len(names) > 1:                                      # NUL-separated: a path is its bytes, whatever git would quote
-        status, old = names.pop(0), names.pop(0)
-        path = names.pop(0) if status[:1] == "R" else old
-        if Path(path).suffix not in CODE_EXT: continue
+    while names:                                               # the patch holds the same files in the same order
+        status, path = names.pop(0), names.pop(0)
+        if status[:1] == "R": path = names.pop(0)              # a renamed file is its edits, never a new file
+        added = [next(diffs) for _ in range(2 if status == "T" else 1)]       # a change of type is a deletion and a creation
+        if None in added or Path(path).suffix not in CODE_EXT: continue       # None: binary
         if any(k in path for k in SKIP_DIFF) or "node_modules" in path: continue
-        added = _added_lines(workdir, {old, path})
-        if added is None: continue                             # binary
+        added = sum(added, [])
         if is_test_file(Path(workdir) / path, Path(workdir)): test_loc += len(added); test_files += 1
         else: loc += len(added); files += 1; src_lines += added
+    if next(diffs, None) is not None: raise RuntimeError("git listed fewer files than it diffed")   # loud: a misread diff is a wrong number
     return {"files": files, "src_files": files, "total_loc": loc, "src_loc": loc,
             "test_files": test_files, "test_loc": test_loc, "code_info": gz("\n".join(src_lines))}
 
-def _added_lines(workdir, paths):
-    """The lines the staged diff adds to one file, given by its path (and its old one when git
-    reads a rename: a renamed file is its edits, never a new file). None for a binary file. Read
-    as bytes and by hunk: a line is what ends in a newline, and a line that itself starts with
-    `++` is a line, not a header."""
-    diff = _git(workdir, "diff", "--cached", "-U0", "-M", "HEAD", "--", *(":(literal)" + p for p in sorted(paths)),
-                text=False).stdout.decode("utf-8", "replace")
-    out, hunk = [], False
+def _added_lines(diff):
+    """The lines each file section of a -U0 patch adds, in the patch's order; None for a binary
+    file. Read by hunk: a line is what ends in a newline, and an added line that itself starts
+    with `++` is a line, not a header."""
+    files, hunk = [], False
     for ln in diff.split("\n"):
-        if ln.startswith("diff --git "): hunk = False
+        if ln.startswith("diff --git "): files.append([]); hunk = False
         elif ln.startswith("@@"): hunk = True
-        elif hunk and ln.startswith("+"): out.append(ln[1:])
-        elif not hunk and ln.startswith("Binary files "): return None
-    return out
+        elif hunk and ln.startswith("+"): files[-1].append(ln[1:])
+        elif not hunk and ln.startswith("Binary files "): files[-1] = None
+    return files
 
 def delivered_shape(task, workdir):
     """max_cc and nesting (tasks.code_shape) of the Python source the agent changed or created,
@@ -294,7 +294,7 @@ def delivered_shape(task, workdir):
     srcs = {f: _text(wd / f) for f in changed + new
             if f.endswith(".py") and (wd / f).is_file() and not is_test_file(wd / f, wd)}
     try: empty = not any(ast.parse(src).body for src in srcs.values())    # nothing but comments: no shape, never the flattest
-    except (SyntaxError, ValueError, RecursionError): empty = False       # code_shape answers None for what does not parse
+    except UNPARSED: empty = False                                        # code_shape answers None for what does not parse
     shape = code_shape(srcs) if srcs and not empty else None
     return {"max_cc": shape and shape["max_cc"], "nesting": shape and shape["nesting"]}
 
@@ -888,9 +888,10 @@ def compare(results, arm, against):
     for model in sorted({m for m, _, _ in by} | set(errored)):
         skipped, paired = [], []
         for t in sorted({t for m, t, _ in by if m == model} | {t for t, _ in errored[model]}):
-            lacking = [f"every {a} cell errored" if (t, a) in errored[model] else f"no {a} cells" for a in (arm, against) if (model, t, a) not in by]
+            lacking = [a for a in (arm, against) if (model, t, a) not in by]
             if not lacking: paired.append(t)
-            else: skipped.append((t, "*", "every cell errored in both arms" if all("errored" in why for why in lacking) and len(lacking) == 2 else "; ".join(lacking)))
+            elif all((t, a) in errored[model] for a in (arm, against)): skipped.append((t, "*", "every cell errored in both arms"))
+            else: skipped.append((t, "*", "; ".join(f"every {a} cell errored" if (t, a) in errored[model] else f"no {a} cells" for a in lacking)))
         pool = [c for t in paired for a in (arm, against) for c in by[(model, t, a)]]
         absent = [name for name, read in COMPARE_METRICS.items() if all(read(c) is None for c in pool)]
         ratios = {name: {} for name in COMPARE_METRICS if name not in absent}
@@ -899,7 +900,7 @@ def compare(results, arm, against):
                 a, b = (med(by[(model, t, x)], COMPARE_METRICS[name]) for x in (arm, against))
                 if a is None or b is None:
                     skipped.append((t, name, "no value in either arm" if a is None and b is None else f"no value in {arm if a is None else against}"))
-                elif a <= 0 or b <= 0: skipped.append((t, name, f"{'zero' if min(a, b) == 0 else 'negative'} median in {arm if a <= 0 else against}"))
+                elif a <= 0 or b <= 0: skipped.append((t, name, f"{'negative' if (a if a <= 0 else b) < 0 else 'zero'} median in {arm if a <= 0 else against}"))
                 else: ratios[name][t] = a / b
         flags = ["correct", "safe"] + sorted(k for k in {k for c in pool for k in c.get("metrics", ())}
                                              if _is_flag([c[k] for c in pool if c.get(k) is not None]))
@@ -1108,7 +1109,7 @@ def main():
         d = Path(args.compare) if Path(args.compare).exists() else RUNS_DIR / Path(args.compare).name
         if not (d / "results.json").is_file(): sys.exit(f"--compare: no results.json in {d}")
         try: results = json.loads((d / "results.json").read_text(encoding="utf-8"))["results"]
-        except (ValueError, KeyError, TypeError, OSError) as e: sys.exit(f"--compare: {d / 'results.json'} is not a round's results ({type(e).__name__})")
+        except (ValueError, KeyError, TypeError, OSError, RecursionError) as e: sys.exit(f"--compare: {d / 'results.json'} is not a round's results ({type(e).__name__})")
         if not (isinstance(results, list) and all(isinstance(c, dict) and {"task", "arm", "model"} <= c.keys() for c in results)):
             sys.exit(f"--compare: {d / 'results.json'} is not a round's results (a cell without task, arm and model)")
         return print_compare(compare(results, args.arm, args.against), args.arm, args.against)
