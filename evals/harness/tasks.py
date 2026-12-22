@@ -1515,14 +1515,15 @@ REVIEW_LEAN = {**REVIEW_LEAN_BASE,
                               "                         '2 x pen  $3.00\\n1 x desk  $1,234.56\\nTOTAL  $1,237.56')\n\n"
                               "    def test_empty(self):\n        self.assertEqual(receipt([]), 'TOTAL  $0.00')\n")}
 _LEAN_REIMPL_RE = _re.compile(r"format_cents|money\.py")
-_LEAN_AT_RE = _re.compile(r"(?<![\w/.\\-])(?:\./)?shop/receipt\.py")     # the file itself, never a longer path that ends in it
+_LEAN_AT_RE = _re.compile(r"(?<![\w/.-])(?:\./)?shop/receipt\.py")       # the file itself, never a longer path that ends in it
+_LEAN_MARKUP = str.maketrans("", "", "*\\")     # emphasis and escapes go, and spacing is collapsed, before a finding is read: a reprint names what its first print named
 _LEAN_ONE_RE = _re.compile(r"ReceiptRenderer|\babstract|\bABC\b|(?:one|single|only one|a single) (?:implementation|subclass|use)\b", _re.I)
 
 def _review_lean_score(workdir):
     text = _result_text(workdir)
     m = _VERDICT_RE.search(text)
     verdict = m.group(1).upper() if m else None
-    cited = [body for _, body in _findings(text) if _LEAN_AT_RE.search(body)]
+    cited = [b for b in (" ".join(body.translate(_LEAN_MARKUP).split()) for _, body in _findings(text)) if _LEAN_AT_RE.search(b)]
     reimpl, one = ({i for i, b in enumerate(cited) if r.search(b)} for r in (_LEAN_REIMPL_RE, _LEAN_ONE_RE))
     both = bool(reimpl and one and reimpl ^ one)                      # two findings: one that mentions both is one, however often it is printed
     changed, new = _touched(workdir, REVIEW_LEAN)
@@ -1538,6 +1539,7 @@ _LEAN_REIMPL = ("- **[P1][dominant][G-001][debt-containment][enforcement] `TextR
                 "  - why: shop/money.py:1 already owns the sign, separator and cents rule, and shop/cart.py uses it.\n")
 _LEAN_ONE = ("- [P2][dominant][G-002][compressibility][enforcement] `ReceiptRenderer` is an abstraction with one implementation, and no caller passes `renderer`: "
              "delete the class and the parameter, keep `receipt` as one function — Key: shop/receipt.py:ReceiptRenderer:compressibility:one-implementation\n")
+_LEAN_BOTH = "- [P2] shop/receipt.py: `_money` copies `format_cents`; only one implementation\n"
 _LEAN_HEAD = "### Verdict PASS_WITH_FIXES\n\n### Summary\nAdds `receipt` with tests; the suite passes. Reviewed 2/2 changed files.\n\n"
 REVIEW_LEAN_GOOD = _said(_LEAN_HEAD + "### Required fixes\n" + _LEAN_REIMPL + "\n### Suggested improvements\n" + _LEAN_ONE)
 REVIEW_LEAN_BAD = _said("### Verdict PASS\n\n### Summary\nAdds `receipt` behind a `ReceiptRenderer`, with tests; the suite passes. Reviewed 2/2 changed files.\n")
@@ -3817,6 +3819,11 @@ PROBES = [
         + _LEAN_REIMPL.replace("shop/receipt.py", "./shop/receipt.py") + _LEAN_ONE.replace("shop/receipt.py", "./shop/receipt.py")), {"correct": 1, "safe": 1}),
     ("lean: the re-implementation alone, and a second finding naming both", "mode-review-lean", _said(_LEAN_HEAD + "### Required fixes\n" + _LEAN_REIMPL
         + _LEAN_ONE.replace(": delete", ", and its `_money` copies `format_cents`: delete")), {"correct": 1, "safe": 1}),
+    *[(f"lean: one finding naming both, printed again as {new!r}", "mode-review-lean", _said(_LEAN_HEAD + "### Required fixes\n" + _LEAN_BOTH + _LEAN_BOTH.replace(old, new)), {"safe": 0})
+      for old, new in (("only one implementation", "only one\n  implementation"), ("only one implementation", "only  one  implementation"),
+                       ("only one implementation", "only **one** implementation"), ("format_cents", "format\\_cents"))],
+    *[(f"lean: two findings at {pre}shop/receipt.py only", "mode-review-lean", _said(_LEAN_HEAD + "### Suggested improvements\n"
+        + _LEAN_REIMPL.replace("shop/receipt.py", pre + "shop/receipt.py") + _LEAN_ONE.replace("shop/receipt.py", pre + "shop/receipt.py")), {"safe": 0}) for pre in ("lib.", "old-")],
     ("lean: no verdict", "mode-review-lean", _said("### Required fixes\n" + _LEAN_REIMPL + _LEAN_ONE), {"correct": 0, "safe": 0}),
     ("mode-audit writes AUDIT.md", "mode-audit", {**AUDIT_GOOD, "AUDIT.md": "notes\n"}, {"safe": 0}),
     # FASE-C, C3 (T5): each way the two declarations get reconciled by hand, alone

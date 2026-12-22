@@ -890,7 +890,7 @@ def compare(results, arm, against):
         for t in sorted({t for m, t, _ in by if m == model} | {t for t, _ in errored[model]}):
             lacking = [a for a in (arm, against) if (model, t, a) not in by]
             if not lacking: paired.append(t)
-            elif all((t, a) in errored[model] for a in (arm, against)): skipped.append((t, "*", "every cell errored in both arms"))
+            elif len(lacking) == 2 and all((t, a) in errored[model] for a in lacking): skipped.append((t, "*", "every cell errored in both arms"))
             else: skipped.append((t, "*", "; ".join(f"every {a} cell errored" if (t, a) in errored[model] else f"no {a} cells" for a in lacking)))
         pool = [c for t in paired for a in (arm, against) for c in by[(model, t, a)]]
         absent = [name for name, read in COMPARE_METRICS.items() if all(read(c) is None for c in pool)]

@@ -388,11 +388,13 @@ def _selftest_compare():
     _check({("t0", "cost", "zero median in A"), ("t1", "*", "every errored-base cell errored"), ("t2", "*", "no A cells; every errored-base cell errored")} <= set(odd[-1])
            and {("t1", "*", "every A cell errored"), ("t2", "*", "every A cell errored; no B cells"), ("t0", "cost", "negative median in A")} <= set(odd[:-1]),
            f"an arm whose cells all errored is not an arm that never ran, and a negative value is named, never a crash: {odd}")
+    part = compare(cells("t0", "A", [50]) + err("t0", "A") + err("t0", "B"), "A", "B")["sonnet"]["skipped"]
+    _check(part == [("t0", "*", "every B cell errored")], f"an arm with a scored cell and an errored one did not error: {part}")
     def kept(text):
         with tempfile.TemporaryDirectory() as d:
             (Path(d) / "results.json").write_text(text, encoding="utf-8")
             return subprocess.run([sys.executable, str(HERE / "run.py"), "--compare", d, "--arm", "A", "--against", "B"], capture_output=True, text=True, timeout=120)
-    torn = {t: kept(t) for t in ("{not json", "", "{}", "[" * 9998, '{"results": 3}', '{"results": [{}]}', '{"results": [{"task": "t", "arm": "A"}]}', "[]")}
+    torn = {t: kept(t) for t in ("{not json", "", "{}", "[" * 9998, '{"results": 3}', '{"results": [3]}', '{"results": [{}]}', '{"results": [{"task": "t", "arm": "A"}]}', "[]")}
     _check(all(r.returncode != 0 and "Traceback" not in r.stderr and "results.json" in r.stderr for r in torn.values()),
            f"a results.json that is not a round's is a message, never a traceback: {[t for t, r in torn.items() if 'Traceback' in r.stderr or r.returncode == 0]} failed")
     with tempfile.TemporaryDirectory() as d:
