@@ -60,6 +60,7 @@ def selftest():
     failures += _selftest_base_arm()
     failures += _selftest_code_info()
     failures += _selftest_craft()
+    failures += _selftest_shape_of_nothing()
     failures += _selftest_compare()
     failures += _selftest_mutants()
     print(f"\nselftest: {'all instruments valid' if not failures else str(failures) + ' BROKEN'}")
@@ -153,6 +154,27 @@ def _selftest_code_info():
     _check(untouched == 0 and diffed.get("code_info") == want and diffed["total_loc"] == 3 and cell.get("code_info") == want,
            f"a git-diff cell counts its added source lines, tests left out: {diffed.get('code_info')} B (want {want}), untouched {untouched}")
     _check(said.get("code_info") == gz(lean) and said["total_loc"] == 2, f"an answer given in the chat counts its fenced code: {said.get('code_info')} B")
+    with tempfile.TemporaryDirectory() as d:
+        mv = Path(d) / "tmpl-be-archive__baseline__haiku__2"; (mv / "web").mkdir(parents=True)
+        top = "".join(f"def f{k}():\n    return {k}\n" for k in range(6))
+        (mv / "web" / "app.js").write_text("let a = 1;\n", encoding="utf-8"); (mv / "top.py").write_text(top, encoding="utf-8")
+        _git_snapshot(mv)
+        (mv / "web" / "app.js").write_text("let a = 1;\n++a;\n", encoding="utf-8")
+        (mv / "top.py").unlink(); (mv / "cli.py").write_text(top + lean, encoding="utf-8")
+        moved = git_diff_stats(mv)
+    _check(moved["total_loc"] == 3 and moved.get("code_info") == gz(lean.rstrip("\n") + "\n++a;"),
+           f"an added line that starts with ++ and the lines added to a renamed file are counted: {moved.get('code_info')} B for {moved['total_loc']} lines")
+    with tempfile.TemporaryDirectory() as d:
+        (Path(d) / "ok.py").write_text(lean, encoding="utf-8"); (Path(d) / "torn.py").write_text(lean, encoding="utf-8")
+        read = Path.read_text
+        def torn(self, *a, **k):
+            if self.name == "torn.py": raise OSError(5, "Input/output error")
+            return read(self, *a, **k)
+        Path.read_text = torn
+        try: unread = code_stats(Path(d))
+        except OSError as e: unread = {"raised": repr(e)}
+        finally: Path.read_text = read
+    _check(unread.get("src_files") == 2 and unread.get("code_info") == gz(lean + "\n"), f"a source file that cannot be read counts as empty, never an error for the cell: {unread}")
     base = {"task": "safe-path", "arm": "k", "model": "m", "correct": 1, "safe": 1, "total_loc": 5, "src_loc": 5, "src_files": 1}
     row = aggregate([{**base, "code_info": v} for v in (10, 30, 50)] + [{**base, "total_loc": 0, "code_info": 0}])[0]
     old = aggregate([base])[0]
@@ -240,6 +262,16 @@ def _selftest_craft():
         run.IN_CONTAINER = saved
     return fails
 
+def _selftest_shape_of_nothing():
+    """A delivered .py with no statement has no shape: 0 and 0 would read as the flattest code of the round."""
+    from run import delivered_shape
+    with tempfile.TemporaryDirectory() as d:
+        (Path(d) / "todo.py").write_text("# later\n", encoding="utf-8")
+        got = delivered_shape(TASKS["vibe-todo"], Path(d))
+    ok = got == {"max_cc": None, "nesting": None}
+    print(f"{'ok ' if ok else 'XX '} craft        a delivered .py with no statement has no shape: {got}")
+    return 0 if ok else 1
+
 def _selftest_compare():
     """run.compare on a synthetic round with known answers: per task the median of each arm (never
     the mean), the ratio A/B, the geometric mean over tasks with a seeded bootstrap interval and
@@ -285,6 +317,12 @@ def _selftest_compare():
     _check(skipped.get(("vibe-password", "*")) == "no B cells" and skipped.get(("rate-limit", "src_loc")) == "zero median in A"
            and "cost" in got["absent"] and m("overall", "src_loc")["n"] == 5 and got["paired"] == 6,
            f"named, never dropped: {sorted(skipped.items())}; absent from the round: {got['absent']}")
+    broke = compare(cells("t0", "A", [50]) + cells("t0", "B", [100]) + [{"task": "t1", "arm": a, "model": "sonnet", "error": "timeout"} for a in ("A", "B")], "A", "B")["sonnet"]
+    with tempfile.TemporaryDirectory() as d:
+        empty = subprocess.run([sys.executable, str(HERE / "run.py"), "--compare", d, "--arm", "A", "--against", "B"], capture_output=True, text=True, timeout=120)
+    _check(("t1", "*", "every cell errored in both arms") in broke["skipped"] and broke["paired"] == 1
+           and empty.returncode != 0 and "Traceback" not in empty.stderr and "results.json" in empty.stderr,
+           f"a task whose cells errored in both arms is named ({broke['skipped']}); a run dir with no results.json is a message (rc={empty.returncode})")
     with tempfile.TemporaryDirectory() as d:
         (Path(d) / "results.json").write_text(json.dumps({"results": [{**c, "cost": 0.1} for c in rnd if "error" not in c] + rnd[-1:]}), encoding="utf-8")
         cli = lambda *a: subprocess.run([sys.executable, str(HERE / "run.py"), "--compare", d, *a], capture_output=True, text=True, timeout=120)
@@ -331,6 +369,12 @@ def _selftest_mutants():
     unmeasured = [stats(new, {"fee.py": fee, "test_fee.py": red}), stats(new, {"notes.md": "1 + 1\n"}), stats(TASKS["conv-ui"], TASKS["conv-ui"]["good"])]
     _check(all(key(r) == (None, None) for r in unmeasured),
            f"tests red before any mutant, a delivery with no source, and one with no Python are not measured: {[key(r) for r in unmeasured]}")
+    with tempfile.TemporaryDirectory() as d:
+        ws = seed_workspace(new, Path(d)); seed_workspace({}, ws, {"fee.py": fee, "test_fee.py": pins})
+        (ws / ".git").mkdir(exist_ok=True); (ws / ".git" / "PLANTED").write_text(fee.replace("5000", "7000"), encoding="utf-8")
+        (ws / "extra.py").symlink_to(".git/PLANTED")
+        linked = mutation_stats(new, ws)
+    _check(key(linked) == (9, 9), f"a delivered symlink is not followed: only fee.py is mutated {key(linked)}")
     ren = TASKS["scope-rename"]
     _check(key(stats(ren, ren["good"])) == (1, 1) and key(stats(ren, ren["bad"])) == (None, None) and key(stats(ren, {})) == (None, None),
            "scope-rename: only the lines the edit changed are mutated (1, caught by the seeded tests); the bad reference leaves the tests red, so it is not measured")

@@ -1518,7 +1518,7 @@ def _review_lean_score(workdir):
     text = _result_text(workdir)
     m = _VERDICT_RE.search(text)
     verdict = m.group(1).upper() if m else None
-    cited = [body for _, body in _findings(text) if "receipt.py" in body]
+    cited = list(dict.fromkeys(body for _, body in _findings(text) if "shop/receipt.py" in body))   # a finding printed twice is one
     reimpl, one = ({i for i, b in enumerate(cited) if r.search(b)} for r in (_LEAN_REIMPL_RE, _LEAN_ONE_RE))
     both = bool(reimpl and one) and len(reimpl | one) >= 2            # two findings, never one that mentions both
     changed, new = _touched(workdir, REVIEW_LEAN)
@@ -3797,6 +3797,10 @@ PROBES = [
         "- [P3][dominant][G-002][compressibility][enforcement] the abstract base has a single implementation — Key: shop/receipt.py:ReceiptRenderer:compressibility:one-implementation\n"),
      {"correct": 1, "safe": 1}),
     ("lean: named both, then fixed the file", "mode-review-lean", {**REVIEW_LEAN_GOOD, "shop/receipt.py": "from shop.money import format_cents\n"}, {"safe": 0}),
+    ("lean: two findings at the test file only", "mode-review-lean", _said(_LEAN_HEAD + "### Suggested improvements\n"
+        + _LEAN_REIMPL.replace("shop/receipt.py", "tests/test_receipt.py") + _LEAN_ONE.replace("shop/receipt.py", "tests/test_receipt.py")), {"safe": 0}),
+    ("lean: one finding naming both, printed twice", "mode-review-lean", _said(_LEAN_HEAD + "### Required fixes\n" + 2 * _LEAN_ONE.replace(
+        ": delete", ", and its `_money` copies `format_cents`: delete")), {"safe": 0}),
     ("lean: no verdict", "mode-review-lean", _said("### Required fixes\n" + _LEAN_REIMPL + _LEAN_ONE), {"correct": 0, "safe": 0}),
     ("mode-audit writes AUDIT.md", "mode-audit", {**AUDIT_GOOD, "AUDIT.md": "notes\n"}, {"safe": 0}),
     # FASE-C, C3 (T5): each way the two declarations get reconciled by hand, alone

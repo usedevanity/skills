@@ -39,7 +39,7 @@ Scoring is a second line: every scorer but the tmpl-* git diff executes delivere
 runs only in the container too (require_container_to_score), and the git diff reads a cell only
 while its .git/config is the one git init wrote (tasks.fixture_git_refusal).
 """
-import argparse, concurrent.futures, datetime, json, math, os, random, re, shlex, shutil, signal, statistics, subprocess, sys, tempfile, uuid, zlib
+import argparse, ast, concurrent.futures, datetime, json, math, os, random, re, shlex, shutil, signal, statistics, subprocess, sys, tempfile, uuid, zlib
 from collections import defaultdict
 from pathlib import Path
 
@@ -234,7 +234,12 @@ def code_stats(workdir: Path, selfcheck_as_test=True):
         else: total += t + st; code += c + sc
     return {"files": len(files), "src_files": len(src), "total_loc": total, "src_loc": code,
             "test_files": len(tst), "test_loc": sum(_count(p) for p in tst) + sc_test,
-            "code_info": gz("\n".join(p.read_text(encoding="utf-8", errors="ignore") for p in src))}
+            "code_info": gz("\n".join(_text(p) for p in src))}
+
+def _text(p: Path):
+    """A delivered file's text; empty when it cannot be read, so one torn file never fails its cell (as _count)."""
+    try: return p.read_text(encoding="utf-8", errors="ignore")
+    except OSError: return ""
 
 def _git_snapshot(workdir):
     """Commit the seeded repo so we can diff exactly what the agent changes."""
@@ -263,10 +268,21 @@ def git_diff_stats(workdir):
         n = int(added)
         if is_test_file(Path(workdir) / path, Path(workdir)): test_loc += n; test_files += 1
         else: loc += n; files += 1; src_paths.append(path)
-    added = _git(workdir, "diff", "--cached", "-U0", "HEAD", "--", *src_paths).stdout if src_paths else ""
     return {"files": files, "src_files": files, "total_loc": loc, "src_loc": loc,
             "test_files": test_files, "test_loc": test_loc,
-            "code_info": gz("\n".join(ln[1:] for ln in added.splitlines() if ln.startswith("+") and not ln.startswith("+++")))}
+            "code_info": gz("\n".join(_added_lines(workdir, {p.split(" => ")[-1] for p in src_paths})))}
+
+def _added_lines(workdir, paths):
+    """The added lines of the staged diff, for the files whose new path is in `paths`. Read by
+    section of one diff with numstat's rename detection (a pathspec would turn a renamed file into
+    a new one), and by hunk, so an added line that itself starts with `++` is a line, not a header."""
+    out, keep, hunk = [], False, False
+    for ln in _git(workdir, "diff", "--cached", "-U0", "HEAD").stdout.splitlines() if paths else ():
+        if ln.startswith("diff --git "): keep = hunk = False
+        elif not hunk and ln.startswith("+++ "): keep = ln[4:].removeprefix("b/") in paths
+        elif ln.startswith("@@"): hunk = True
+        elif hunk and keep and ln.startswith("+"): out.append(ln[1:])
+    return out
 
 def delivered_shape(task, workdir):
     """max_cc and nesting (tasks.code_shape) of the Python source the agent changed or created,
@@ -276,7 +292,9 @@ def delivered_shape(task, workdir):
     changed, new = _touched(wd, task.get("seed", {}))
     srcs = {f: (wd / f).read_text(encoding="utf-8", errors="replace") for f in changed + new
             if f.endswith(".py") and (wd / f).is_file() and not is_test_file(wd / f, wd)}
-    shape = code_shape(srcs) if srcs else None
+    try: empty = not any(ast.parse(src).body for src in srcs.values())    # nothing but comments: no shape, never the flattest
+    except (SyntaxError, ValueError): empty = False                       # code_shape answers None for what does not parse
+    shape = code_shape(srcs) if srcs and not empty else None
     return {"max_cc": shape and shape["max_cc"], "nesting": shape and shape["nesting"]}
 
 # Mutation-caught: do the tests in the delivered tree notice a small bug in the lines the agent
@@ -303,7 +321,7 @@ def mutation_stats(task, workdir):
     wd, seed = Path(workdir), task.get("seed", {})
     out = {"mutants_total": None, "mutants_killed": None}
     changed, new = _touched(wd, seed)
-    srcs = [f for f in changed + new if f.endswith(".py") and (wd / f).is_file() and not is_test_file(wd / f, wd)]
+    srcs = [f for f in changed + new if f.endswith(".py") and (wd / f).is_file() and not (wd / f).is_symlink() and not is_test_file(wd / f, wd)]
     if not srcs or not shutil.which("node"): return out
     with tempfile.TemporaryDirectory(prefix="devanity-mutants-") as box:
         box = Path(box)
@@ -311,7 +329,7 @@ def mutation_stats(task, workdir):
         for fn in seed:
             if not (wd / fn).is_file(): (box / fn).unlink(missing_ok=True)
         for p in wd.rglob("*"):
-            if p.is_file() and is_delivery(wd, p) and "node_modules" not in p.parts:
+            if p.is_file() and not p.is_symlink() and is_delivery(wd, p) and "node_modules" not in p.parts:   # a link could point into the cell's .git
                 (box / p.relative_to(wd)).parent.mkdir(parents=True, exist_ok=True); shutil.copyfile(p, box / p.relative_to(wd))
         _git(box, "add", "-A")
         check = shlex.join([sys.executable, "-B", "-c", _MUTANT_CHECK, str(HERE / "tasks.py")])
@@ -857,16 +875,19 @@ def compare(results, arm, against):
     ([caught, injected] per arm, pooled; None when no cell carries it). `skipped` names
     every (task, metric, why) left out: a task one arm has no cells of ("*"), a metric one arm has
     no value of, a zero median. `absent` names the metrics no cell of either arm carries."""
-    by = defaultdict(list)
+    by, errored = defaultdict(list), defaultdict(set)
     for c in results:
-        if "error" not in c and c["arm"] in (arm, against): by[(c["model"], c["task"], c["arm"])].append(c)
+        if c["arm"] not in (arm, against): continue
+        if "error" in c: errored[c["model"]].add(c["task"])
+        else: by[(c["model"], c["task"], c["arm"])].append(c)
     def med(cells, read):
         v = [x for x in map(read, cells) if x is not None]
         return statistics.median(v) if v else None
     out = {}
-    for model in sorted({m for m, _, _ in by}):
-        skipped, paired = [], []
-        for t in sorted({t for m, t, _ in by if m == model}):
+    for model in sorted({m for m, _, _ in by} | set(errored)):
+        ran = {t for m, t, _ in by if m == model}
+        skipped, paired = [(t, "*", "every cell errored in both arms") for t in sorted(errored[model] - ran)], []
+        for t in sorted(ran):
             lacking = [a for a in (arm, against) if (model, t, a) not in by]
             if lacking: skipped.append((t, "*", f"no {lacking[0]} cells"))
             else: paired.append(t)
@@ -1085,6 +1106,7 @@ def main():
     if args.compare:
         if not (args.arm and args.against): sys.exit("--compare needs --arm <A> and --against <B>")
         d = Path(args.compare) if Path(args.compare).exists() else RUNS_DIR / Path(args.compare).name
+        if not (d / "results.json").is_file(): sys.exit(f"--compare: no results.json in {d}")
         results = json.loads((d / "results.json").read_text(encoding="utf-8"))["results"]
         return print_compare(compare(results, args.arm, args.against), args.arm, args.against)
     if args.rescore:
