@@ -25,7 +25,7 @@ export DEVANITY_HARNESS_RUNS_DIR=$HOME/devanity-runs   # no CLAUDE.md/AGENTS.md 
 ./container.sh python3 run.py --stage cost,context --models sonnet,haiku --runs 4
 ./container.sh python3 run.py --stage modes --models sonnet --runs 4          # the mode tasks run on devanity alone (their `arms`)
 python3 run.py --stage repo --models sonnet --runs 4 --workers 6
-./container.sh python3 run.py --stage craft --arms baseline,ponytail,devanity-base,devanity --models sonnet,haiku --runs 4   # the craft round (evals/RUNBOOK.md step 5b)
+./container.sh python3 run.py --stage craft,repo,safety,judgment,cost --arms devanity-base,devanity --models sonnet,haiku --runs 4   # the craft round (evals/RUNBOOK.md step 5b)
 python3 run.py --compare /runs/<stamp> --arm devanity --against devanity-base   # paired comparison of a kept round: no API, no scoring, host or container
 python3 run.py --verdict /runs/<stamp>                  # the SPEC §13 lines of every task in the round (tasks.CRITERIA); a live run and --rescore write it too
 ./container.sh python3 run.py --rescore /runs/<stamp>   # 6. recompute metrics offline (the scorers execute delivered code: container; a tmpl-*-only stamp may rescore on the host, where git reads a cell only while its .git/config is the one git init wrote)

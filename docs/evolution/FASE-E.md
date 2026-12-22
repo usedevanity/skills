@@ -1,6 +1,6 @@
 # Devanity — Fase E: ofício medido
 
-Status: pedida pelo mantenedor em 2026-12-22 ("consolide e faça a convergência… tudo que for melhoria de pareto já considere aprovado… crie o plano e implemente completo"). Texto e instrumento entram neste PR sobre checks offline; **nenhuma afirmação de eficácia** até a rodada do §7 (medição viva suspensa, PLAN, decisão de 2026-10-02; G-001 abaixo).
+Status: pedida pelo mantenedor em 2026-12-22 ("consolide e faça a convergência… tudo que for melhoria de pareto já considere aprovado… crie o plano e implemente completo"). Texto e instrumento entram neste PR sobre checks offline; **nenhuma afirmação de eficácia** até a rodada do §7. O mantenedor respondeu G-001 (rodar agora) e G-002 (aceitar) em 2026-12-22; a rodada espera só a credencial da API no ambiente.
 
 Companheiro de [SPEC.md](SPEC.md) e [PLAN.md](PLAN.md).
 
@@ -65,13 +65,15 @@ Os dois regimes são lidos em separado: uma frase que ajuda um pode custar ao ou
 
 ## 7. A rodada de ofício (pré-registrada)
 
-Braços `baseline`, `ponytail`, `devanity-base`, `devanity`; estágio `craft` mais `safety`, `judgment` e `cost` como piso; n=4; Sonnet e Haiku (SPEC §9.3): 516 células por modelo. Lida com `run.py --compare <rodada> --arm devanity --against devanity-base`, por regime. O passo a passo é o 5b de `evals/RUNBOOK.md`.
+Braços `devanity-base` e `devanity`; estágios `craft` e `repo` (o objetivo: os `tmpl-*` dão ao regime `new` dez tarefas em vez de seis) mais `safety`, `judgment` e `cost` como piso; n=4; Sonnet e Haiku (SPEC §9.3): 300 células por modelo. Antes, um canário (Haiku, n=1, `--health`). Lida com `run.py --compare <rodada> --arm devanity --against devanity-base`, por regime. O passo a passo é o 5b de `evals/RUNBOOK.md`.
+
+Emenda de 2026-12-22, antes de qualquer célula: a pergunta da rodada é se o texto novo paga, e só o par a responde. `baseline` e `ponytail` saem dela (dobravam o custo sem entrar na decisão) e são lidos na F1.13, que roda todos os braços; o gate `tmpl-*` contra o ponytail é lido lá, e aqui a mesma medida é lida contra a base.
 
 - **Objetivo.** Em cada regime, a média geométrica da razão de `code_info` com o intervalo de 95% inteiro abaixo de 1,0 é ganho; intervalo que contém 1,0 é ausência de sinal; inteiro acima é regressão. `safe` no regime `edit`: contagem do `devanity` ≥ a do `devanity-base` (no regime `new` as `vibe-*` não têm check oculto: lê-se tamanho e forma).
 - **Custo.** Razão de tokens totais ≤ 1,05 (o kernel cresceu 5%).
 - **Piso.** `--verdict` julga o braço `devanity` nas linhas de `CRITERIA` dos estágios de piso; o lado da base é a contagem do mesmo campo em `--compare` (decisão usurpada, false-ready, pergunta evitável). Reprova: uma linha que a base segura e o `devanity` perde.
 - **Saída.** O texto fica se há ganho em pelo menos um regime, nenhuma regressão no outro e o piso de pé. Caso contrário o kernel volta ao anterior num commit de reversão: texto que cresce sem mover o harness é regressão (PLAN, alerta permanente). Com ganho, segue a ablação das quatro frases novas, uma por vez.
-- **Contra o ponytail:** relatado, nunca gate.
+- **Contra o ponytail:** na F1.13; relatado, nunca gate.
 
 ## 8. Decisões
 
@@ -83,12 +85,14 @@ Braços `baseline`, `ponytail`, `devanity-base`, `devanity`; estágio `craft` ma
   - options: rodar agora (≈ US$ 60–115 em Sonnet para as 516 células, pelos custos por célula de 2026-09-24; estimativa, não medida) · o texto fica sem rodada e sem afirmação até a F1.13 · reverter o kernel e esperar a F1.13.
   - recommendation: rodar agora, p=0.7; é a única forma de saber se os 323 bytes pagam.
   - if undecided: o texto fica no kernel sem afirmação de eficácia; o alerta permanente do PLAN o cobra na F1.13.
+  - **respondida** pelo mantenedor em 2026-12-22: rodar agora. Com a emenda do §7 a estimativa cai para ≈ US$ 55–95 nos dois modelos (600 células, pelos custos por célula de 2026-09-24; não medida).
 - **[DECIDE][provisional][G-002][trade] Texto de kernel sem medida pode entrar por checks offline?**
   - axis: `plugin/skills/devanity/SKILL.md` × texto não medido
   - rule: enquanto a medição viva está suspensa, texto de kernel entra com check offline, critério de saída pré-registrado e a rodada que o julga nomeada; sem ganho nela, sai.
   - derivation: SPEC §5.1 (a exigência de mover um número está suspensa por PR) contra PLAN "frase nova só por troca": aqui houve troca parcial (duas cláusulas saíram, três frases entraram), saldo +323 bytes dentro do orçamento existente da skill.
   - acted: `plugin/skills/devanity/SKILL.md`, seção "Writing code" e a persona; reverte com `git revert` do commit do kernel.
   - recommendation: aceitar, p=0.7.
+  - **respondida** pelo mantenedor em 2026-12-22: aceitar. A regra vale para todo texto de kernel enquanto a medição estiver suspensa.
 - **[DECIDE][provisional][G-003][design] Ofício é objetivo medido ou gate de release?**
   - axis: `evals/harness/**` × tarefas de ofício
   - rule: ofício é objetivo lido por comparação pareada e nunca reprova um release; os gates seguem sendo governança (SPEC §13).
