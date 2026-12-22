@@ -75,13 +75,13 @@ describe('the repository: one entry, three depth rows, a typed surface of intent
     assert.deepEqual(validate(join(root, 'plugin', 'skills')), []);
   });
 
-  test('the lead is the route ladder of §3.1, in order, reading the situation and collecting it without hooks', () => {
+  test('the lead is the route ladder, in order, reading the situation and collecting it without hooks', () => {
     assert.ok(lead, 'modes/lead.md exists');
     const at = (re) => { const m = lead.search(re); assert.ok(m >= 0, `${re} in lead.md`); return m; };
     const route = lead.slice(Math.max(0, lead.indexOf('## The route')));
     const order = [/owed/i, /open change/i, /review/, /goal/i, /what is the goal\?/i].map((re) => route.search(re));
     assert.ok(order.every((i) => i >= 0), `every rung in the route section: ${order}`);
-    assert.deepEqual([...order].sort((a, b) => a - b), order, 'the rungs come in the order of §3.1');
+    assert.deepEqual([...order].sort((a, b) => a - b), order, 'the rungs come in the ladder order');
     at(/DEVANITY SITUATION/);
     at(/without (?:the )?hooks?/i);
     at(/never (?:executes?|does) (?:the )?craft/i);

@@ -262,7 +262,7 @@ describe('a [DECIDE] block becomes a pending decision a human can answer later',
     assert.ok(!m.stdout.includes('y'.repeat(200)), 'each invariant is clipped');
   });
 
-  test('the derivation line is recorded and listed; a block without one lists `none given` (A2.2)', async () => {
+  test('the derivation line is recorded and listed; a block without one lists `none given`', async () => {
     const d = repo();
     const withIt = decideBlock('G-010', 'Round refunds up?').replace('  - context:', '  - derivation: tried P-001 (amounts are integer cents); it says nothing about rounding\n  - context:');
     await run(ORACLE, { input: stopPayload(d, withIt), cwd: d });
@@ -274,7 +274,7 @@ describe('a [DECIDE] block becomes a pending decision a human can answer later',
     assert.ok(m.stdout.includes('derivation: tried P-001') && m.stdout.includes('derivation: none given'), m.stdout);
   });
 
-  test('several answers in one message: `id option, id option --path glob` records each by human, the path on all; a comma inside one answer is not a split (A2.3)', async () => {
+  test('several answers in one message: `id option, id option --path glob` records each by human, the path on all; a comma inside one answer is not a split', async () => {
     const d = repo();
     await run(ORACLE, { input: stopPayload(d, `${decideBlock('G-001', 'Refunds?')}\n\n${decideBlock('G-002', 'Currencies?', { options: 'usd only → simplest · full refund in 14 days → n/a · no-op → none' })}`), cwd: d });
     const r = await run(MODE, { input: prompt(d, '/devanity decide G-001 prorate, G-002 full refund in 14 days --path billing/**'), cwd: d });
@@ -333,7 +333,7 @@ describe('phase-aware injection', () => {
     assert.ok(!section.includes('parent:'), 'a change with no parent shows none');
   });
 
-  test('a node starts from its own change, or the milestone, and sees the family: done siblings with intent and scope, open ones as held areas (A4.2)', async () => {
+  test('a node starts from its own change, or the milestone, and sees the family: done siblings with intent and scope, open ones as held areas', async () => {
     const d = repo();
     seedContract(d, { id: 'C-0', intent: 'the milestone', scope: 'src/**' });
     seedContract(d, { id: 'C-1', parent: 'C-0', agent: 'a1', phase: 'DONE', intent: 'retries', scope: 'src/upload/**' });
@@ -354,7 +354,7 @@ describe('phase-aware injection', () => {
     assert.ok(section.length <= 780, `section is ${section.length} chars`);
   });
 
-  test('a child change names its parent in the section (A4.1)', async () => {
+  test('a child change names its parent in the section', async () => {
     const d = repo();
     seedContract(d, { id: 'C-2', parent: 'C-1' });
     const r = await run(INJECT, { input: sessionStart(d), args: ['SessionStart'], cwd: d });
@@ -388,7 +388,7 @@ describe('phase-aware injection', () => {
     r = await run(INJECT, { input: subagent(d, 'Explore'), cwd: d });
     const ctx = parseSubagent(r.stdout);
     assert.ok(ctx.includes(KERNEL_MARK) && ctx.includes(CHANGE_HEADING) && ctx.includes('EXECUTE: implement inside scope'));
-    for (const type of ['devanity:implementer', 'oracle-author']) {   // the writing roles get the kernel and the change, like any non-verifier (A1.3)
+    for (const type of ['devanity:implementer', 'oracle-author']) {   // the writing roles get the kernel and the change, like any non-verifier
       const role = parseSubagent((await run(INJECT, { input: subagent(d, type), cwd: d })).stdout);
       assert.ok(role.includes(KERNEL_MARK) && role.includes(CHANGE_HEADING), type);
     }
@@ -582,7 +582,7 @@ describe('a recommendation with a probability is scored by log-loss (A5)', () =>
   });
 });
 
-describe('principles in the map (A2.1)', () => {
+describe('principles in the map', () => {
   test('a principle object renders as `id: rule` wherever an invariant is shown: the injected map and the guard block', async () => {
     const d = repo();
     writeFileSync(join(d, 'devanity.rules.json'), JSON.stringify({ version: 1, paths: { 'billing/**': { tier: 'high-risk', invariants: ['refunds never exceed the charge', { id: 'P-001', rule: 'amounts are integer cents', from: ['G-031'] }] } } }));
@@ -596,7 +596,7 @@ describe('principles in the map (A2.1)', () => {
   });
 });
 
-describe('principle candidates (A2.4)', () => {
+describe('principle candidates', () => {
   test('three or more human decisions of one kind under one map area are a candidate principle; fewer, mixed kinds or unmapped paths are not', () => {
     const d = repo();
     writeFileSync(join(d, 'devanity.rules.json'), JSON.stringify({ version: 1, paths: { 'billing/**': { tier: 'high-risk' }, 'src/api/**': { tier: 'normal' } } }));
@@ -624,7 +624,7 @@ describe('principle candidates (A2.4)', () => {
   });
 });
 
-describe('attention ledger (A0.1, A0.2)', () => {
+describe('attention ledger', () => {
   test('every human prompt is one human_turn event: its type, size and the open change, never its text', async () => {
     const d = repo();
     seedContract(d, { id: 'C-1' });

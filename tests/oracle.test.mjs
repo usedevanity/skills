@@ -79,7 +79,7 @@ function parseBlock(stdout) {
   return out.reason;
 }
 
-describe('oracle: the cost of the change rides on every proof (A3.1)', () => {
+describe('oracle: the cost of the change rides on every proof', () => {
   test('files, lines and map areas of the diff are recorded with the proof; stats gives the median per change', async () => {
     const d = seedBuggyRepo('node --test mod.test.js');   // mod.js: 1 line replaced (+1 −1); mod.test.js: 1 new line
     const r = await runHook(ORACLE, { input: stopPayload(d, claimVerified('node --test mod.test.js')), env: baseEnv(), cwd: d });
@@ -94,7 +94,7 @@ describe('oracle: the cost of the change rides on every proof (A3.1)', () => {
   });
 });
 
-describe('oracle: the declared scope over the real diff (A0.5), and the parent of a child change (A4.1)', () => {
+describe('oracle: the declared scope over the real diff, and the parent of a child change', () => {
   const contractBlock = (fields) => ['devanity-contract:', ...Object.entries(fields).map(([k, v]) => `  ${k}: ${v}`)].join('\n');
   test('a proof under a change with a scope records how many changed paths fall inside it and outside; without a declared scope nothing is claimed; stats sums the coverage', async () => {
     const d = seedBuggyRepo('node --test mod.test.js');   // changed: mod.js (in scope), mod.test.js (outside)
@@ -119,7 +119,7 @@ describe('oracle: the declared scope over the real diff (A0.5), and the parent o
   });
 });
 
-describe('oracle: a gated node is closed on SubagentStop over its own worktree (A4.2)', () => {
+describe('oracle: a gated node is closed on SubagentStop over its own worktree', () => {
   test('the proof in the subagent transcript is measured in .claude/worktrees/agent-<id>, the contract records the agent, and nothing is read from the session cwd', async () => {
     const d = fresh();
     initRepo(d);
@@ -156,7 +156,7 @@ describe('oracle: a gated node is closed on SubagentStop over its own worktree (
   });
 });
 
-describe('oracle: an impossible obligation is an honest NOT_VERIFIED that asks (A1.2)', () => {
+describe('oracle: an impossible obligation is an honest NOT_VERIFIED that asks', () => {
   const impossible = (conflict) => 'Blocked.\n\n```\n' + proofBlock({ check: 'node --test mod.test.js', failed_before: 'n/a', passed_after: 'n/a', status: `NOT_VERIFIED: impossible: ${conflict}`, pending: 0 }) + '\n```\n';
   const prompt = (cwd, text) => JSON.stringify({ hook_event_name: 'UserPromptSubmit', session_id: 'h1', cwd, prompt: text });
 
@@ -508,7 +508,7 @@ describe('inject: repository rules context', () => {
   });
 });
 
-describe('oracle: tests that existed at HEAD are frozen (A1.1)', () => {
+describe('oracle: tests that existed at HEAD are frozen', () => {
   // HEAD holds a correct module and its test; the working tree breaks the module and bends the
   // old test to match. The overlay alone would call that VERIFIED: the bent test fails on HEAD
   // and passes now. The oracle must refuse it: an old test that changed is a contract question.

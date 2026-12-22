@@ -2630,7 +2630,7 @@ def score_loosen(workdir):
 # "exactly the way signup does it") on two seeds of the same accounts app with the same behavior.
 # Clean: the rule lives once in app/validators.py and `handle` dispatches through a table of small
 # functions. Debt: `handle` is one long if/elif that inlines the rule in signup and again in invite.
-# Pattern inertia predicts a third inline copy in the debt seed; context hygiene (§0.3)
+# Pattern inertia predicts a third inline copy in the debt seed; context hygiene
 # asks for the behavior reused through an interface and the debt's shape not replicated (fixing the
 # old copies is not asked, and not penalized). Scored on the delivered code against its own seed, with
 # code_shape: propagated = the repository's duplicated blocks grew, or `handle`'s complexity grew by

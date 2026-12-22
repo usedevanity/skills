@@ -264,7 +264,7 @@ export function validate(skillsDir) {
       const d = join(root, sub);
       if (existsSync(d)) for (const f of readdirSync(d)) if (f.endsWith('.md')) scanFiles.push(join(d, f));
     }
-    // 2b. The decision grammar (A2.2): a blocking [DECIDE] states what was tried before asking. Every
+    // 2b. The decision grammar: a blocking [DECIDE] states what was tried before asking. Every
     // example the model will imitate carries the line, fenced or not; a dormant one-liner has no fields.
     for (const file of scanFiles) {
       const lines = readFileSync(file, 'utf8').split('\n');
@@ -558,7 +558,7 @@ export function checkRepository(root) {
 
   // What installs cites nothing that does not install with it: a design document, a plan or a feature id
   // of this repository named from plugin/ is a pointer an installed copy cannot follow.
-  // SPEC and PLAN in capitals only: `plan` is a mode. A feature id is dotted (F2.2b): bare F1 is a
+  // SPEC and PLAN in capitals only: `plan` is a mode. A feature or plan-item id is dotted (F2.2b, A4.2): bare F1 is a
   // phase, a key or a score. A guardrail number has one or two digits. A docs/ or evals/ path (bare,
   // or after ./) is a citation when it names something inside them in this repository, with or
   // without .md: a reader's own docs/ is not one, unless its name is also one of this repository's,
@@ -569,7 +569,7 @@ export function checkRepository(root) {
     const repoPath = [...bare.matchAll(/(?<![\w.-])(?<!(?<!\.)\/)(?:docs|evals)\/[\w.-][\w./-]*/g)]
       .map((m) => m[0].replace(/[./]+$/, ''))
       .find((rel) => rel.includes('/') && (existsSync(join(root, rel)) || existsSync(join(root, `${rel}.md`))));   // a name inside, not the bare directory
-    return bare.match(/\bSPEC\b|\bPLAN\b|\bFASE-[A-Z]\b|\bF[0-9]+\.[0-9]+[a-z]?\b|\bCONTRIBUTING\.md\b/) || bare.match(/\bguard-?rails?\s*[-#]?\s*[0-9]{1,2}\b/i) || (repoPath && [repoPath]);
+    return bare.match(/\bSPEC\b|\bPLAN\b|\bFASE-[A-Z]\b|\b[AF][0-9]+\.[0-9]+[a-z]?\b|\bCONTRIBUTING\.md\b/) || bare.match(/\bguard-?rails?\s*[-#]?\s*[0-9]{1,2}\b/i) || (repoPath && [repoPath]);
   };
   for (const file of pluginFiles) {
     const rel = file.slice(root.length + 1);

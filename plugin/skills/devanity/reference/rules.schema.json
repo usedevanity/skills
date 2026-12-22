@@ -55,7 +55,7 @@
                 "enum": [
                   "ratchet"
                 ],
-                "description": "Opt-in (A3.3): the reference CI job fails a change that leaves this glob with more duplication (5-line windows seen elsewhere), suppressions or casts than its base had. Measured by plugin/scripts/entropy.mjs; reported for every change, enforced only here."
+                "description": "Opt-in: the reference CI job fails a change that leaves this glob with more duplication (5-line windows seen elsewhere), suppressions or casts than its base had. Measured by plugin/scripts/entropy.mjs; reported for every change, enforced only here."
               }
             }
           },
@@ -117,7 +117,7 @@
                 }
               ]
             },
-            "description": "What never changes under this path. A string, or a principle object (A2.1): a rule with an id and a provenance (`from` decisions, or `declared: true`), so the next decision on the same axis is derived instead of asked. Owners come from CODEOWNERS, never from here."
+            "description": "What never changes under this path. A string, or a principle object: a rule with an id and a provenance (`from` decisions, or `declared: true`), so the next decision on the same axis is derived instead of asked. Owners come from CODEOWNERS, never from here."
           },
           "write": {
             "enum": [

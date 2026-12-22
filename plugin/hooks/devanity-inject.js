@@ -80,7 +80,7 @@ function phaseLine(c) {
   return `${c.phase}: continue from ${c.phase}.`;
 }
 
-// The change to continue from (A4.2): the one the node itself declared, else the milestone (an open
+// The change to continue from: the one the node itself declared, else the milestone (an open
 // change with no parent), else the most recently declared, as before composition.
 function pickChange(cwd, payload) {
   const open = ledger.openContracts(cwd);
@@ -88,7 +88,7 @@ function pickChange(cwd, payload) {
   return own || open.find((c) => !c.parent) || open[0] || null;
 }
 
-// The family of a change (A4.2): the other children of its parent (or its own children, for a
+// The family of a change: the other children of its parent (or its own children, for a
 // milestone): a done sibling with its intent and scope, so a node sees what already landed and
 // where; an open one as the area it holds (one writer per area). At most five, each line clipped.
 const FAMILY_MAX = 5;

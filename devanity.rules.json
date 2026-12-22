@@ -152,7 +152,7 @@
       "invariants": [
         {
           "id": "P-007",
-          "rule": "a versão sai de `-candidate` quando o mantenedor declara a rodada como a de produção, e o README registra o que ficou sem medição (o comparativo do harness e A0.3).",
+          "rule": "a versão sai de `-candidate` quando o mantenedor declara a rodada como a de produção, e o README registra o que ficou sem medição (o comparativo do harness e a linha de base do uso real).",
           "kind": "rule",
           "from": [
             "G-023"

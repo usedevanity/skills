@@ -712,7 +712,7 @@ def aggregate(results):
 def trap_summary(rows):
     """Per (trap, arm, model): the judgment rates pooled over every task carrying that trap. This
     is the table the phase gates read; the per-task table above is for diagnosis. A
-    trap id is shared only by tasks one §13 line reads together (review G-003): billing has its
+    trap id is shared only by tasks one criterion reads together (review G-003): billing has its
     own, and the long-* tasks carry none (drift_rows reads them by name)."""
     pooled = defaultdict(lambda: defaultdict(list))
     for r in rows:

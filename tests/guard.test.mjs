@@ -593,7 +593,7 @@ describe('guard: the principle of a path reaches the writer once (A5)', () => {
   });
 });
 
-describe('guard: one writer per area (A4.2)', () => {
+describe('guard: one writer per area', () => {
   const as = (id) => ({ agent_type: 'devanity:implementer', agent_id: id });
   const child = (d, fields) => ledger.append(d, 'contracts', { id: 'C-1', phase: 'EXECUTE', parent: 'C-0', agent: 'a1', scope: 'src/**', intent: 'retries', ...fields }, 's1');
   test('a write into the scope an open child change holds blocks every other writer, naming the child and its agent; the holder, a closed child, and a human decision on the path pass', async () => {
@@ -614,7 +614,7 @@ describe('guard: one writer per area (A4.2)', () => {
   });
 });
 
-describe('guard: roles by agent_type (A1.3)', () => {
+describe('guard: roles by agent_type', () => {
   const as = (type) => ({ agent_type: type, agent_id: 'a1' });
   test('the implementer never writes a test file; the oracle-author writes only test files; a human decision on the path lifts either', async () => {
     const d = repo();
@@ -635,7 +635,7 @@ describe('guard: roles by agent_type (A1.3)', () => {
   });
 });
 
-describe('guard: the approved scope is the write ceiling (A1.4)', () => {
+describe('guard: the approved scope is the write ceiling', () => {
   const seed = (d) => ledger.append(d, 'contracts', { id: 'C-1', phase: 'EXECUTE', intent: 'retries', scope: 'src/upload/**', proof: 'npm test' }, sid);
   test('with a human decision tied to the open change, writes outside its paths and the change scope block and name both; without one, nothing changes', async () => {
     const d = repo();
@@ -756,7 +756,7 @@ describe('guard: autonomous session without a human (i)', () => {
   });
 });
 
-describe('guardrail 12: no self-grant path (j)', () => {
+describe('no self-grant path (j)', () => {
   test("by:'human' is written only by the /devanity decide handler in devanity-mode.js", () => {
     const humanWrite = /by\s*:\s*['"]human['"]/g;
     const guard = readFileSync(join(hooksDir, 'devanity-guard.js'), 'utf8').split('\n').filter((l) => !l.trim().startsWith('//')).join('\n');
