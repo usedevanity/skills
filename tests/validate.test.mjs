@@ -216,3 +216,42 @@ test('the hooks line ratchet: a file may not gain long lines, and a new file sta
     failsWith(checkLongLines(dir, { 'old.js': 9 }), 'old.js: the baseline of 9 is above its 3');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('the skill stays always on, the router stays out of the agents, and what runs loads no dependency', () => {
+  withRepoCopy((dir) => {
+    const skill = 'plugin/skills/devanity/SKILL.md';
+    for (const [file, change, says] of [
+      [skill, (t) => t.replace('argument-hint:', 'disable-model-invocation: true\nargument-hint:'), 'disable-model-invocation'],
+      [skill, (t) => t.replace('for any coding task', 'when asked to review code'), 'any coding task'],
+      [skill, (t) => t.replace('Do NOT use for', 'Less useful for'), 'Do NOT use for'],
+      ['plugin/agents/worker.md', (t) => `${t}\nRead \`modes/lead.md\` first.\n`, 'modes/lead.md'],
+      ['plugin/hooks/devanity-mode.js', (t) => `${t}\nconst x = require('left-pad');\n`, 'left-pad'],
+      ['plugin/scripts/hotspots.mjs', (t) => `import y from "@scope/pkg";\n${t}`, '@scope/pkg'],
+      ['scripts/kernel.mjs', (t) => `${t}\nconst z = await import('chalk');\n`, 'chalk'],
+      ['plugin/scorecard/core/registry.mjs', (t) => `export * from 'lodash/fp';\n${t}`, 'lodash/fp'],
+      [skill, (t) => t.replace('argument-hint:', '"disable-model-invocation" : true\nargument-hint:'), 'disable-model-invocation'],
+      [skill, (t) => t.replace('any coding task', 'a review').replace('argument-hint:', '# any coding task\nargument-hint:'), 'any coding task'],
+      [skill, (t) => t.replace('any coding task', 'a review').replace(/^description:.*/m, '$& # any coding task'), 'any coding task'],
+      ['plugin/hooks/devanity-mode.js', (t) => `${t}\nconst x = require(\`left-pad\`);\n`, 'left-pad'],
+      ['plugin/hooks/devanity-mode.js', (t) => `${t}\nconst x = require ('left-pad/x');\n`, 'left-pad/x'],
+      ['plugin/hooks/devanity-mode.js', (t) => `${t}\nconst x = require('../../node_modules/left-pad/index.js');\n`, 'node_modules/left-pad'],
+      ['plugin/scripts/hotspots.mjs', (t) => `import { sep as s } from 'node:path'; import lp from 'left-pad';\n${t}`, 'left-pad'],
+      ['plugin/scripts/hotspots.mjs', (t) => `import {\n  a, // the padder's own; kept\n} from 'left-pad';\n${t}`, 'left-pad'],
+      ['plugin/scripts/hotspots.mjs', (t) => `import $ from 'jquery';\n${t}`, 'jquery'],
+      ['plugin/hooks/band/register.tsx', (t) => `import React from 'react';\n${t}`, 'react'],
+    ]) {
+      const path = join(dir, file); const original = readText(path, 'utf8'); const changed = change(original);
+      assert.notEqual(changed, original, `${file}: the case changes nothing`);
+      writeFileSync(path, changed);
+      assert.ok(checkRepository(dir).some((e) => e.includes(file) && e.includes(says)), `not caught: ${says}`);
+      writeFileSync(path, original);
+    }
+    writeFileSync(join(dir, 'plugin/hooks/extra.cjs'), "const x = require('left-pad');\n");
+    assert.ok(checkRepository(dir).some((e) => e.includes('extra.cjs')), 'not caught: a .cjs file');
+    rmSync(join(dir, 'plugin/hooks/extra.cjs'));
+    // A comment that names a load is not one.
+    const state = join(dir, 'plugin/hooks/devanity-state.js');
+    appendFileSync(state, "\n// it did require('left-pad') once\n/** @type {import('left-pad').X} */\nconst n = 1; // import('left-pad')\nconst f = (p) => import(`file://${p}`);\nconst g = () => require('./skip-node_modules.js');\n/*\nimport x from 'left-pad';\n*/\n");
+    assert.deepEqual(checkRepository(dir), []);
+  });
+});

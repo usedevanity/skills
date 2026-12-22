@@ -55,6 +55,7 @@
         "failure paths allow and leave a trace",
         "only /devanity decide writes by: human",
         "the oracle runs only checks declared at the session's start commit",
+        "dependency-free",
         {
           "id": "P-001",
           "rule": "aprovar o contrato de uma mudança autoriza a escrita em todo o escopo que ele declara, inclusive alto risco sem oráculo, enquanto a mudança estiver aberta e por no máximo 24 h depois da aprovação (P-005); passado esse prazo, o escopo aprovado segue como teto de escrita da mudança aberta.",

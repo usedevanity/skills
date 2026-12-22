@@ -44,6 +44,20 @@ export function checkInvariants(files) {
   return errors;
 }
 
+// The kernel's headings, whole and in reading order: what stops the work, the craft, the decisions, the
+// limits, the output, the routes. One added, dropped, renamed or moved is a change to this list, never a
+// side effect. Read as `#` and `##` lines outside a ``` fence that starts its line, the only
+// forms the kernel uses; the level is not compared.
+export const SECTIONS = [
+  'Devanity', 'Before touching anything, stop at the first rung that holds', 'Writing code (rungs 2–3): stop at the first rung that holds',
+  'Decisions', 'Never cut', 'Output', 'Modes', 'Boundaries',
+];
+export function checkSections(skillMd) {
+  const text = skillMd.replace(/^---\n[^]*?\n---\n/, '').replace(/^```[^]*?^```/gm, '');
+  const have = [...text.matchAll(/^ {0,3}##?[ \t]+(.+?)[ \t]*$/gm)].map((m) => m[1]);
+  return have.join('\n') === SECTIONS.join('\n') ? [] : [`SKILL.md headings are "${have.join(' | ')}", not "${SECTIONS.join(' | ')}": change SECTIONS in the same diff`];
+}
+
 // AGENTS.md is the kernel for hosts that read an instruction file and run no hooks: the body of
 // SKILL.md without its frontmatter and without the two host-specific sections (the mode table
 // routes to files only a skill-capable host can load; Boundaries names /devanity commands).
@@ -73,7 +87,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     const files = [['plugin/skills/devanity/SKILL.md', skill]];
     if (existsSync(agentsPath)) files.push(['AGENTS.md', readFileSync(agentsPath, 'utf8')]);
     else fail(['AGENTS.md is missing: run `node scripts/kernel.mjs build-agents`']);
-    const errors = checkInvariants(files);
+    const errors = [...checkInvariants(files), ...checkSections(skill)];
     if (errors.length) { console.error(`✗ kernel invariants failed (${errors.length}):`); fail(errors); }
     console.log(`✓ ${INVARIANTS.length} kernel invariants present in SKILL.md and AGENTS.md`);
   } else if (cmd === 'build-agents') {

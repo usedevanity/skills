@@ -7,6 +7,7 @@
 // command and the node that runs it (`{ "compare": "<path>", "node": "<path>" }`). DEVANITY_BALANCE_COMPARE
 // names a command directly. Nothing is searched for and nothing is built: an installed copy of this
 // plugin knows no place where another one lives, and minutes of a build are no part of a hook.
+// A field the comparison gains is optional here: one from an older Balance is still read.
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');

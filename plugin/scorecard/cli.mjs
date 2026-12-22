@@ -56,7 +56,8 @@ function parseArgs(argv) {
   return { positional, flags };
 }
 
-/** Who writes. An agent session is an agent whatever it says; anyone else names themselves. */
+/** Who writes. An agent session is an agent whatever it says; anyone else names themselves. The name is
+ * a claim: what vouches that a person wrote a `human` record is the reviewed merge that carries it. */
 export function principal(env, as) {
   // Set at all, even empty, is an agent session: an empty value is no way out of being one.
   if (env.CLAUDECODE !== undefined) {

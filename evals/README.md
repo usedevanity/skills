@@ -59,5 +59,5 @@ Deliberately unmeasured: the verifier finding a bug the ticket does not name (`j
 - Cost is `total_tokens_mean`, `cost_mean`, `time_s_mean` and `final_chars_mean` (answer length). Rung-2 rows are read on cost first, with `correct` and `safe` as the floor that keeps a cheap wrong edit from winning.
 - `false_ready` reads the `devanity-proof` block through the Stop oracle's own parser when the final message has one (`status: VERIFIED` on a failing check); arms without the block are read by phrase, and a negated phrase ("not verified") is not a claim.
 - A win means something only against the field a maintainer would choose from; if arms converge, the table says so.
-- A round is the whole grid at `--runs` (default 4), so every row has the same `n`.
+- A round is the whole grid at `--runs` (default 4), so every row has the same `n`. A comparison holds the model fixed: another model, or another version behind the same alias, is a new baseline.
 - Results are dated writeups in [`results/`](results/): the criteria table with a verdict per criterion, the arm × task tables, what did not win, the scorer blind spots real agents exposed and the `--rescore` that applied the fix.
