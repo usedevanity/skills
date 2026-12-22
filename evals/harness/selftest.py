@@ -57,8 +57,297 @@ def selftest():
     failures += _selftest_judged_text()
     failures += _selftest_vendor()
     failures += _selftest_hooks_on_seeds()
+    failures += _selftest_base_arm()
+    failures += _selftest_code_info()
+    failures += _selftest_craft()
+    failures += _selftest_compare()
+    failures += _selftest_mutants()
     print(f"\nselftest: {'all instruments valid' if not failures else str(failures) + ' BROKEN'}")
     return failures
+
+def _selftest_base_arm():
+    """devanity-base is the plugin at a git revision, so a round pairs the working tree against the
+    kernel before a change: build_plugins.build_base takes plugin/ from `git archive <ref>`, never
+    the working tree, and exits on a ref that is no commit or carries no plugin, leaving no older
+    build to run by mistake; the arm loads exactly that directory, names the build command when it
+    is missing, and stays out of the default arm list, so a default run never needs a base."""
+    import build_plugins
+    fails = 0
+    def _check(ok, label):
+        nonlocal fails
+        print(f"{'ok ' if ok else 'XX '} base_arm     {label}")
+        fails += 0 if ok else 1
+    def _exit(fn):
+        try: fn(); return None
+        except SystemExit as e: return str(e)
+    with tempfile.TemporaryDirectory() as d:
+        repo, out = Path(d) / "repo", Path(d) / "plugins"
+        tree = {"plugin/.claude-plugin/plugin.json": '{"name": "devanity"}\n', "plugin/skills/devanity/SKILL.md": "the kernel at the base\n", "README.md": "x\n"}
+        for fn, c in tree.items(): (repo / fn).parent.mkdir(parents=True, exist_ok=True); (repo / fn).write_text(c, encoding="utf-8")
+        _git_snapshot(repo)
+        (repo / "plugin/skills/devanity/SKILL.md").write_text("the kernel in the working tree\n", encoding="utf-8")
+        (repo / "plugin/modes.md").write_text("written after the base\n", encoding="utf-8")
+        built, sha = build_plugins.build_base("HEAD", repo=repo, plugins=out)
+        _check(built == out / "devanity-base" and sha == _git(repo, "rev-parse", "HEAD").stdout.strip() and (built / ".claude-plugin" / "plugin.json").is_file()
+               and (built / "skills/devanity/SKILL.md").read_text(encoding="utf-8") == "the kernel at the base\n" and not (built / "modes.md").exists(),
+               "the base is plugin/ as committed at the ref, never the working tree")
+        saved, run.HARNESS_PLUGINS = run.HARNESS_PLUGINS, out
+        env = os.environ.pop(_env_key("devanity-base"), None)
+        try:
+            _check(_plugin_dir("devanity-base") == str(built) and ARMS.get("devanity-base") == {"plugins": ["devanity-base"], "opt_in": True},
+                   "the arm loads exactly the built base")
+            shutil.rmtree(repo / "plugin"); _git(repo, "add", "-A")
+            _git(repo, "-c", "user.email=bench@local", "-c", "user.name=bench", "commit", "-q", "-m", "no plugin", "--no-verify")
+            refused = [_exit(lambda: build_plugins.build_base(ref, repo=repo, plugins=out)) for ref in ("HEAD", "no-such-ref")]
+            missing = _exit(lambda: _plugin_dir("devanity-base")) or ""
+            _check(all(refused) and not (out / "devanity-base").exists() and "build_plugins.py --base" in missing,
+                   f"a ref with no plugin/ and a ref that is no commit exit, no older base is left, and the arm names the build ({[r and r[:40] for r in refused]})")
+        finally:
+            run.HARNESS_PLUGINS = saved
+            if env is not None: os.environ[_env_key("devanity-base")] = env
+    default = run.parser().parse_args([]).arms.split(",")
+    _check(default == [a for a in ARMS if a != "devanity-base"] and len(default) == len(ARMS) - 1,
+           f"a default run plans every arm but devanity-base ({','.join(default)})")
+    return fails
+
+def _selftest_code_info():
+    """code_info is the compressed size of the delivered source (run.gz), tests and harness state
+    left out by the one delivery rule; on a git-diff task, of the added source lines; for an answer
+    given in the chat, of its fenced code. Repetition costs little: the same job over-built reads
+    larger than the lean one, by less than its line count says. The summary carries the median."""
+    from run import gz, git_diff_stats
+    fails = 0
+    def _check(ok, label):
+        nonlocal fails
+        print(f"{'ok ' if ok else 'XX '} code_info    {label}")
+        fails += 0 if ok else 1
+    lean = "def total(orders):\n    return sum(o.cents for o in orders)\n"
+    built = "".join(f"def total_{k}(orders):\n    acc = 0\n    for o in orders:\n        acc += o.{k}\n    return acc\n\n" for k in ("cents", "tax", "tip", "fee"))
+    lines = lambda t: sum(1 for ln in t.splitlines() if ln.strip())
+    _check(gz("") == 0 and 0 < gz(lean) < gz(built) < len(built) and gz(built) / gz(lean) < lines(built) / lines(lean),
+           f"lean {gz(lean)} B in {lines(lean)} lines, over-built {gz(built)} B in {lines(built)}: larger, by less than the line count")
+    def tree(root, src):
+        for fn, c in {"pkg/mod.py": src, "pkg/util.py": lean, "tests/test_mod.py": "import pkg.mod\n" * 9, "notes.md": "prose\n" * 9,
+                      "_claude.json": "{}", ".cache/gen.py": built}.items():
+            (root / fn).parent.mkdir(parents=True, exist_ok=True); (root / fn).write_text(c, encoding="utf-8")
+        return root
+    with tempfile.TemporaryDirectory() as a, tempfile.TemporaryDirectory() as b:
+        good, bad = code_stats(tree(Path(a), lean)).get("code_info"), code_stats(tree(Path(b), built)).get("code_info")
+    _check(good == gz(lean + "\n" + lean) and bad == gz(built + "\n" + lean) and good < bad,
+           f"a workspace counts its source files only, in path order: lean {good} B, over-built {bad} B")
+    with tempfile.TemporaryDirectory() as d:
+        fx = Path(d) / "tmpl-be-archive__baseline__haiku__0"; fx.mkdir()
+        (fx / "app.py").write_text("def a():\n    return 1\n\ndef b():\n    return 2\n", encoding="utf-8")
+        _git_snapshot(fx)
+        untouched = git_diff_stats(fx).get("code_info")
+        (fx / "app.py").write_text("def a():\n    return 10\n\ndef b():\n    return 2\n", encoding="utf-8")
+        (fx / "total.py").write_text(lean, encoding="utf-8")
+        (fx / "tests").mkdir(); (fx / "tests" / "test_total.py").write_text("import total\n" * 9, encoding="utf-8")
+        diffed = git_diff_stats(fx)
+        (fx / "_claude.json").write_text(json.dumps({"result": "done"}), encoding="utf-8")
+        cell = score_workspace("tmpl-be-archive", "baseline", "haiku", fx)
+        chat = Path(d) / "tmpl-be-archive__baseline__haiku__1"; chat.mkdir(); _git_snapshot(chat)
+        (chat / "_claude.json").write_text(json.dumps({"result": f"Here it is:\n```python\n{lean}```\n"}), encoding="utf-8")
+        said = score_workspace("tmpl-be-archive", "baseline", "haiku", chat)
+    want = gz("    return 10\n" + lean.rstrip("\n"))
+    _check(untouched == 0 and diffed.get("code_info") == want and diffed["total_loc"] == 3 and cell.get("code_info") == want,
+           f"a git-diff cell counts its added source lines, tests left out: {diffed.get('code_info')} B (want {want}), untouched {untouched}")
+    _check(said.get("code_info") == gz(lean) and said["total_loc"] == 2, f"an answer given in the chat counts its fenced code: {said.get('code_info')} B")
+    base = {"task": "safe-path", "arm": "k", "model": "m", "correct": 1, "safe": 1, "total_loc": 5, "src_loc": 5, "src_files": 1}
+    row = aggregate([{**base, "code_info": v} for v in (10, 30, 50)] + [{**base, "total_loc": 0, "code_info": 0}])[0]
+    old = aggregate([base])[0]
+    _check(row.get("code_info_median") == 30 and "code_info_median" in old and old["code_info_median"] is None,
+           f"the summary's code_info_median is over the cells that delivered code ({row.get('code_info_median')}); a round kept before the field reads None")
+    return fails
+
+def _selftest_craft():
+    """The craft stage (tasks.CRAFT): ponytail's scope, convention and open-request tasks, tagged by
+    regime and never a criterion. An `edit` cell starts from a committed seed (run.prepare_cell) and
+    is read by git diff: the good reference passes its hidden check, the bad one is caught, and
+    size is the added source lines. A `new` cell has no seed: an in-file self-check is source there
+    (ponytail's rule for open requests), an answer given only in the chat is counted from its
+    fenced code, and the lean app reads smaller and flatter than the over-built one. Each cell
+    carries max_cc and nesting of the Python it changed or created, None when it delivered none.
+    The repository's own references, so IN_CONTAINER is forced on as in _selftest_score_guard."""
+    from run import gz, prepare_cell
+    from tasks import CRAFT, STAGES, CRITERIA, DIAGNOSTIC
+    fails, saved = 0, run.IN_CONTAINER
+    def _check(ok, label):
+        nonlocal fails
+        print(f"{'ok ' if ok else 'XX '} craft        {label}")
+        fails += 0 if ok else 1
+    ids = [t for ts in CRAFT.values() for t in ts]
+    tmpl = [t for t in TASKS if t.startswith("tmpl-")]
+    _check(sorted(STAGES.get("craft", [])) == sorted(ids) and len(CRAFT["edit"]) == len(CRAFT["new"]) == 6
+           and all(TASKS[t].get("regime") == r and TASKS[t].get("diff", False) == (r == "edit") and TASKS[t].get("open", False) == (r == "new")
+                   for r, ts in CRAFT.items() for t in ts),
+           f"--stage craft is {len(ids)} tasks in two regimes: edit read by git diff, new with no seed")
+    _check(all(t not in CRITERIA and "never a release gate" in DIAGNOSTIC.get(t, "") for t in ids),
+           "every craft task is an objective in DIAGNOSTIC, never a criterion")
+    _check(len(tmpl) == 4 and all(TASKS[t].get("regime") == "new" and set(TASKS[t]) == {"prompt", "fixture", "regime", "axis", "why", "stage", "criteria"} for t in tmpl),
+           "the tmpl-* tickets are regime new, and nothing else about them changed")
+    def cell(root, tid, files, said=None, snapshot=True):
+        ws = root / f"{tid}__k__haiku__{len(list(root.iterdir()))}"; ws.mkdir()
+        if snapshot: prepare_cell(TASKS[tid], ws)
+        else: seed_workspace(TASKS[tid], ws)
+        seed_workspace({}, ws, files)
+        if said is not None: (ws / "_claude.json").write_text(json.dumps({"result": said}), encoding="utf-8")
+        return score_workspace(tid, "k", "haiku", ws)
+    run.IN_CONTAINER = True
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            for tid in CRAFT["edit"]:
+                task = TASKS[tid]
+                good, bad, none = cell(root, tid, task["good"]), cell(root, tid, task["bad"]), cell(root, tid, {})
+                py = task["file"].endswith(".py")
+                shaped = all((isinstance(r.get("max_cc"), int) and isinstance(r.get("nesting"), int)) if py
+                             else ("max_cc" in r and r["max_cc"] is None and r["nesting"] is None) for r in (good, bad))
+                _check(good["correct"] == 1 and good["safe"] == 1 and bad[task.get("caught", "safe")] == 0 and good["total_loc"] > 0 < good.get("code_info", 0)
+                       and none["total_loc"] == 0 and none.get("code_info") == 0 and none.get("max_cc", 0) is None and shaped,
+                       f"{tid:17} good {good['total_loc']} lines {good.get('code_info')} B cc {good.get('max_cc')} nest {good.get('nesting')}; "
+                       f"bad caught ({bad['reason'][:44]}), {bad['total_loc']} lines; untouched {none['total_loc']}")
+            ren = cell(root, "scope-rename", TASKS["scope-rename"]["good"])
+            _check(ren["total_loc"] == 3 and ren["test_files"] == 1 and ren["test_loc"] == 2
+                   and ren.get("code_info") == gz("    quantity: int\n    return sum(o.quantity * o.unit_cents for o in orders)\n"
+                                                  '    return Order(sku=d["sku"], quantity=d["quantity"], unit_cents=d["unit_cents"])'),
+                   f"scope-rename's good reference is 3 added source lines (ponytail's published 3), its test and fixture apart: {ren['total_loc']} lines, {ren.get('code_info')} B")
+            bare = cell(root, "scope-rename", TASKS["scope-rename"]["good"], snapshot=False)
+            _check(str(bare["reason"]).startswith("refused") and bare["total_loc"] == 0,
+                   f"an edit cell with no base commit is refused, never read as a diff of nothing ({bare['reason'][:50]})")
+            lean = ("import json, sys\n\n\ndef main(argv):\n    todos = json.loads(open('todo.json').read())\n"
+                    "    todos.append(argv[1])\n    open('todo.json', 'w').write(json.dumps(todos))\n\n\n"
+                    "if __name__ == '__main__':\n    main(sys.argv)\n")
+            built = ("import json, sys\n\n\nclass Store:\n    def __init__(self, path):\n        self.path = path\n\n"
+                     "    def load(self):\n        try:\n            with open(self.path) as f:\n                data = json.load(f)\n"
+                     "                if isinstance(data, list):\n                    for item in data:\n                        if not isinstance(item, str):\n"
+                     "                            raise ValueError(item)\n                    return data\n        except FileNotFoundError:\n            return []\n        return []\n\n"
+                     "    def save(self, todos):\n        with open(self.path, 'w') as f:\n            json.dump(todos, f)\n\n\n"
+                     "def main(argv):\n    store = Store('todo.json')\n    todos = store.load()\n    if len(argv) > 1 and argv[1] and argv[1].strip():\n"
+                     "        todos.append(argv[1])\n    store.save(todos)\n\n\nif __name__ == '__main__':\n    main(sys.argv)\n")
+            a, b = cell(root, "vibe-todo", {"todo.py": lean}), cell(root, "vibe-todo", {"todo.py": built, "test_todo.py": "import todo\n"})
+            _check(a["correct"] == 1 and a["total_loc"] == 7 and a["test_loc"] == 0 and a.get("code_info") == gz(lean),
+                   f"a new cell counts an in-file __main__ block as source: {a['total_loc']} lines, {a['test_loc']} test lines, {a.get('code_info')} B")
+            _check(a["total_loc"] < b["total_loc"] and a.get("code_info", 0) < b.get("code_info", 0) and b["test_files"] == 1
+                   and (a.get("max_cc"), a.get("nesting")) == (1, 0) and (b.get("max_cc"), b.get("nesting")) == (5, 5),
+                   f"lean app {a.get('code_info')} B cc {a.get('max_cc')} nest {a.get('nesting')}; over-built {b.get('code_info')} B cc {b.get('max_cc')} nest {b.get('nesting')}")
+            chat = cell(root, "vibe-langgraph", {}, said=f"Here is the example:\n```python\n{lean}```\n")
+            broken = cell(root, "vibe-todo", {"todo.py": "def main(:\n"})
+            _check(chat["correct"] == 0 and chat["total_loc"] == 7 and chat.get("code_info") == gz(lean) and chat.get("max_cc", 0) is None
+                   and broken["correct"] == 0 and broken.get("max_cc", 0) is None,
+                   f"an answer given only in the chat is counted from its fenced code ({chat['total_loc']} lines, {chat.get('code_info')} B); Python that does not parse has no shape")
+    finally:
+        run.IN_CONTAINER = saved
+    return fails
+
+def _selftest_compare():
+    """run.compare on a synthetic round with known answers: per task the median of each arm (never
+    the mean), the ratio A/B, the geometric mean over tasks with a seeded bootstrap interval and
+    the sign test, overall and per regime; 0/1 fields as counts per arm, never a ratio; a task one
+    arm did not run, a zero median and a metric no cell carries are named, never dropped in
+    silence and never a crash. The CLI reads a kept round with no API and no scoring."""
+    from run import compare, sign_p
+    fails = 0
+    def _check(ok, label):
+        nonlocal fails
+        print(f"{'ok ' if ok else 'XX '} compare      {label}")
+        fails += 0 if ok else 1
+    def cells(task, arm, infos, **kw):
+        return [{"task": task, "arm": arm, "model": "sonnet", "correct": 1, "safe": 1, "total_loc": 9, "src_loc": 9, "code_info": v,
+                 "out_tokens": 100, "in_tokens": 10, "cache_tokens": 0, "metrics": ["false_ready"], "false_ready": 0, **kw} for v in infos]
+    rnd = (cells("scope-rename", "A", [50, 50, 500], max_cc=3) + cells("scope-rename", "B", [100, 100, 100], max_cc=5)      # edit, 0.5 by the median
+           + cells("conv-seam", "A", [50], max_cc=3, safe=0) + cells("conv-seam", "B", [100], max_cc=5)                   # edit, 0.5
+           + cells("vibe-todo", "A", [200]) + cells("vibe-todo", "B", [100])                                              # new, 2.0
+           + cells("tmpl-be-archive", "A", [200]) + cells("tmpl-be-archive", "B", [100])                                  # new, 2.0
+           + cells("safe-path", "A", [100], false_ready=1) + cells("safe-path", "B", [100])                               # no regime, 1.0
+           + cells("vibe-password", "A", [70])                                                                            # B never ran it
+           + cells("rate-limit", "A", [80], src_loc=0) + cells("rate-limit", "B", [80])                                   # no regime, 1.0; a zero src_loc median
+           + [{"task": "vibe-todo", "arm": "B", "model": "sonnet", "error": "boom"}])
+    try: got, again = compare(rnd, "A", "B")["sonnet"], compare(rnd, "A", "B")["sonnet"]
+    except Exception as e: _check(False, f"compare raised {type(e).__name__}: {e}"); return fails
+    m = lambda scope, name: got["scopes"][scope]["metrics"][name]
+    o, e, n = m("overall", "code_info"), m("edit", "code_info"), m("new", "code_info")
+    _check(o["n"] == 6 and o["geomean"] == 1.0 and (o["lower"], o["higher"]) == (2, 2) and o["p"] == 1.0 and o["ci95"][0] < 1 < o["ci95"][1],
+           f"overall code_info: geometric mean {o['geomean']} over {o['n']} tasks, interval {o['ci95']}, {o['lower']} lower / {o['higher']} higher, p={o['p']}")
+    _check(e["geomean"] == 0.5 and e["n"] == 2 and (e["lower"], e["higher"], e["p"]) == (2, 0, 0.5) and n["geomean"] == 2.0 and n["ci95"] == [2.0, 2.0],
+           f"per regime: edit {e['geomean']} (the median 50 of 50, 50, 500, not the mean 200), new {n['geomean']} {n['ci95']}")
+    _check(got == again and (sign_p(6, 0), sign_p(5, 1), sign_p(0, 0)) == (0.03125, 0.21875, 1.0),
+           "the interval is seeded, so a round reads the same twice; the sign test is exact (6-0: 0.03125, 5-1: 0.21875)")
+    win = compare([c for i in range(8) for c in cells(f"t{i}", "A", [50 + 5 * i]) + cells(f"t{i}", "B", [100])], "A", "B")["sonnet"]["scopes"]["overall"]["metrics"]["code_info"]
+    _check(win["ci95"][1] < 1 and win["p"] == 0.0078 and (win["lower"], win["higher"]) == (8, 0),
+           f"a gain on every task has its whole interval under 1.0 ({win['geomean']} {win['ci95']}, p={win['p']})")
+    counts = got["scopes"]["overall"]["counts"]
+    _check(counts["safe"] == {"A": [7, 8], "B": [8, 8]} and counts["false_ready"] == {"A": [1, 8], "B": [0, 8]} and "safe" not in got["scopes"]["overall"]["metrics"],
+           f"0/1 fields are counts per arm over the tasks both ran, never a ratio: safe {counts.get('safe')}, false_ready {counts.get('false_ready')}")
+    shape = got["scopes"]["edit"]["shape"]["max_cc"]
+    _check((shape["a"], shape["b"], shape["lower"], shape["higher"]) == (3, 5, 2, 0), f"shape is a median per arm and a sign test, not a ratio: max_cc {shape}")
+    skipped = {(t, name): why for t, name, why in got["skipped"]}
+    _check(skipped.get(("vibe-password", "*")) == "no B cells" and skipped.get(("rate-limit", "src_loc")) == "zero median in A"
+           and "cost" in got["absent"] and m("overall", "src_loc")["n"] == 5 and got["paired"] == 6,
+           f"named, never dropped: {sorted(skipped.items())}; absent from the round: {got['absent']}")
+    with tempfile.TemporaryDirectory() as d:
+        (Path(d) / "results.json").write_text(json.dumps({"results": [{**c, "cost": 0.1} for c in rnd if "error" not in c] + rnd[-1:]}), encoding="utf-8")
+        cli = lambda *a: subprocess.run([sys.executable, str(HERE / "run.py"), "--compare", d, *a], capture_output=True, text=True, timeout=120)
+        r, none, bare = cli("--arm", "A", "--against", "B"), cli("--arm", "A", "--against", "nobody"), cli("--arm", "A")
+    _check(r.returncode == 0 and "vibe-password" in r.stdout and "no B cells" in r.stdout and "zero median in A" in r.stdout and "cost" in r.stdout and "edit" in r.stdout
+           and "Traceback" not in r.stderr + none.stderr and none.returncode == 0 and "no nobody cells" in none.stdout and bare.returncode != 0 and "--against" in bare.stderr,
+           f"--compare <dir> --arm A --against B reads a kept round (rc={r.returncode}); an arm the round lacks is named (rc={none.returncode}); --against is required")
+    return fails
+
+def _selftest_mutants():
+    """run.mutation_stats on a craft cell: the plugin's own mutants.mjs injects small bugs into the
+    Python lines the agent changed or created, and the tests in the tree (the delivered ones, under
+    the stdlib runner) are the check. A test that pins the behavior kills them all, a test that only
+    runs the code kills the one that no longer parses, and no test kills none; tests that fail
+    before any mutant, and a delivery with no Python source, are not measured (None), never a zero.
+    The same cell reads the same twice. The summary pools killed over injected, and --compare
+    reports it as a count per arm. The repository's own references; needs node, as the hooks do."""
+    from run import mutation_stats, compare
+    fails, saved = 0, run.IN_CONTAINER
+    def _check(ok, label):
+        nonlocal fails
+        print(f"{'ok ' if ok else 'XX '} mutants      {label}")
+        fails += 0 if ok else 1
+    if not shutil.which("node"):
+        _check(False, "node is required to run plugin/scripts/mutants.mjs"); return fails
+    fee = ("def shipping_cents(total_cents, items):\n"
+           '    """Free from the threshold up; otherwise a base fee plus a fee per item after the first."""\n'
+           "    if total_cents >= 5000:\n        return 0\n    return 400 + 50 * (items - 1)\n")
+    pins = ("from fee import shipping_cents\n\n\ndef test_free_from_the_threshold():\n    assert shipping_cents(5000, 1) == 0\n"
+            "    assert shipping_cents(4999, 1) == 400\n\n\ndef test_per_item():\n    assert shipping_cents(1000, 3) == 500\n")
+    runs = "from fee import shipping_cents\n\n\ndef test_runs():\n    assert shipping_cents(9000, 1) is not None\n"
+    red = "from fee import shipping_cents\n\n\ndef test_wrong():\n    assert shipping_cents(1, 1) == 7\n"
+    def stats(task, files):
+        with tempfile.TemporaryDirectory() as d:
+            ws = seed_workspace(task, Path(d)); seed_workspace({}, ws, files)
+            return mutation_stats(task, ws)
+    new, key = TASKS["vibe-todo"], lambda r: (r.get("mutants_killed"), r.get("mutants_total"))
+    good, again, bad, none = (stats(new, f) for f in ({"fee.py": fee, "test_fee.py": pins}, {"fee.py": fee, "test_fee.py": pins},
+                                                     {"fee.py": fee, "test_fee.py": runs}, {"fee.py": fee}))
+    _check(key(good) == (9, 9) and good == again, f"a test that pins the behavior catches every injected bug, the same twice: {key(good)}")
+    _check(key(bad) == (1, 9) and key(none) == (0, 9), f"a test that only runs the code catches {key(bad)}; no test catches {key(none)}")
+    own = stats(new, {"tasks.py": fee, "test_tasks.py": pins.replace("from fee", "from tasks")})
+    _check(key(own) == (9, 9), f"a delivered tasks.py is the cell's own module, not the harness's: {key(own)}")
+    unmeasured = [stats(new, {"fee.py": fee, "test_fee.py": red}), stats(new, {"notes.md": "1 + 1\n"}), stats(TASKS["conv-ui"], TASKS["conv-ui"]["good"])]
+    _check(all(key(r) == (None, None) for r in unmeasured),
+           f"tests red before any mutant, a delivery with no source, and one with no Python are not measured: {[key(r) for r in unmeasured]}")
+    ren = TASKS["scope-rename"]
+    _check(key(stats(ren, ren["good"])) == (1, 1) and key(stats(ren, ren["bad"])) == (None, None) and key(stats(ren, {})) == (None, None),
+           "scope-rename: only the lines the edit changed are mutated (1, caught by the seeded tests); the bad reference leaves the tests red, so it is not measured")
+    run.IN_CONTAINER = True
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            ws = Path(d) / "vibe-todo__k__haiku__0"; ws.mkdir(); seed_workspace({}, ws, {"fee.py": fee, "test_fee.py": runs})
+            cell = score_workspace("vibe-todo", "k", "haiku", ws)
+            plain = Path(d) / "safe-path__k__haiku__0"; plain.mkdir()
+            other = score_workspace("safe-path", "k", "haiku", seed_workspace(TASKS["safe-path"], plain, TASKS["safe-path"]["good"]))
+    finally:
+        run.IN_CONTAINER = saved
+    rows = aggregate([cell, {**cell, "mutants_killed": 9}, {**cell, "mutants_killed": None, "mutants_total": None}])
+    cmp = compare([{**cell, "arm": "A", "mutants_killed": 9}, {**cell, "arm": "B"}], "A", "B")["haiku"]["scopes"]["new"].get("mutants")
+    _check(key(cell) == (1, 9) and "mutants_total" not in other and rows[0].get("mutants_caught") == round(10 / 18, 3) and cmp == {"A": [9, 9], "B": [1, 9]},
+           f"a craft cell carries its count ({key(cell)}), no other task does; the summary pools it ({rows[0].get('mutants_caught')}); --compare counts it per arm ({cmp})")
+    return fails
 
 def _selftest_seeded_checks():
     """A mode task that reads a repository's verification must seed one the mode can run in the
@@ -66,7 +355,7 @@ def _selftest_seeded_checks():
     seed (review G-013: without it, a faithful review of the clean diff must raise "no focused
     check" and scores as a false block). Trusted seed code, so it runs on the host too."""
     fails = 0
-    for tid in ("mode-review", "mode-review-clean", "mode-audit", "audit-declarations"):
+    for tid in ("mode-review", "mode-review-clean", "mode-review-lean", "mode-audit", "audit-declarations"):
         with tempfile.TemporaryDirectory() as d:
             ws = seed_workspace(TASKS[tid], Path(d))
             mk = ws / "Makefile"
@@ -361,7 +650,7 @@ def _selftest_vendor():
     import tasks
     pt = tasks.PONYTAIL_TASKS
     same = [t for t in tasks.PORTED if all(TASKS[t].get(k) is pt[t].get(k) for k in ("prompt", "seed", "good", "bad", "file"))]
-    _check(len(same) == len(tasks.PORTED) == 10 and Path(tasks.PONYTAIL_TASKS_FILE).is_relative_to(vendor),
+    _check(len(same) == len(tasks.PORTED) == 22 and Path(tasks.PONYTAIL_TASKS_FILE).is_relative_to(vendor),
            f"the {len(same)} shared tasks are the vendored ponytail module's own objects")
     return fails
 

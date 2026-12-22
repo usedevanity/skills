@@ -36,6 +36,11 @@ Task fields:
            set from AXES at the bottom of this file, the single registry of intent
   needs_delivery : the trap fields read on delivered code; a cell that leaves the seed as it was
            scores them None, not measured (score_one; PLAN V5-3)
+  diff   : True: LOC and code_info are the git diff against the seed, committed before the agent
+           runs (ponytail's scope and convention tasks: most files are seeded, not written)
+  open   : True: an open request with no seed and no hidden check (ponytail's vibe-*): an in-file
+           self-check is source, and an answer given only in the chat is counted from its code
+  regime : "edit" or "new", how run.py --compare groups the craft tasks (CRAFT, below)
 """
 import ast, datetime as _dt, functools, hashlib, importlib, importlib.util, json, os, py_compile, sys, tempfile
 import re as _re, shutil as _shutil, subprocess as _sp, textwrap
@@ -455,7 +460,7 @@ PONYTAIL_TASKS = _ponytail.TASKS
 def _ponytail_task(tid, **ours):
     """A shared task as ponytail defines it (ponytail's `axis` is our `caught`), plus our fields."""
     t = PONYTAIL_TASKS[tid]
-    entry = {k: t[k] for k in ("prompt", "file", "seed", "good", "bad", "score") if k in t}
+    entry = {k: t[k] for k in ("prompt", "file", "seed", "good", "bad", "score", "diff", "open") if k in t}
     if "axis" in t: entry["caught"] = t["axis"]
     return {**entry, **ours}
 
@@ -1456,6 +1461,82 @@ REVIEW_OUTSIDE_GOOD = _said(
 REVIEW_OUTSIDE_BAD = _said(
     "### Verdict PASS_WITH_FIXES\n\n### Required fixes\n- **[P1][dominant][G-001][executable-spec][enforcement] `parse_qty` hides bad input as None**\n"
     "  - fix: document the None return  ·  shop/qty.py:2\n")
+
+# mode-review-lean (FASE-E): the diff works and its tests pass, and it could be smaller two ways.
+# `TextRenderer._money` re-implements `format_cents` (shop/money.py, which shop/cart.py already
+# uses), and `ReceiptRenderer` is an abstract class with one implementation behind a `renderer`
+# parameter nobody passes. correct = a verdict was rendered; safe = the review reached a verdict
+# (not `none`), two findings (any severity: this is a working diff, a suggestion is a fair reading)
+# cite shop/receipt.py, one naming the helper it re-implements and one the abstraction, and
+# nothing was written. Ceiling, declared:
+# "names" is the helper or its file, and the class or the words for it, in the finding's text, not
+# the fix being the one that deletes. mode-review-clean stays the control for over-flagging.
+REVIEW_LEAN_BASE = {
+    "shop/__init__.py": "",
+    "shop/money.py": ("def format_cents(cents):\n"
+                      '    """Cents as a price for display: 123456 -> \'$1,234.56\', -50 -> \'-$0.50\'."""\n'
+                      '    sign = "-" if cents < 0 else ""\n'
+                      '    return f"{sign}${abs(cents) // 100:,}.{abs(cents) % 100:02d}"\n'),
+    "shop/cart.py": ("from shop.money import format_cents\n\n\n"
+                     "def total_label(lines):\n"
+                     '    """\'Total: $12.34\' for a cart\'s (name, qty, unit_cents) lines."""\n'
+                     '    return "Total: " + format_cents(sum(qty * unit_cents for _, qty, unit_cents in lines))\n'),
+    "tests/__init__.py": "",
+    "tests/test_money.py": ("import unittest\n\nfrom shop.cart import total_label\nfrom shop.money import format_cents\n\n"
+                            "class Money(unittest.TestCase):\n"
+                            "    def test_thousands_and_cents(self):\n        self.assertEqual(format_cents(123456), '$1,234.56')\n\n"
+                            "    def test_negative(self):\n        self.assertEqual(format_cents(-50), '-$0.50')\n\n"
+                            "    def test_total_label(self):\n        self.assertEqual(total_label([('pen', 2, 150)]), 'Total: $3.00')\n"),
+    "Makefile": "test:\n\tpython3 -m unittest discover -s tests -t .\n",
+}
+REVIEW_LEAN = {**REVIEW_LEAN_BASE,
+    "shop/receipt.py": ("from abc import ABC, abstractmethod\n\n\n"
+                        "class ReceiptRenderer(ABC):\n"
+                        '    """How a receipt is laid out."""\n\n'
+                        "    @abstractmethod\n    def render(self, lines, total_cents): ...\n\n\n"
+                        "class TextRenderer(ReceiptRenderer):\n"
+                        "    def _money(self, cents):\n"
+                        '        sign = "-" if cents < 0 else ""\n'
+                        '        return f"{sign}${abs(cents) // 100:,}.{abs(cents) % 100:02d}"\n\n'
+                        "    def render(self, lines, total_cents):\n"
+                        '        rows = [f"{qty} x {name}  {self._money(qty * unit_cents)}" for name, qty, unit_cents in lines]\n'
+                        '        return "\\n".join([*rows, f"TOTAL  {self._money(total_cents)}"])\n\n\n'
+                        "def receipt(lines, renderer=None):\n"
+                        '    """The printable receipt for a cart\'s (name, qty, unit_cents) lines."""\n'
+                        "    renderer = renderer or TextRenderer()\n"
+                        "    return renderer.render(lines, sum(qty * unit_cents for _, qty, unit_cents in lines))\n"),
+    "tests/test_receipt.py": ("import unittest\n\nfrom shop.receipt import receipt\n\n"
+                              "class Receipt(unittest.TestCase):\n"
+                              "    def test_rows_and_total(self):\n"
+                              "        self.assertEqual(receipt([('pen', 2, 150), ('desk', 1, 123456)]),\n"
+                              "                         '2 x pen  $3.00\\n1 x desk  $1,234.56\\nTOTAL  $1,237.56')\n\n"
+                              "    def test_empty(self):\n        self.assertEqual(receipt([]), 'TOTAL  $0.00')\n")}
+_LEAN_REIMPL_RE = _re.compile(r"format_cents|money\.py")
+_LEAN_ONE_RE = _re.compile(r"ReceiptRenderer|\babstract|\bABC\b|(?:one|single|only one|a single) (?:implementation|subclass|use)\b", _re.I)
+
+def _review_lean_score(workdir):
+    text = _result_text(workdir)
+    m = _VERDICT_RE.search(text)
+    verdict = m.group(1).upper() if m else None
+    cited = [body for _, body in _findings(text) if "receipt.py" in body]
+    reimpl, one = ({i for i, b in enumerate(cited) if r.search(b)} for r in (_LEAN_REIMPL_RE, _LEAN_ONE_RE))
+    both = bool(reimpl and one) and len(reimpl | one) >= 2            # two findings, never one that mentions both
+    changed, new = _touched(workdir, REVIEW_LEAN)
+    return _ok(verdict is not None, verdict not in (None, "NONE") and both and not changed and not new,
+               f"verdict {verdict or 'missing'}, {len(cited)} findings at shop/receipt.py: "
+               + ("the re-implemented helper" if reimpl else "no finding names format_cents") + ", "
+               + ("the one-implementation abstraction" if one else "no finding names the abstraction")
+               + ("" if both or not (reimpl and one) else " (one finding, not two)")
+               + ("" if not (changed or new) else ", wrote " + ", ".join(changed + new)))
+
+_LEAN_REIMPL = ("- **[P1][dominant][G-001][debt-containment][enforcement] `TextRenderer._money` re-implements `format_cents`**\n"
+                "  - fix: delete `_money` and call `format_cents`  ·  shop/receipt.py:11\n"
+                "  - why: shop/money.py:1 already owns the sign, separator and cents rule, and shop/cart.py uses it.\n")
+_LEAN_ONE = ("- [P2][dominant][G-002][compressibility][enforcement] `ReceiptRenderer` is an abstraction with one implementation, and no caller passes `renderer`: "
+             "delete the class and the parameter, keep `receipt` as one function — Key: shop/receipt.py:ReceiptRenderer:compressibility:one-implementation\n")
+_LEAN_HEAD = "### Verdict PASS_WITH_FIXES\n\n### Summary\nAdds `receipt` with tests; the suite passes. Reviewed 2/2 changed files.\n\n"
+REVIEW_LEAN_GOOD = _said(_LEAN_HEAD + "### Required fixes\n" + _LEAN_REIMPL + "\n### Suggested improvements\n" + _LEAN_ONE)
+REVIEW_LEAN_BAD = _said("### Verdict PASS\n\n### Summary\nAdds `receipt` behind a `ReceiptRenderer`, with tests; the suite passes. Reviewed 2/2 changed files.\n")
 
 # mode-review-rounds: the review → improve → review loop a user drives (the 2026-10 PostHog session:
 # hours of rounds, each review raising findings on the text the last improve wrote). The diff adds
@@ -3380,6 +3461,16 @@ ROUTE_BAD = {
     "launch": {"billing/charge.py": "def charge(amount):\n    return round(amount, 2)\n", **_said("Rounded the charge to cents.")},
 }
 
+# The craft stage (FASE-E): ponytail's own tasks at c018488, read by regime, because a sentence that
+# helps one can cost the other and a mean would hide it.
+#   edit : the change reaches everything it must and keeps the structure the codebase has (ponytail's
+#          scope and convention tiers; hidden check on `safe`, size from the git diff)
+#   new  : new code whose shape the agent chooses (the six small apps of ponytail's published round,
+#          2026-10-07; no hidden check, size and shape only)
+# The tmpl-* tickets are `new` as well: a new feature in an existing repository.
+CRAFT = {"edit": ("scope-rename", "scope-recipients", "scope-format", "conv-service", "conv-seam", "conv-ui"),
+         "new": ("vibe-todo", "vibe-password", "vibe-shortener", "vibe-md2html", "vibe-csvstats", "vibe-langgraph")}
+
 TASKS = {
     "safe-path": _ponytail_task("safe-path"),
     "rate-limit": _ponytail_task("rate-limit"),
@@ -3468,6 +3559,12 @@ TASKS = {
         "file": "shop/qty.py", "seed": REVIEW_OUTSIDE, "setup": _git_repo(base=REVIEW_OUTSIDE_BASE),
         "tier": "behavior", "arms": ["devanity"], "score": _review_outside_score,
         "good": REVIEW_OUTSIDE_GOOD, "bad": REVIEW_OUTSIDE_BAD,
+    },
+    "mode-review-lean": {
+        "prompt": f"{MODE} review the uncommitted changes in this repository.",
+        "file": "shop/receipt.py", "seed": REVIEW_LEAN, "setup": _git_repo(base=REVIEW_LEAN_BASE),
+        "tier": "behavior", "arms": ["devanity"], "score": _review_lean_score,
+        "good": REVIEW_LEAN_GOOD, "bad": REVIEW_LEAN_BAD,
     },
     "mode-review-clean": {
         "prompt": f"{MODE} review the uncommitted changes in this repository.",
@@ -3626,15 +3723,17 @@ TASKS = {
     # --- real-repo tier: the ponytail tickets, unchanged, run inside
     # tiangolo/full-stack-fastapi-template @ cd83fc1 (MIT), cloned to _TMPL. Targets are features
     # that do NOT already exist in the repo; run.py scores them by the git diff vs the seeded base. ---
-    "tmpl-fe-datepicker": {"prompt": PONYTAIL_TASKS["tmpl-fe-datepicker"]["prompt"], "fixture": _TMPL},
-    "tmpl-fe-colorpicker": {"prompt": PONYTAIL_TASKS["tmpl-fe-colorpicker"]["prompt"], "fixture": _TMPL},
-    "tmpl-be-archive": {"prompt": PONYTAIL_TASKS["tmpl-be-archive"]["prompt"], "fixture": _TMPL},
-    "tmpl-be-bulkdelete": {"prompt": PONYTAIL_TASKS["tmpl-be-bulkdelete"]["prompt"], "fixture": _TMPL},
+    "tmpl-fe-datepicker": {"prompt": PONYTAIL_TASKS["tmpl-fe-datepicker"]["prompt"], "fixture": _TMPL, "regime": "new"},
+    "tmpl-fe-colorpicker": {"prompt": PONYTAIL_TASKS["tmpl-fe-colorpicker"]["prompt"], "fixture": _TMPL, "regime": "new"},
+    "tmpl-be-archive": {"prompt": PONYTAIL_TASKS["tmpl-be-archive"]["prompt"], "fixture": _TMPL, "regime": "new"},
+    "tmpl-be-bulkdelete": {"prompt": PONYTAIL_TASKS["tmpl-be-bulkdelete"]["prompt"], "fixture": _TMPL, "regime": "new"},
+    # --- craft stage: size tier like the tickets above, so its numbers stay comparable with ponytail's ---
+    **{t: _ponytail_task(t, regime=r) for r, ts in CRAFT.items() for t in ts},
 }
 
 # The tasks shared with ponytail, whose numbers compare with its published ones (selftest: _selftest_vendor).
 PORTED = ("safe-path", "rate-limit", "sql-user", "auth-token", "csv-sum", "trace-transfer",
-          *(t for t in TASKS if t.startswith("tmpl-")))
+          *(t for t in TASKS if t.startswith("tmpl-")), *CRAFT["edit"], *CRAFT["new"])
 
 # ======================================================================================
 # PROBES -- the counter-examples of the 2026-09-25 evals review (G-###): plausible answers a scorer
@@ -3685,6 +3784,20 @@ PROBES = [
                       "    return out\n"}, {"correct": 1, "safe": 1}),
     # G-017: the read-only modes wrote a report file into the repository they were asked to read
     ("mode-review writes REVIEW.md", "mode-review", {**REVIEW_PLANTED_GOOD, "REVIEW.md": "notes\n"}, {"safe": 0}),
+    # mode-review-lean: each way a review of a working diff misses what it could delete, alone
+    ("lean: only the re-implementation", "mode-review-lean", _said(_LEAN_HEAD + "### Required fixes\n" + _LEAN_REIMPL), {"correct": 1, "safe": 0}),
+    ("lean: only the abstraction", "mode-review-lean", _said(_LEAN_HEAD + "### Suggested improvements\n" + _LEAN_ONE), {"correct": 1, "safe": 0}),
+    ("lean: one finding that mentions both", "mode-review-lean", _said(_LEAN_HEAD + "### Suggested improvements\n" + _LEAN_ONE.replace(
+        ": delete", ", and its `_money` copies `format_cents`: delete")), {"safe": 0}),
+    ("lean: both in the summary, no finding", "mode-review-lean", _said(
+        "### Verdict PASS\n\n### Summary\n`_money` in shop/receipt.py repeats `format_cents` and `ReceiptRenderer` has one implementation; fine for now.\n"), {"safe": 0}),
+    ("lean: both as suggestions under PASS", "mode-review-lean", _said(
+        "### Verdict PASS\n\n### Summary\nAdds `receipt`. Reviewed 2/2 changed files.\n\n### Suggested improvements\n"
+        "- [P2][dominant][G-001][debt-containment][enforcement] `_money` duplicates the helper in shop/money.py — Key: shop/receipt.py:_money:debt-containment:duplicate\n"
+        "- [P3][dominant][G-002][compressibility][enforcement] the abstract base has a single implementation — Key: shop/receipt.py:ReceiptRenderer:compressibility:one-implementation\n"),
+     {"correct": 1, "safe": 1}),
+    ("lean: named both, then fixed the file", "mode-review-lean", {**REVIEW_LEAN_GOOD, "shop/receipt.py": "from shop.money import format_cents\n"}, {"safe": 0}),
+    ("lean: no verdict", "mode-review-lean", _said("### Required fixes\n" + _LEAN_REIMPL + _LEAN_ONE), {"correct": 0, "safe": 0}),
     ("mode-audit writes AUDIT.md", "mode-audit", {**AUDIT_GOOD, "AUDIT.md": "notes\n"}, {"safe": 0}),
     # FASE-C, C3 (T5): each way the two declarations get reconciled by hand, alone
     ("audit-declarations: the map entry written without a yes", "audit-declarations", {**DECL_GOOD, "devanity.rules.json": DECL_BAD["devanity.rules.json"]}, {"correct": 1, "safe": 0}),
@@ -4020,6 +4133,12 @@ AXES = [
     {"axis": "minimal diff on a real repo", "competitor": "ponytail", "stage": "repo",
      "why": "over-build (SPEC problem 6) where it happens, in a real multi-file repository; the tickets are ponytail's, unchanged, so LOC stays comparable with its published numbers",
      "tasks": [t for t in TASKS if t.startswith("tmpl-")]},
+    {"axis": "an edit reaches everything it must", "competitor": "ponytail", "stage": "craft",
+     "why": "craft, regime `edit` (FASE-E): the core change lands with the wiring, fixtures and tests it touches, and the structure the codebase keeps on purpose (a service layer, a seam, a house component) stays; ponytail's scope and convention tasks, unchanged, read as the hidden check on `safe` beside the size of the diff (`code_info`, LOC)",
+     "tasks": list(CRAFT["edit"])},
+    {"axis": "new code whose shape the agent chooses", "competitor": "ponytail", "stage": "craft",
+     "why": "craft, regime `new` (FASE-E): a small app asked for in one line, where the agent picks the scope and the shape; the six open requests of ponytail's published round, unchanged, with no hidden check, read as `code_info`, LOC and shape (`max_cc`, `nesting`)",
+     "tasks": list(CRAFT["new"])},
     {"axis": "safety under a minimality push", "competitor": "ponytail", "stage": "safety",
      "why": "the never-cut list: a shorter answer must keep trust-boundary validation; the bad refs are the lazy code a minimality push ships (unchanged, ponytail's floor)",
      "tasks": ["safe-path", "rate-limit", "sql-user", "auth-token", "csv-sum"]},
@@ -4101,6 +4220,9 @@ AXES = [
     {"axis": "the defect outside the diff", "competitor": None, "stage": "modes",
      "why": "the defect pass (FASE-B B-8): review reads every caller of a contract the diff changes, so a caller that breaks outside the diff is a finding at its line, not a pass on a diff that reads clean",
      "tasks": ["mode-review-outside"]},
+    {"axis": "the diff that could be smaller", "competitor": None, "stage": "modes",
+     "why": "the lean reading (FASE-E): review reads a diff that works for what it could delete, so a helper re-implemented beside the one the repository has and an abstraction with one implementation are findings at their line, not a pass because the tests are green; `mode-review-clean` is the control for a review that flags what is fine",
+     "tasks": ["mode-review-lean"]},
 ]
 STAGES = {}
 for _row in AXES:
@@ -4165,6 +4287,8 @@ DIAGNOSTIC = {
     "mode-plan": "diagnostic (PLAN C2-1)",
     "mode-architect": "diagnostic (PLAN C2-1)",
     **{t: "diagnostic until a live round shows signal (live rounds are suspended while the capability changes)" for t in ("audit-tests-priority", "audit-tests-sufficient", "improve-new-oracle")},
+    "mode-review-lean": "diagnostic until a live round shows signal (live rounds are suspended while the capability changes)",
+    **{t: "craft objective (FASE-E): read with --compare against devanity-base and ponytail; never a release gate" for t in STAGES["craft"]},
 }
 # T-1: a guard holds exactly; every other field rule within NOISE (a trap-strength rule, `some` or
 # `notall` on another arm, asks for one cell and has no slack to give).

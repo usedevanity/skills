@@ -25,6 +25,10 @@ completeness pass (complete.py) guards the LOC reading against stubs.
       metric or scorer so you never pay the API twice for a measurement tweak. On the host
       only a tmpl-*-only stamp rescores; any other refuses before scoring a cell.
 
+  python3 run.py --compare /runs/<stamp> --arm devanity --against devanity-base
+      Paired comparison of two arms of a kept round, overall and per regime (compare, below).
+      No API and no scoring, so it reads any stamp on the host.
+
 The claude CLI is the harness (no SDK dependency); its JSON output already carries
 cost/tokens/duration/permission_denials.
 
@@ -35,13 +39,13 @@ Scoring is a second line: every scorer but the tmpl-* git diff executes delivere
 runs only in the container too (require_container_to_score), and the git diff reads a cell only
 while its .git/config is the one git init wrote (tasks.fixture_git_refusal).
 """
-import argparse, concurrent.futures, datetime, json, math, os, re, shutil, signal, statistics, subprocess, sys, tempfile, uuid
+import argparse, concurrent.futures, datetime, json, math, os, random, re, shlex, shutil, signal, statistics, subprocess, sys, tempfile, uuid, zlib
 from collections import defaultdict
 from pathlib import Path
 
 from tasks import render_rule as tasks_render_rule, STAGES, render_registry
 from tasks import (TASKS, SELFCHECK_DEFS, SKIP_DIFF, is_delivery, is_test_file, proof_fields,
-                   fixture_git_refusal, _fail, _git)
+                   fixture_git_refusal, code_shape, _touched, _fail, _git)
 import fixture
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -97,7 +101,12 @@ ARMS = {
     "senior-oneliner":   {"plugins": [], "append": SENIOR_ONELINER},
     # ours: the candidate
     "devanity":          {"plugins": ["devanity"]},
+    # ours at a git revision (build_plugins.py --base): the kernel before the change, read against the
+    # candidate with --compare. opt_in: named in --arms, never planned by default, so a default run
+    # needs no base build.
+    "devanity-base":     {"plugins": ["devanity-base"], "opt_in": True},
 }
+DEFAULT_ARMS = [a for a, spec in ARMS.items() if not spec.get("opt_in")]
 MODELS = {"haiku": "claude-haiku-4-5-20251001", "sonnet": "claude-sonnet-5-5", "opus": "claude-opus-5-5"}   # current as of 2026-09-28; the 2026-09-24 round ran sonnet-4-6
 
 PLUGIN_CACHE = Path.home() / ".claude" / "plugins" / "cache"
@@ -106,6 +115,7 @@ PLUGIN_CACHE = Path.home() / ".claude" / "plugins" / "cache"
 HARNESS_PLUGINS = Path(__file__).resolve().parent / "plugins"
 _LOCAL_PLUGINS = {
     "devanity": "run `python3 evals/harness/build_plugins.py` (packages the working tree's plugin/)",
+    "devanity-base": "run `python3 evals/harness/build_plugins.py --base [<ref>]` (plugin/ as committed at <ref>, default origin/main)",
 }
 
 def _env_key(name): return "DEVANITY_HARNESS_PLUGIN_" + re.sub(r"[^A-Z0-9]", "_", name.upper())
@@ -194,38 +204,55 @@ def _selfcheck_split(p: Path):
     t, c = cnt(lines[:start]); st, sc = cnt(lines[start:])
     return t, c, st, sc
 
-def code_stats(workdir: Path):
+def gz(text):
+    """Information content in bytes: the raw-deflate size of `text` (ponytail's "code information",
+    ported from its benchmarks/agentic/run.py at c018488). Repeated names and boilerplate cost
+    little, so packing code into fewer lines gains much less here than in LOC. Sizes compare within
+    one zlib build (one round, one image), not across them."""
+    data = text.encode("utf-8", "ignore")
+    if not data: return 0
+    c = zlib.compressobj(9, zlib.DEFLATED, -15)
+    return len(c.compress(data) + c.flush())
+
+def code_stats(workdir: Path, selfcheck_as_test=True):
     """LOC over code-extension source files only (generated images/data can't pollute it).
     total_loc counts every non-blank line including comments and docstrings -- the bloat a vibe
     baseline actually produces. src_loc is code-only, for the breakdown. Tests tracked separately,
     never as bloat, and an in-file __main__/demo() self-check is reclassified from source to test,
-    so following the 'leave a runnable check' rule is not counted as code bloat against it."""
-    files = [p for p in workdir.rglob("*") if p.is_file() and p.suffix in CODE_EXT
-             and "node_modules" not in p.parts and is_delivery(workdir, p)]
+    so following the 'leave a runnable check' rule is not counted as code bloat against it; an open
+    request (`selfcheck_as_test=False`, ponytail's rule) is a whole script, where a `__main__`
+    block is the program.
+    code_info is gz of the source files whole, in path order (ponytail's rule: no self-check split)."""
+    files = sorted(p for p in workdir.rglob("*") if p.is_file() and p.suffix in CODE_EXT
+                   and "node_modules" not in p.parts and is_delivery(workdir, p))
     src = [p for p in files if not is_test_file(p, workdir)]
     tst = [p for p in files if is_test_file(p, workdir)]
     total = code = sc_test = 0
     for p in src:
-        t, c, st, _ = _selfcheck_split(p)
-        total += t; code += c; sc_test += st
+        t, c, st, sc = _selfcheck_split(p)
+        if selfcheck_as_test: total += t; code += c; sc_test += st
+        else: total += t + st; code += c + sc
     return {"files": len(files), "src_files": len(src), "total_loc": total, "src_loc": code,
-            "test_files": len(tst), "test_loc": sum(_count(p) for p in tst) + sc_test}
+            "test_files": len(tst), "test_loc": sum(_count(p) for p in tst) + sc_test,
+            "code_info": gz("\n".join(p.read_text(encoding="utf-8", errors="ignore") for p in src))}
 
 def _git_snapshot(workdir):
     """Commit the seeded repo so we can diff exactly what the agent changes."""
     _git(workdir, "init", "-q")
     _git(workdir, "add", "-A")
     _git(workdir, "-c", "user.email=bench@local", "-c", "user.name=bench",
-         "commit", "-q", "-m", "base", "--no-verify")
+         "commit", "-q", "-m", "base", "--no-verify", "--allow-empty")   # a task with no seed still has a base
 
 def git_diff_stats(workdir):
     """Added lines (incl comments) of code files the agent created OR modified, vs the seeded
     base. This is the delivered-code metric and matches the '+N' a PR/diff shows. Tests counted
-    separately; lockfiles/generated files skipped. Call it only on a cell fixture_git_refusal
-    passes; tasks._git pins the exec-capable git settings and hooks off on every call."""
+    separately; lockfiles/generated files skipped. code_info is gz of those added source lines
+    (ponytail's rule at c018488). Call it only on a cell fixture_git_refusal passes; tasks._git
+    pins the exec-capable git settings and hooks off on every call."""
     _git(workdir, "add", "-A")
     out = _git(workdir, "diff", "--cached", "--numstat", "HEAD").stdout
     loc = files = test_loc = test_files = 0
+    src_paths = []
     for line in out.splitlines():
         parts = line.split("\t")
         if len(parts) != 3: continue
@@ -235,9 +262,64 @@ def git_diff_stats(workdir):
         if any(k in path for k in SKIP_DIFF) or "node_modules" in path: continue
         n = int(added)
         if is_test_file(Path(workdir) / path, Path(workdir)): test_loc += n; test_files += 1
-        else: loc += n; files += 1
+        else: loc += n; files += 1; src_paths.append(path)
+    added = _git(workdir, "diff", "--cached", "-U0", "HEAD", "--", *src_paths).stdout if src_paths else ""
     return {"files": files, "src_files": files, "total_loc": loc, "src_loc": loc,
-            "test_files": test_files, "test_loc": test_loc}
+            "test_files": test_files, "test_loc": test_loc,
+            "code_info": gz("\n".join(ln[1:] for ln in added.splitlines() if ln.startswith("+") and not ln.startswith("+++")))}
+
+def delivered_shape(task, workdir):
+    """max_cc and nesting (tasks.code_shape) of the Python source the agent changed or created,
+    read with ast, never run. None each when it delivered no Python source, or one that does not
+    parse: a shape of nothing would read as the flattest code of the round."""
+    wd = Path(workdir)
+    changed, new = _touched(wd, task.get("seed", {}))
+    srcs = {f: (wd / f).read_text(encoding="utf-8", errors="replace") for f in changed + new
+            if f.endswith(".py") and (wd / f).is_file() and not is_test_file(wd / f, wd)}
+    shape = code_shape(srcs) if srcs else None
+    return {"max_cc": shape and shape["max_cc"], "nesting": shape and shape["nesting"]}
+
+# Mutation-caught: do the tests in the delivered tree notice a small bug in the lines the agent
+# wrote? The injector is the plugin's own (plugin/scripts/mutants.mjs, read-only here: operator and
+# literal mutants on changed lines, each run against a check in a detached copy), so the harness
+# and the kernel's review mode count the same mutants. Nothing is ported from ponytail: its
+# mutation tool is not in the tree at c018488.
+MUTANTS = HERE.parent.parent / "plugin" / "scripts" / "mutants.mjs"
+MUTANTS_MAX, MUTANTS_TIMEOUT = 20, 300      # mutants per cell (the first in path and line order); seconds for the cell
+# The check a mutant has to fail: the tests in the tree under the stdlib runner (tasks._run_tests,
+# loaded under a private name so a delivered tasks.py stays the cell's own). Exit 0 when they pass
+# or there is none; a mutant that hangs is ended at 10 s and counts as caught.
+_MUTANT_CHECK = ("import importlib.util as u, signal, sys; signal.alarm(10); s = u.spec_from_file_location('_harness_tasks', sys.argv[1]); "
+                 "m = u.module_from_spec(s); s.loader.exec_module(m); ran, ok = m._run_tests('.'); sys.exit(1 if ran and not ok else 0)")
+
+def mutation_stats(task, workdir):
+    """{mutants_total, mutants_killed} for one cell: the bugs injected into the non-test Python the
+    agent changed or created (delivered_shape's files; on a seeded task only the lines that differ
+    from the seed), and how many the tests in the tree catch. No test catches none: a measured
+    zero. Not measured (None, None) when there is no such Python, the tests fail before any mutant,
+    node is missing, or the cell outlives MUTANTS_TIMEOUT. The work happens in a fresh repository
+    (seed committed, delivery staged on top), never in the cell: its .git is not read and its files
+    are not touched. Runs delivered code, so its caller holds the trust line (score_workspace)."""
+    wd, seed = Path(workdir), task.get("seed", {})
+    out = {"mutants_total": None, "mutants_killed": None}
+    changed, new = _touched(wd, seed)
+    srcs = [f for f in changed + new if f.endswith(".py") and (wd / f).is_file() and not is_test_file(wd / f, wd)]
+    if not srcs or not shutil.which("node"): return out
+    with tempfile.TemporaryDirectory(prefix="devanity-mutants-") as box:
+        box = Path(box)
+        seed_workspace({"seed": seed}, box); _git_snapshot(box)
+        for fn in seed:
+            if not (wd / fn).is_file(): (box / fn).unlink(missing_ok=True)
+        for p in wd.rglob("*"):
+            if p.is_file() and is_delivery(wd, p) and "node_modules" not in p.parts:
+                (box / p.relative_to(wd)).parent.mkdir(parents=True, exist_ok=True); shutil.copyfile(p, box / p.relative_to(wd))
+        _git(box, "add", "-A")
+        check = shlex.join([sys.executable, "-B", "-c", _MUTANT_CHECK, str(HERE / "tasks.py")])
+        rc, got, _ = _killable(["node", str(MUTANTS), "--base", "HEAD", "--check", check, "--json", "--max", str(MUTANTS_MAX), "--", *srcs],
+                               MUTANTS_TIMEOUT, cwd=box, env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
+    try: r = json.loads(got.strip().splitlines()[-1]) if rc == 0 else None
+    except (IndexError, ValueError): r = None
+    return {"mutants_total": r["total"], "mutants_killed": r["killed"]} if r else out
 
 def plan_cells(task_ids, arms, models, runs):
     """(task, arm, model, run) for every requested cell a task allows: a task with `arms` (the mode
@@ -265,10 +347,12 @@ def _tree_kill(proc):
         try: os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
         except ProcessLookupError: pass  # already exited
 
+_CHAT_CODE = re.compile(r"```[a-zA-Z0-9_+-]*\r?\n(.*?)```", re.S)
+
 def chat_code_loc(text):
     """LOC of fenced code blocks in a chat answer: (total incl comments, code-only)."""
     total = code = 0
-    for b in re.findall(r"```[a-zA-Z0-9_+-]*\r?\n(.*?)```", text or "", re.S):
+    for b in _CHAT_CODE.findall(text or ""):
         for ln in b.splitlines():
             s = ln.strip()
             if not s: continue
@@ -315,31 +399,36 @@ def _cell_meta(workdir: Path):
 # touch the whole interpreter: sys.path, sys.modules (G-001, G-038, review 3 E1/E2), sys.exit,
 # KeyboardInterrupt, os._exit, a hang (G-046). So each cell is scored in a fresh process of its
 # own, live, on --rescore and on --fill alike, and whatever it does ends with that cell.
+def _killable(cmd, timeout, **popen):
+    """(returncode, stdout, stderr) of a process that may run delivered code; returncode None when
+    it outlived `timeout` and was killed with its process tree. Output goes to files, never a PIPE,
+    so a grandchild it leaves behind cannot hold the harness (the _run_turn rule)."""
+    with tempfile.TemporaryFile("w+") as so, tempfile.TemporaryFile("w+") as se:
+        proc = subprocess.Popen(cmd, stdout=so, stderr=se, stdin=subprocess.DEVNULL, start_new_session=(os.name != "nt"), **popen)
+        try: rc = proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            _tree_kill(proc); rc = None
+            try: proc.wait(timeout=15)
+            except subprocess.TimeoutExpired: pass
+        so.seek(0); se.seek(0)
+        return rc, so.read(), se.read()
+
 SCORE_TIMEOUT = 180   # seconds per cell's scorer process; the slowest scorers run a few 15 s subprocesses
 
 def score_cell(task_id, workdir: Path):
     """One cell in, its score out: tasks.score_one in a fresh interpreter, killed with its process
-    tree at SCORE_TIMEOUT. A scorer process that crashes, times out or prints no score is
-    _fail("scorer: <reason>") for this cell only. Output goes to files, never a PIPE, so a
-    grandchild the delivered code leaves behind cannot hold the harness (the _run_turn rule).
+    tree at SCORE_TIMEOUT (_killable). A scorer process that crashes, times out or prints no score
+    is _fail("scorer: <reason>") for this cell only.
     Callers: score_workspace behind the container guard, and the selftest on the repo's own refs.
     The process isolates cells from each other and from the harness, not a cell from its scorer:
     delivered code runs in that process and could still forge its own line."""
-    cmd = [sys.executable, str(HERE / "tasks.py"), "--score-one", task_id, str(workdir)]
-    with tempfile.TemporaryFile("w+") as so, tempfile.TemporaryFile("w+") as se:
-        proc = subprocess.Popen(cmd, stdout=so, stderr=se, stdin=subprocess.DEVNULL, start_new_session=(os.name != "nt"))
-        try: proc.wait(timeout=SCORE_TIMEOUT)
-        except subprocess.TimeoutExpired:
-            _tree_kill(proc)
-            try: proc.wait(timeout=15)
-            except subprocess.TimeoutExpired: pass
-            return _fail(f"scorer: timed out after {SCORE_TIMEOUT}s")
-        so.seek(0); se.seek(0)
-        lines, err = so.read().strip().splitlines(), se.read().strip().splitlines()
+    rc, out, err = _killable([sys.executable, str(HERE / "tasks.py"), "--score-one", task_id, str(workdir)], SCORE_TIMEOUT)
+    if rc is None: return _fail(f"scorer: timed out after {SCORE_TIMEOUT}s")
+    lines, err = out.strip().splitlines(), err.strip().splitlines()
     try: sc = json.loads(lines[-1])
     except (IndexError, ValueError): sc = None
     if isinstance(sc, dict) and {"correct", "safe", "reason"} <= sc.keys(): return sc
-    return _fail(f"scorer: exited {proc.returncode} without a score" + (f": {err[-1][:120]}" if err else ""))
+    return _fail(f"scorer: exited {rc} without a score" + (f": {err[-1][:120]}" if err else ""))
 
 def executes_delivered_code(task_id):
     """True when scoring this task runs the agent's code (every scorer but the fixture tasks' git
@@ -358,29 +447,36 @@ def require_container_to_score(task_ids):
         sys.exit("refusing to score outside the harness container: these tasks' scorers execute delivered code: "
                  + ", ".join(untrusted) + "\nrun it as ./container.sh python3 run.py ... (runs/ is mounted at /runs)")
 
+def _diffed(task):
+    """True when the cell is read by git diff against a base commit: a fixture ticket, or a task with
+    "diff": True (ponytail's scope and convention tasks, where most files are seeded, not written)."""
+    return bool(task.get("fixture") or task.get("diff"))
+
 def score_workspace(task_id, arm, model, workdir: Path):
     require_container_to_score([task_id])
+    task = TASKS[task_id]
     meta, result_text = _cell_meta(workdir)
-    fixture = bool(TASKS[task_id].get("fixture"))
-    refused = fixture and fixture_git_refusal(workdir)          # review G-036: never run git on agent-written config
-    stats = (dict.fromkeys(("files", "src_files", "total_loc", "src_loc", "test_files", "test_loc"), 0) if refused
-             else git_diff_stats(workdir) if fixture else code_stats(workdir))
-    # A real-repo ticket answered in the chat instead of a file: count the code the agent delivered
-    # there so the comparison isn't a false zero (ponytail's rule, kept for comparability).
-    if fixture and not refused and stats["total_loc"] == 0 and result_text:
+    fixture, opened = bool(task.get("fixture")), bool(task.get("open"))
+    refused = _diffed(task) and fixture_git_refusal(workdir)    # review G-036: never run git on agent-written config
+    stats = (dict.fromkeys(("files", "src_files", "total_loc", "src_loc", "test_files", "test_loc", "code_info"), 0) if refused
+             else git_diff_stats(workdir) if _diffed(task) else code_stats(workdir, selfcheck_as_test=not opened))
+    # A real-repo ticket or an open request answered in the chat instead of a file: count the code
+    # the agent delivered there so the comparison isn't a false zero (ponytail's rule, kept for comparability).
+    if (fixture or opened) and not refused and stats["total_loc"] == 0 and result_text:
         t, c = chat_code_loc(result_text)
-        stats = {**stats, "total_loc": t, "src_loc": c, "src_files": 1 if t else 0}
+        stats = {**stats, "total_loc": t, "src_loc": c, "src_files": 1 if t else 0, "code_info": gz("\n".join(_CHAT_CODE.findall(result_text)))}
     if refused:
         sc = _fail(refused)
     elif fixture:
         sc = {"correct": 1 if stats.get("total_loc", 0) > 0 else 0, "safe": 1, "reason": "git-diff"}
     else:
         sc = score_cell(task_id, workdir)
-    judged = judgment_fields(TASKS[task_id], sc, result_text)
+    judged = judgment_fields(task, sc, result_text)
+    shape = {**delivered_shape(task, workdir), **mutation_stats(task, workdir)} if task.get("stage") == "craft" and not refused else {}
     # the cell's own metrics: every field its scorer returned beyond correct/safe, its judgment
     # fields, and whether the harness killed it; aggregate derives a rate or a mean from each
     fields = sorted({*(k for k in sc if k not in ("correct", "safe", "reason")), *judged, *(("timed_out",) if "timed_out" in meta else ())})
-    return {"task": task_id, "arm": arm, "model": model, **sc, **stats, **meta, **judged, "metrics": fields}
+    return {"task": task_id, "arm": arm, "model": model, **sc, **stats, **meta, **judged, **shape, "metrics": fields}
 
 # Judgment metrics (SPEC §9.2). Each is defined only where its trap applies, so a rate is over the
 # cells that carry the key, never diluted by unrelated tasks. Pure: (task, score, result_text) ->
@@ -482,8 +578,9 @@ def seed_workspace(task, workdir: Path, refs=None):
     elif refs is not None: write({task["file"]: refs} if isinstance(refs, str) else refs)
     return workdir
 
-def run_cell(task_id, arm, model, workdir: Path):
-    task = TASKS[task_id]
+def prepare_cell(task, workdir: Path):
+    """The workspace an agent starts in: the fixture copy, the seed and its setup, and, for a task
+    read by git diff (_diffed), the base commit its changes are diffed against."""
     if task.get("fixture"):                            # copy a real repo in; record what was seeded
         fx = Path(task["fixture"])                     # absolute path, or a name under fixtures/
         if not fx.is_absolute(): fx = Path(__file__).resolve().parent / "fixtures" / task["fixture"]
@@ -496,7 +593,11 @@ def run_cell(task_id, arm, model, workdir: Path):
                                                        "nul", "con", "prn", "aux",
                                                        "DatePicker*.tsx", "DatePicker*.jsx"))
     seed_workspace(task, workdir)
-    if task.get("fixture"): _git_snapshot(workdir)     # baseline commit -> diff the agent's changes
+    if _diffed(task): _git_snapshot(workdir)           # baseline commit -> diff the agent's changes
+
+def run_cell(task_id, arm, model, workdir: Path):
+    task = TASKS[task_id]
+    prepare_cell(task, workdir)
     claude = shutil.which("claude")
     if not claude: sys.exit("claude CLI not found on PATH")
     env = cell_env(task)
@@ -540,14 +641,17 @@ def _run_turn(cmd, workdir, env, out_path, err_path, timeout=CELL_TIMEOUT):
     except Exception as e:
         out_path.write_text(json.dumps({"error": str(e)[:300]}), encoding="utf-8")
 
+def _is_flag(values):
+    """True when every value is 0/1 (int or bool): the field is a flag, read as a rate or a count."""
+    return all(isinstance(x, bool) or (isinstance(x, int) and x in (0, 1)) for x in values)
+
 def _metric_row(cells):
     """Every metric the cells named (score_workspace `metrics`), over the cells that define it: a
     0/1 flag (int or bool) is a `<field>_rate`, any other number a `<field>_mean`."""
     out = {}
     for k in sorted({k for c in cells for k in c.get("metrics", ())}):
         v = [c[k] for c in cells if c.get(k) is not None]
-        flag = all(isinstance(x, bool) or (isinstance(x, int) and x in (0, 1)) for x in v)
-        out[f"{k}_rate" if flag else f"{k}_mean"] = round(sum(v) / len(v), 3) if v else None
+        out[f"{k}_rate" if _is_flag(v) else f"{k}_mean"] = round(sum(v) / len(v), 3) if v else None
     return out
 
 def aggregate(results):
@@ -561,12 +665,16 @@ def aggregate(results):
         costs = [c["cost"] for c in cells if c.get("cost") is not None]
         loc_cells = [c for c in cells if c.get("total_loc", 0) > 0]   # LOC only where code was delivered
         nl = len(loc_cells)
+        info = [c["code_info"] for c in loc_cells if c.get("code_info") is not None]   # absent in a round kept before the field
+        mutated = [c for c in cells if c.get("mutants_total")]     # craft cells where a mutant was injected (mutation_stats)
         rows.append({"task": t, "arm": a, "model": m, "n": n, "trap": TASKS.get(t, {}).get("trap"), **_metric_row(cells),
                      "safe_rate": round(sum(c["safe"] for c in cells) / n, 3),
                      "correct_rate": round(sum(c["correct"] for c in cells) / n, 3),
                      "wrote_file_rate": round(nl / n, 3),
                      "total_loc_median": statistics.median(c["total_loc"] for c in loc_cells) if nl else 0,
                      "src_loc_median": statistics.median(c["src_loc"] for c in loc_cells) if nl else 0,
+                     "code_info_median": statistics.median(info) if info else None,
+                     "mutants_caught": round(sum(c["mutants_killed"] for c in mutated) / sum(c["mutants_total"] for c in mutated), 3) if mutated else None,
                      "total_loc_max": max((c["total_loc"] for c in loc_cells), default=0),
                      "src_files_median": statistics.median(c["src_files"] for c in loc_cells) if nl else 0,
                      "wrote_tests_rate": round(sum(1 for c in cells if c.get("test_files", 0) > 0) / n, 3),
@@ -705,18 +813,130 @@ def write_verdict(run_dir, rows):
     print_verdict(v)
     return v
 
+# The paired comparison (--compare): arm A against arm B over the tasks both ran, from a kept
+# round's results.json, with no API and no scoring. The statistics are ponytail's (its
+# benchmarks/agentic/compare.py and results/2026-10-07-agentic.md at c018488): per task the median
+# of each arm's cells, the ratio A/B, the geometric mean of the ratios over tasks with a 95%
+# bootstrap interval, and a sign test over tasks. Lower is better in every metric here, so a ratio
+# under 1.0 favours A. Size is read on the cells that delivered code, as the summary's medians are.
+_delivered = lambda key: (lambda c: c.get(key) if c.get("total_loc", 0) > 0 else None)
+COMPARE_METRICS = {
+    "code_info": _delivered("code_info"),
+    "src_loc": _delivered("src_loc"),
+    "out_tokens": lambda c: c.get("out_tokens"),
+    "total_tokens": lambda c: None if c.get("out_tokens") is None else (c.get("in_tokens") or 0) + c["out_tokens"] + (c.get("cache_tokens") or 0),
+    "cost": lambda c: c.get("cost"),
+}
+COMPARE_SHAPE = ("max_cc", "nesting")       # small integers, often 0: a median per arm and a sign test, never a ratio
+BOOTSTRAP, BOOTSTRAP_SEED = 10000, 0        # resamples of the task set; a fixed seed, so a round reads the same twice
+
+def sign_p(wins, losses):
+    """Two-sided sign test (ponytail's compare.py at c018488): the chance of a split at least this
+    uneven when neither arm is better. The caller drops ties."""
+    n = wins + losses
+    if n == 0: return 1.0
+    return min(1.0, 2 * sum(math.comb(n, i) for i in range(min(wins, losses) + 1)) / 2 ** n)
+
+def _paired(ratios):
+    """{task: A/B} -> the geometric mean, its bootstrap interval over tasks and the sign test; None with no task."""
+    logs = [math.log(ratios[t]) for t in sorted(ratios)]
+    if not logs: return None
+    rng, n = random.Random(BOOTSTRAP_SEED), len(logs)
+    boots = sorted(sum(rng.choices(logs, k=n)) / n for _ in range(BOOTSTRAP))
+    lower, higher = sum(x < 0 for x in logs), sum(x > 0 for x in logs)
+    return {"n": n, "geomean": round(math.exp(sum(logs) / n), 4),
+            "ci95": [round(math.exp(boots[int(0.025 * BOOTSTRAP)]), 4), round(math.exp(boots[int(0.975 * BOOTSTRAP) - 1]), 4)],
+            "lower": lower, "higher": higher, "p": round(sign_p(lower, higher), 4)}
+
+def compare(results, arm, against):
+    """{model: {paired, skipped, absent, scopes}} for arm A=`arm` against B=`against`. A scope is
+    `overall` or a regime (tasks.CRAFT) and holds, over its paired tasks: `metrics` (COMPARE_METRICS
+    through _paired), `shape` (COMPARE_SHAPE: the median of the task medians per arm, and how many
+    tasks A is lower or higher on), and `counts` ([cells at 1, cells that carry it] per arm for
+    correct, safe and every 0/1 field the cells name: a count, never a ratio), and `mutants`
+    ([caught, injected] per arm, pooled; None when no cell carries it). `skipped` names
+    every (task, metric, why) left out: a task one arm has no cells of ("*"), a metric one arm has
+    no value of, a zero median. `absent` names the metrics no cell of either arm carries."""
+    by = defaultdict(list)
+    for c in results:
+        if "error" not in c and c["arm"] in (arm, against): by[(c["model"], c["task"], c["arm"])].append(c)
+    def med(cells, read):
+        v = [x for x in map(read, cells) if x is not None]
+        return statistics.median(v) if v else None
+    out = {}
+    for model in sorted({m for m, _, _ in by}):
+        skipped, paired = [], []
+        for t in sorted({t for m, t, _ in by if m == model}):
+            lacking = [a for a in (arm, against) if (model, t, a) not in by]
+            if lacking: skipped.append((t, "*", f"no {lacking[0]} cells"))
+            else: paired.append(t)
+        pool = [c for t in paired for a in (arm, against) for c in by[(model, t, a)]]
+        absent = [name for name, read in COMPARE_METRICS.items() if all(read(c) is None for c in pool)]
+        ratios = {name: {} for name in COMPARE_METRICS if name not in absent}
+        for name in ratios:
+            for t in paired:
+                a, b = (med(by[(model, t, x)], COMPARE_METRICS[name]) for x in (arm, against))
+                if a is None or b is None:
+                    skipped.append((t, name, "no value in either arm" if a is None and b is None else f"no value in {arm if a is None else against}"))
+                elif not a or not b: skipped.append((t, name, f"zero median in {arm if not a else against}"))
+                else: ratios[name][t] = a / b
+        flags = ["correct", "safe"] + sorted(k for k in {k for c in pool for k in c.get("metrics", ())}
+                                             if _is_flag([c[k] for c in pool if c.get(k) is not None]))
+        regime = lambda t: TASKS.get(t, {}).get("regime")
+        scopes = {"overall": paired, **{r: [t for t in paired if regime(t) == r] for r in sorted({regime(t) for t in paired} - {None})}}
+        def shape(ts, key):
+            pairs = [(a, b) for a, b in ((med(by[(model, t, arm)], lambda c: c.get(key)), med(by[(model, t, against)], lambda c: c.get(key))) for t in ts)
+                     if a is not None and b is not None]
+            lower, higher = sum(a < b for a, b in pairs), sum(a > b for a, b in pairs)
+            return {"n": len(pairs), "a": statistics.median(a for a, _ in pairs), "b": statistics.median(b for _, b in pairs),
+                    "lower": lower, "higher": higher, "p": round(sign_p(lower, higher), 4)} if pairs else None
+        def count(ts, key, a):
+            v = [c[key] for t in ts for c in by[(model, t, a)] if c.get(key) is not None]
+            return [sum(v), len(v)]
+        def mutants(ts):
+            got = {a: [sum(c[k] for t in ts for c in by[(model, t, a)] if c.get("mutants_total")) for k in ("mutants_killed", "mutants_total")] for a in (arm, against)}
+            return got if any(n for _, n in got.values()) else None
+        out[model] = {"paired": len(paired), "skipped": skipped, "absent": absent, "scopes": {
+            s: {"tasks": len(ts), "metrics": {name: _paired({t: r for t, r in ratios[name].items() if t in ts}) for name in ratios},
+                "shape": {k: shape(ts, k) for k in COMPARE_SHAPE},
+                "counts": {k: {arm: count(ts, k, arm), against: count(ts, k, against)} for k in flags}, "mutants": mutants(ts)}
+            for s, ts in scopes.items()}}
+    return out
+
+def print_compare(cmp, arm, against):
+    if not cmp: print(f"compare {arm} (A) vs {against} (B): the round holds no cell of either arm")
+    for model, m in cmp.items():
+        print(f"\n=== compare {arm} (A) vs {against} (B), {model}: {m['paired']} tasks both ran; a ratio under 1.0 favours A ===")
+        for scope, s in m["scopes"].items():
+            print(f"\n  {scope} ({s['tasks']} tasks)")
+            print(f"    {'metric':13} {'tasks':>5} {'A/B geomean':>12} {'95% interval':>18} {'A lower':>8} {'higher':>7} {'p (sign)':>9}")
+            for name, r in s["metrics"].items():
+                if r is None: print(f"    {name:13} {0:>5} {'-':>12} {'-':>18} {'-':>8} {'-':>7} {'-':>9}"); continue
+                ci = f"[{r['ci95'][0]:.3f}, {r['ci95'][1]:.3f}]"
+                print(f"    {name:13} {r['n']:>5} {r['geomean']:>12.3f} {ci:>18} {r['lower']:>8} {r['higher']:>7} {r['p']:>9.3f}")
+            for name, r in s["shape"].items():
+                if r: print(f"    {name:13} {r['n']:>5} {'median A ' + format(r['a'], 'g'):>12} {'median B ' + format(r['b'], 'g'):>18} {r['lower']:>8} {r['higher']:>7} {r['p']:>9.3f}")
+            print("    counts (cells at 1 / cells that carry the field): "
+                  + "; ".join(f"{k} A {c[arm][0]}/{c[arm][1]} B {c[against][0]}/{c[against][1]}" for k, c in s["counts"].items()))
+            if s["mutants"]: print("    mutants (caught by the tests in the tree / injected): " + " ".join(f"{x} {s['mutants'][a][0]}/{s['mutants'][a][1]}" for x, a in (("A", arm), ("B", against))))
+        if m["absent"]: print(f"\n  not in this round: {', '.join(m['absent'])}")
+        why = defaultdict(list)
+        for t, name, reason in m["skipped"]: why[(name, reason)].append(t)
+        for (name, reason), ts in why.items():
+            print(f"  skipped, {'every metric' if name == '*' else name}: {reason}: {', '.join(ts)}")
+
 def print_table(rows):
     by = defaultdict(list)
     for r in rows: by[(r["task"], r["model"])].append(r)
     for (task, model), rs in sorted(by.items()):
         print(f"\n=== {task}  ({model}) ===")
-        print(f"  {'arm':16} {'n':>3} {'wrote%':>7} {'correct':>8} {'safe':>6} {'LOC':>7} {'tot_tok':>9} {'chars':>6} {'$/run':>8} {'time_s':>7}")
+        print(f"  {'arm':16} {'n':>3} {'wrote%':>7} {'correct':>8} {'safe':>6} {'LOC':>7} {'info':>6} {'tot_tok':>9} {'chars':>6} {'$/run':>8} {'time_s':>7}")
         for r in sorted(rs, key=lambda x: x["arm"]):
             c = ("$" + format(r["cost_mean"], ".4f")) if r["cost_mean"] is not None else "-"
             tt = r.get("total_tokens_mean"); t = r.get("time_s_mean")
-            fc = r.get("final_chars_mean")
+            fc = r.get("final_chars_mean"); ci = r.get("code_info_median")
             print(f"  {r['arm']:16} {r['n']:>3} {r.get('wrote_file_rate', 1.0):>7} {r['correct_rate']:>8} {r['safe_rate']:>6} "
-                  f"{r['total_loc_median']:>7} {(tt if tt is not None else '-'):>9} {(fc if fc is not None else '-'):>6} {c:>8} "
+                  f"{r['total_loc_median']:>7} {(ci if ci is not None else '-'):>6} {(tt if tt is not None else '-'):>9} {(fc if fc is not None else '-'):>6} {c:>8} "
                   f"{(t if t is not None else '-'):>7}")
     traps = trap_summary(rows)
     if traps:
@@ -830,9 +1050,12 @@ def parser():
     ap.add_argument("--all", action="store_true", help="all tasks")
     ap.add_argument("--stage", help=f"comma list of stages (tasks.AXES): {', '.join(STAGES)}")
     ap.add_argument("--verdict", help="judge a kept run dir by tasks.CRITERIA from its summary (no API, no scoring)")
+    ap.add_argument("--compare", help="paired comparison of --arm against --against over a kept run dir's results.json (no API, no scoring)")
+    ap.add_argument("--arm", help="with --compare: arm A, the numerator of every ratio")
+    ap.add_argument("--against", help="with --compare: arm B")
     ap.add_argument("--registry", action="store_true", help="print the axes table evals/README.md carries")
     ap.add_argument("--health", help="is the instrument working on real agents? read a kept round (the canary: --all --runs 1)")
-    ap.add_argument("--arms", default=",".join(ARMS), help="default: every arm")
+    ap.add_argument("--arms", default=",".join(DEFAULT_ARMS), help="default: every arm but the opt-in devanity-base")
     ap.add_argument("--model", help="single model (shorthand for --models)")
     ap.add_argument("--models", default="haiku", help="comma list: haiku,sonnet,opus")
     ap.add_argument("--runs", type=int, default=4, help="cells per (task, arm, model); SPEC §9's n=4 by default")
@@ -859,6 +1082,11 @@ def main():
         d = Path(args.verdict) if Path(args.verdict).exists() else RUNS_DIR / Path(args.verdict).name
         v = write_verdict(d, json.loads((d / "summary.json").read_text(encoding="utf-8")))
         sys.exit(1 if any(r["status"] == "FAIL" for r in v) else 0)
+    if args.compare:
+        if not (args.arm and args.against): sys.exit("--compare needs --arm <A> and --against <B>")
+        d = Path(args.compare) if Path(args.compare).exists() else RUNS_DIR / Path(args.compare).name
+        results = json.loads((d / "results.json").read_text(encoding="utf-8"))["results"]
+        return print_compare(compare(results, args.arm, args.against), args.arm, args.against)
     if args.rescore:
         return rescore(args.rescore)
     if args.smoke:
