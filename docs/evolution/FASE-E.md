@@ -1,6 +1,6 @@
 # Devanity — Fase E: ofício medido
 
-Status: pedida pelo mantenedor em 2026-12-22 ("consolide e faça a convergência… tudo que for melhoria de pareto já considere aprovado… crie o plano e implemente completo"). Texto e instrumento entram neste PR sobre checks offline; **nenhuma afirmação de eficácia** até a rodada do §7. O mantenedor respondeu G-001 (rodar agora) e G-002 (aceitar) em 2026-12-22; a rodada espera só a credencial da API no ambiente.
+Status: pedida pelo mantenedor em 2026-12-22 ("consolide e faça a convergência… tudo que for melhoria de pareto já considere aprovado… crie o plano e implemente completo"). Texto e instrumento entram neste PR sobre checks offline; **nenhuma afirmação de eficácia** até a rodada do §7. O mantenedor respondeu G-001 (rodar agora) e G-002 (aceitar) em 2026-12-22 e fechou a implementação no mesmo dia, julgando-a melhoria: juízo dele, não medida. A rodada do §7 não rodou (o ambiente não tem a credencial da API); segue devida, com o caminho provado até a autenticação (RUNBOOK, passo 5b e notas do ambiente), e o critério de saída vale quando ela rodar.
 
 Companheiro de [SPEC.md](SPEC.md) e [PLAN.md](PLAN.md).
 
