@@ -100,14 +100,9 @@ Emenda de 2026-12-22, antes de qualquer célula: a pergunta da rodada é se o te
   - acted: as tarefas do estágio `craft` estão em `DIAGNOSTIC` (`evals/harness/tasks.py`); vira gate movendo-as para `CRITERIA`.
   - recommendation: aceitar, p=0.8.
 
-## 9. O que espera um ato do mantenedor
+## 9. Os invariantes
 
-`scripts/**` e `plugin/hooks/**` são `high-risk` com `"write": "oracle"`, e o oráculo só concede a sessões com início registrado no repositório; a sessão que escreveu esta fase começou fora dele, então o guard parou as duas escritas abaixo. Elas esperam `/devanity allow scripts/**` e `/devanity allow plugin/hooks/**`, cada um como mensagem inteira, ou uma sessão iniciada no repositório:
-
-1. `scripts/kernel.mjs`, `INVARIANTS`: acrescentar `must reach`, `Deletion beats addition`, `one owner`, `needs decoding`. Hoje quem as segura é `tests/kernel-craft.test.mjs`, que sai quando elas entrarem ali.
-2. `plugin/hooks/devanity-runtime.js`, `FALLBACK_KERNEL`: a linha "Writing code" passa a carregar as quatro frases (o teste de `tests/hooks.test.mjs` exige todo invariante no fallback).
-
-Nenhuma versão ou manifesto foi tocado (P-007).
+As quatro frases (`must reach`, `Deletion beats addition`, `one owner`, `needs decoding`) estão em `INVARIANTS` (`scripts/kernel.mjs`) e na linha "Writing code" do `FALLBACK_KERNEL` (`plugin/hooks/devanity-runtime.js`), que `tests/hooks.test.mjs` prende a todo invariante. Entraram pela mudança C-2026-12-22-1, aprovada pelo mantenedor com `/devanity go` em 2026-12-22: o guard havia parado as duas escritas porque a sessão começou fora do repositório, onde o oráculo não concede. Nenhuma versão ou manifesto foi tocado (P-007).
 
 ## 10. Achado fora do escopo
 

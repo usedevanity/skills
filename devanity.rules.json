@@ -172,7 +172,15 @@
       "purpose": "the harness: arms, tasks, AXES, scorers, judges",
       "invariants": [
         "every scorer proven by good and bad references",
-        "ported tasks byte-identical"
+        "ported tasks byte-identical",
+        {
+          "id": "P-010",
+          "rule": "uma mudança de comportamento do kernel pode comprar uma rodada estreita (seu eixo mais os pisos) fora da ordem do PLAN.",
+          "kind": "scope",
+          "from": [
+            "G-001"
+          ]
+        }
       ]
     },
     "evals/results/**": {

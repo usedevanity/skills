@@ -274,6 +274,7 @@ Frases que devem existir literalmente em `SKILL.md` e em `AGENTS.md`:
 - `deferred:`
 - `shape of debt` (higiene de contexto, §0.3)
 - `never weaken` (soberania do verificador, §0.2)
+- `must reach`, `Deletion beats addition`, `one owner`, `needs decoding` (ofício, uma por teste de basis-form: [FASE-E](FASE-E.md) §3)
 
 Alterar a redação de uma delas exige alterar o invariante na mesma PR; é o lembrete de propagar.
 
