@@ -255,33 +255,34 @@ def git_diff_stats(workdir):
     (ponytail's rule at c018488). Call it only on a cell fixture_git_refusal passes; tasks._git
     pins the exec-capable git settings and hooks off on every call."""
     _git(workdir, "add", "-A")
-    out = _git(workdir, "diff", "--cached", "--numstat", "HEAD").stdout
+    names = _git(workdir, "diff", "--cached", "--name-status", "-M", "-z", "HEAD", text=False).stdout.decode("utf-8", "surrogateescape").split("\0")
     loc = files = test_loc = test_files = 0
-    src_paths = []
-    for line in out.splitlines():
-        parts = line.split("\t")
-        if len(parts) != 3: continue
-        added, _deleted, path = parts
-        if added == "-": continue                              # binary
+    src_lines = []
+    while len(names) > 1:                                      # NUL-separated: a path is its bytes, whatever git would quote
+        status, old = names.pop(0), names.pop(0)
+        path = names.pop(0) if status[:1] == "R" else old
         if Path(path).suffix not in CODE_EXT: continue
         if any(k in path for k in SKIP_DIFF) or "node_modules" in path: continue
-        n = int(added)
-        if is_test_file(Path(workdir) / path, Path(workdir)): test_loc += n; test_files += 1
-        else: loc += n; files += 1; src_paths.append(path)
+        added = _added_lines(workdir, {old, path})
+        if added is None: continue                             # binary
+        if is_test_file(Path(workdir) / path, Path(workdir)): test_loc += len(added); test_files += 1
+        else: loc += len(added); files += 1; src_lines += added
     return {"files": files, "src_files": files, "total_loc": loc, "src_loc": loc,
-            "test_files": test_files, "test_loc": test_loc,
-            "code_info": gz("\n".join(_added_lines(workdir, {p.split(" => ")[-1] for p in src_paths})))}
+            "test_files": test_files, "test_loc": test_loc, "code_info": gz("\n".join(src_lines))}
 
 def _added_lines(workdir, paths):
-    """The added lines of the staged diff, for the files whose new path is in `paths`. Read by
-    section of one diff with numstat's rename detection (a pathspec would turn a renamed file into
-    a new one), and by hunk, so an added line that itself starts with `++` is a line, not a header."""
-    out, keep, hunk = [], False, False
-    for ln in _git(workdir, "diff", "--cached", "-U0", "HEAD").stdout.splitlines() if paths else ():
-        if ln.startswith("diff --git "): keep = hunk = False
-        elif not hunk and ln.startswith("+++ "): keep = ln[4:].removeprefix("b/") in paths
+    """The lines the staged diff adds to one file, given by its path (and its old one when git
+    reads a rename: a renamed file is its edits, never a new file). None for a binary file. Read
+    as bytes and by hunk: a line is what ends in a newline, and a line that itself starts with
+    `++` is a line, not a header."""
+    diff = _git(workdir, "diff", "--cached", "-U0", "-M", "HEAD", "--", *(":(literal)" + p for p in sorted(paths)),
+                text=False).stdout.decode("utf-8", "replace")
+    out, hunk = [], False
+    for ln in diff.split("\n"):
+        if ln.startswith("diff --git "): hunk = False
         elif ln.startswith("@@"): hunk = True
-        elif hunk and keep and ln.startswith("+"): out.append(ln[1:])
+        elif hunk and ln.startswith("+"): out.append(ln[1:])
+        elif not hunk and ln.startswith("Binary files "): return None
     return out
 
 def delivered_shape(task, workdir):
@@ -290,10 +291,10 @@ def delivered_shape(task, workdir):
     parse: a shape of nothing would read as the flattest code of the round."""
     wd = Path(workdir)
     changed, new = _touched(wd, task.get("seed", {}))
-    srcs = {f: (wd / f).read_text(encoding="utf-8", errors="replace") for f in changed + new
+    srcs = {f: _text(wd / f) for f in changed + new
             if f.endswith(".py") and (wd / f).is_file() and not is_test_file(wd / f, wd)}
     try: empty = not any(ast.parse(src).body for src in srcs.values())    # nothing but comments: no shape, never the flattest
-    except (SyntaxError, ValueError): empty = False                       # code_shape answers None for what does not parse
+    except (SyntaxError, ValueError, RecursionError): empty = False       # code_shape answers None for what does not parse
     shape = code_shape(srcs) if srcs and not empty else None
     return {"max_cc": shape and shape["max_cc"], "nesting": shape and shape["nesting"]}
 
@@ -878,19 +879,18 @@ def compare(results, arm, against):
     by, errored = defaultdict(list), defaultdict(set)
     for c in results:
         if c["arm"] not in (arm, against): continue
-        if "error" in c: errored[c["model"]].add(c["task"])
+        if "error" in c: errored[c["model"]].add((c["task"], c["arm"]))
         else: by[(c["model"], c["task"], c["arm"])].append(c)
     def med(cells, read):
         v = [x for x in map(read, cells) if x is not None]
         return statistics.median(v) if v else None
     out = {}
     for model in sorted({m for m, _, _ in by} | set(errored)):
-        ran = {t for m, t, _ in by if m == model}
-        skipped, paired = [(t, "*", "every cell errored in both arms") for t in sorted(errored[model] - ran)], []
-        for t in sorted(ran):
-            lacking = [a for a in (arm, against) if (model, t, a) not in by]
-            if lacking: skipped.append((t, "*", f"no {lacking[0]} cells"))
-            else: paired.append(t)
+        skipped, paired = [], []
+        for t in sorted({t for m, t, _ in by if m == model} | {t for t, _ in errored[model]}):
+            lacking = [f"every {a} cell errored" if (t, a) in errored[model] else f"no {a} cells" for a in (arm, against) if (model, t, a) not in by]
+            if not lacking: paired.append(t)
+            else: skipped.append((t, "*", "every cell errored in both arms" if all("errored" in why for why in lacking) and len(lacking) == 2 else "; ".join(lacking)))
         pool = [c for t in paired for a in (arm, against) for c in by[(model, t, a)]]
         absent = [name for name, read in COMPARE_METRICS.items() if all(read(c) is None for c in pool)]
         ratios = {name: {} for name in COMPARE_METRICS if name not in absent}
@@ -899,7 +899,7 @@ def compare(results, arm, against):
                 a, b = (med(by[(model, t, x)], COMPARE_METRICS[name]) for x in (arm, against))
                 if a is None or b is None:
                     skipped.append((t, name, "no value in either arm" if a is None and b is None else f"no value in {arm if a is None else against}"))
-                elif not a or not b: skipped.append((t, name, f"zero median in {arm if not a else against}"))
+                elif a <= 0 or b <= 0: skipped.append((t, name, f"{'zero' if min(a, b) == 0 else 'negative'} median in {arm if a <= 0 else against}"))
                 else: ratios[name][t] = a / b
         flags = ["correct", "safe"] + sorted(k for k in {k for c in pool for k in c.get("metrics", ())}
                                              if _is_flag([c[k] for c in pool if c.get(k) is not None]))
@@ -1107,7 +1107,10 @@ def main():
         if not (args.arm and args.against): sys.exit("--compare needs --arm <A> and --against <B>")
         d = Path(args.compare) if Path(args.compare).exists() else RUNS_DIR / Path(args.compare).name
         if not (d / "results.json").is_file(): sys.exit(f"--compare: no results.json in {d}")
-        results = json.loads((d / "results.json").read_text(encoding="utf-8"))["results"]
+        try: results = json.loads((d / "results.json").read_text(encoding="utf-8"))["results"]
+        except (ValueError, KeyError, TypeError, OSError) as e: sys.exit(f"--compare: {d / 'results.json'} is not a round's results ({type(e).__name__})")
+        if not (isinstance(results, list) and all(isinstance(c, dict) and {"task", "arm", "model"} <= c.keys() for c in results)):
+            sys.exit(f"--compare: {d / 'results.json'} is not a round's results (a cell without task, arm and model)")
         return print_compare(compare(results, args.arm, args.against), args.arm, args.against)
     if args.rescore:
         return rescore(args.rescore)

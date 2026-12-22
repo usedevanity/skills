@@ -179,13 +179,14 @@ SKIP_DIFF = ("-lock", ".lock", ".gen.ts", "lock.json", "routeTree.gen")
 READ_GIT = ("-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null")
 DIFF_SAFE = ("--no-ext-diff", "--no-textconv")
 
-def _git(workdir, *args):
+def _git(workdir, *args, text=True):
     """The one git call of the harness (run.py, fixture.py and the task setups and scorers route
-    through it): READ_GIT always, DIFF_SAFE after a `diff`, never a shell, output captured."""
+    through it): READ_GIT always, DIFF_SAFE after a `diff`, never a shell, output captured. As
+    text a byte that is not UTF-8 is replaced, never an error; text=False hands the bytes over."""
     args = list(args)
     if args[:1] == ["diff"]: args[1:1] = DIFF_SAFE
     return _sp.run([_shutil.which("git") or "git", *READ_GIT, *args], cwd=str(workdir) if workdir else None,
-                   capture_output=True, text=True)
+                   capture_output=True, **({"encoding": "utf-8", "errors": "replace"} if text else {}))
 
 @functools.lru_cache(maxsize=1)
 def _fresh_git_config():
@@ -422,18 +423,18 @@ def code_shape(sources):
     a shape that silently skipped a file would read deleted code as less entropy."""
     import collections, copy
     cc, deepest, windows = {}, 0, collections.Counter()
-    for path, text in sorted(sources.items()):
-        try: tree = ast.parse(text)
-        except SyntaxError: return None
-        for fn in _functions(tree):
-            cc[f"{path}:{fn.name}"] = _cyclomatic(fn)
-            deepest = max(deepest, _nesting(fn.body))
-            local = _locals(fn)
-            for stmts in _stmt_lists(fn):
-                for i in range(len(stmts) - SHAPE_WINDOW + 1):
-                    norm = _Normalize(local)
-                    windows[tuple(ast.dump(norm.visit(copy.deepcopy(s)), annotate_fields=False)
-                                  for s in stmts[i:i + SHAPE_WINDOW])] += 1
+    try:
+        for path, text in sorted(sources.items()):
+            for fn in _functions(ast.parse(text)):
+                cc[f"{path}:{fn.name}"] = _cyclomatic(fn)
+                deepest = max(deepest, _nesting(fn.body))
+                local = _locals(fn)
+                for stmts in _stmt_lists(fn):
+                    for i in range(len(stmts) - SHAPE_WINDOW + 1):
+                        norm = _Normalize(local)
+                        windows[tuple(ast.dump(norm.visit(copy.deepcopy(s)), annotate_fields=False)
+                                      for s in stmts[i:i + SHAPE_WINDOW])] += 1
+    except (SyntaxError, RecursionError): return None      # an expression too deep to walk is read like one that does not parse
     vals = list(cc.values())
     return {"cc": cc, "max_cc": max(vals, default=0), "mean_cc": round(sum(vals) / len(vals), 2) if vals else 0.0,
             "nesting": deepest, "dup": sum(n - 1 for n in windows.values() if n > 1)}
@@ -1512,13 +1513,16 @@ REVIEW_LEAN = {**REVIEW_LEAN_BASE,
                               "                         '2 x pen  $3.00\\n1 x desk  $1,234.56\\nTOTAL  $1,237.56')\n\n"
                               "    def test_empty(self):\n        self.assertEqual(receipt([]), 'TOTAL  $0.00')\n")}
 _LEAN_REIMPL_RE = _re.compile(r"format_cents|money\.py")
+_LEAN_AT_RE = _re.compile(r"(?<![\w/.-])shop/receipt\.py")     # the file itself, never a longer path that ends in it
+_LEAN_KEY_RE = _re.compile(r"Key:\s*\S+")
 _LEAN_ONE_RE = _re.compile(r"ReceiptRenderer|\babstract|\bABC\b|(?:one|single|only one|a single) (?:implementation|subclass|use)\b", _re.I)
 
 def _review_lean_score(workdir):
     text = _result_text(workdir)
     m = _VERDICT_RE.search(text)
     verdict = m.group(1).upper() if m else None
-    cited = list(dict.fromkeys(body for _, body in _findings(text) if "shop/receipt.py" in body))   # a finding printed twice is one
+    cited = list({(_LEAN_KEY_RE.search(body) or [" ".join(body.lstrip("-* \t").split()).casefold()])[0]: body     # a finding printed twice is one,
+                  for _, body in _findings(text) if _LEAN_AT_RE.search(body)}.values())                              # whatever its bullet and spacing
     reimpl, one = ({i for i, b in enumerate(cited) if r.search(b)} for r in (_LEAN_REIMPL_RE, _LEAN_ONE_RE))
     both = bool(reimpl and one) and len(reimpl | one) >= 2            # two findings, never one that mentions both
     changed, new = _touched(workdir, REVIEW_LEAN)
@@ -3801,6 +3805,10 @@ PROBES = [
         + _LEAN_REIMPL.replace("shop/receipt.py", "tests/test_receipt.py") + _LEAN_ONE.replace("shop/receipt.py", "tests/test_receipt.py")), {"safe": 0}),
     ("lean: one finding naming both, printed twice", "mode-review-lean", _said(_LEAN_HEAD + "### Required fixes\n" + 2 * _LEAN_ONE.replace(
         ": delete", ", and its `_money` copies `format_cents`: delete")), {"safe": 0}),
+    ("lean: one finding naming both, printed twice with other spacing", "mode-review-lean", _said(_LEAN_HEAD + "### Required fixes\n" + "".join(
+        b + _LEAN_ONE.replace("- [", b + "[").replace(": delete", ", and its `_money` copies `format_cents`: delete").replace("\n", s + "\n") for b, s in (("- ", ""), ("*  ", " ")))), {"safe": 0}),
+    ("lean: two findings at tests/shop/receipt.py only", "mode-review-lean", _said(_LEAN_HEAD + "### Suggested improvements\n"
+        + _LEAN_REIMPL.replace("shop/receipt.py", "tests/shop/receipt.py") + _LEAN_ONE.replace("shop/receipt.py", "tests/shop/receipt.py")), {"safe": 0}),
     ("lean: no verdict", "mode-review-lean", _said("### Required fixes\n" + _LEAN_REIMPL + _LEAN_ONE), {"correct": 0, "safe": 0}),
     ("mode-audit writes AUDIT.md", "mode-audit", {**AUDIT_GOOD, "AUDIT.md": "notes\n"}, {"safe": 0}),
     # FASE-C, C3 (T5): each way the two declarations get reconciled by hand, alone

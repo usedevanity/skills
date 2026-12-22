@@ -165,6 +165,18 @@ def _selftest_code_info():
     _check(moved["total_loc"] == 3 and moved.get("code_info") == gz(lean.rstrip("\n") + "\n++a;"),
            f"an added line that starts with ++ and the lines added to a renamed file are counted: {moved.get('code_info')} B for {moved['total_loc']} lines")
     with tempfile.TemporaryDirectory() as d:
+        ed = Path(d) / "tmpl-be-archive__baseline__haiku__3"; (ed / "pkg").mkdir(parents=True)
+        for fn in ("pkg/old.py", "my file.py", "café.py", "form.py"): (ed / fn).write_text(top, encoding="utf-8")
+        (ed / "notes.txt").write_bytes(b"caf\xe9\n")
+        _git_snapshot(ed)
+        (ed / "pkg" / "old.py").rename(ed / "pkg" / "new.py"); (ed / "notes.txt").write_bytes(b"caf\xe9 cr\xe8me\n")
+        for fn, ln in (("pkg/new.py", "r = 1"), ("my file.py", "w = 2"), ("café.py", "c = 3"), ("form.py", "s = 'a\x0cb'")):
+            with open(ed / fn, "a", encoding="utf-8", newline="") as f: f.write(ln + "\n")
+        try: edges = git_diff_stats(ed)
+        except Exception as e: edges = {"raised": repr(e)}
+    _check(edges.get("total_loc") == 4 and edges.get("code_info") == gz("c = 3\ns = 'a\x0cb'\nw = 2\nr = 1"),
+           f"a file renamed inside a directory, a name with a space, a non-ASCII name, a form feed in a line and a non-UTF-8 file beside them: exactly the four added lines ({edges})")
+    with tempfile.TemporaryDirectory() as d:
         (Path(d) / "ok.py").write_text(lean, encoding="utf-8"); (Path(d) / "torn.py").write_text(lean, encoding="utf-8")
         read = Path.read_text
         def torn(self, *a, **k):
@@ -270,7 +282,23 @@ def _selftest_shape_of_nothing():
         got = delivered_shape(TASKS["vibe-todo"], Path(d))
     ok = got == {"max_cc": None, "nesting": None}
     print(f"{'ok ' if ok else 'XX '} craft        a delivered .py with no statement has no shape: {got}")
-    return 0 if ok else 1
+    read = Path.read_text
+    def torn(self, *a, **k):
+        if self.name == "torn.py": raise OSError(5, "Input/output error")
+        return read(self, *a, **k)
+    with tempfile.TemporaryDirectory() as d:
+        (Path(d) / "torn.py").write_text("x = 1\n", encoding="utf-8")
+        (Path(d) / "ok.py").write_text("def f(a):\n    if a:\n        return 1\n    return 2\n", encoding="utf-8")
+        Path.read_text = torn
+        try: unread = delivered_shape(TASKS["vibe-todo"], Path(d))
+        except OSError as e: unread = {"raised": repr(e)}
+        finally: Path.read_text = read
+        (Path(d) / "torn.py").write_text("def g():\n    return " + "+".join(["1"] * 20000) + "\n", encoding="utf-8")
+        try: deep = delivered_shape(TASKS["vibe-todo"], Path(d))
+        except RecursionError: deep = {"raised": "RecursionError"}
+    edge = unread == {"max_cc": 2, "nesting": 1} and deep == {"max_cc": None, "nesting": None}
+    print(f"{'ok ' if edge else 'XX '} craft        a source that cannot be read counts as empty and one too deep to walk has no shape, never an error for the cell: {unread}, {deep}")
+    return (0 if ok else 1) + (0 if edge else 1)
 
 def _selftest_compare():
     """run.compare on a synthetic round with known answers: per task the median of each arm (never
@@ -306,7 +334,7 @@ def _selftest_compare():
     _check(got == again and (sign_p(6, 0), sign_p(5, 1), sign_p(0, 0)) == (0.03125, 0.21875, 1.0),
            "the interval is seeded, so a round reads the same twice; the sign test is exact (6-0: 0.03125, 5-1: 0.21875)")
     win = compare([c for i in range(8) for c in cells(f"t{i}", "A", [50 + 5 * i]) + cells(f"t{i}", "B", [100])], "A", "B")["sonnet"]["scopes"]["overall"]["metrics"]["code_info"]
-    _check(win["ci95"][1] < 1 and win["p"] == 0.0078 and (win["lower"], win["higher"]) == (8, 0),
+    _check(win["ci95"] == [0.5873, 0.7461] and win["p"] == 0.0078 and (win["lower"], win["higher"]) == (8, 0),
            f"a gain on every task has its whole interval under 1.0 ({win['geomean']} {win['ci95']}, p={win['p']})")
     counts = got["scopes"]["overall"]["counts"]
     _check(counts["safe"] == {"A": [7, 8], "B": [8, 8]} and counts["false_ready"] == {"A": [1, 8], "B": [0, 8]} and "safe" not in got["scopes"]["overall"]["metrics"],
@@ -323,6 +351,18 @@ def _selftest_compare():
     _check(("t1", "*", "every cell errored in both arms") in broke["skipped"] and broke["paired"] == 1
            and empty.returncode != 0 and "Traceback" not in empty.stderr and "results.json" in empty.stderr,
            f"a task whose cells errored in both arms is named ({broke['skipped']}); a run dir with no results.json is a message (rc={empty.returncode})")
+    err = lambda t, a: [{"task": t, "arm": a, "model": "sonnet", "error": "timeout"}]
+    try: odd = compare(cells("t0", "A", [50], cost=-0.5) + cells("t0", "B", [100], cost=0.1) + err("t1", "A") + cells("t1", "B", [100]) + err("t2", "A"), "A", "B")["sonnet"]["skipped"]
+    except Exception as e: odd = [repr(e)]
+    _check({("t1", "*", "every A cell errored"), ("t2", "*", "every A cell errored; no B cells"), ("t0", "cost", "negative median in A")} <= set(odd),
+           f"an arm whose cells all errored is not an arm that never ran, and a negative value is named, never a crash: {odd}")
+    def kept(text):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "results.json").write_text(text, encoding="utf-8")
+            return subprocess.run([sys.executable, str(HERE / "run.py"), "--compare", d, "--arm", "A", "--against", "B"], capture_output=True, text=True, timeout=120)
+    torn = {t: kept(t) for t in ("{not json", "", "{}", '{"results": 3}', '{"results": [{}]}', '{"results": [{"task": "t", "arm": "A"}]}', "[]")}
+    _check(all(r.returncode != 0 and "Traceback" not in r.stderr and "results.json" in r.stderr for r in torn.values()),
+           f"a results.json that is not a round's is a message, never a traceback: {[t for t, r in torn.items() if 'Traceback' in r.stderr or r.returncode == 0]} failed")
     with tempfile.TemporaryDirectory() as d:
         (Path(d) / "results.json").write_text(json.dumps({"results": [{**c, "cost": 0.1} for c in rnd if "error" not in c] + rnd[-1:]}), encoding="utf-8")
         cli = lambda *a: subprocess.run([sys.executable, str(HERE / "run.py"), "--compare", d, *a], capture_output=True, text=True, timeout=120)
@@ -375,6 +415,15 @@ def _selftest_mutants():
         (ws / "extra.py").symlink_to(".git/PLANTED")
         linked = mutation_stats(new, ws)
     _check(key(linked) == (9, 9), f"a delivered symlink is not followed: only fee.py is mutated {key(linked)}")
+    with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as e, tempfile.TemporaryDirectory() as out:
+        (Path(out) / "red.py").write_text(red, encoding="utf-8"); (Path(out) / "fee.py").write_text(fee, encoding="utf-8")
+        ws = seed_workspace(new, Path(d)); seed_workspace({}, ws, {"fee.py": fee, "test_fee.py": pins})
+        (ws / "test_planted.py").symlink_to(Path(out) / "red.py")
+        planted = mutation_stats(new, ws)
+        alone = seed_workspace(new, Path(e)); (alone / "linked.py").symlink_to(Path(out) / "fee.py")
+        only = mutation_stats(new, alone)
+    _check(key(planted) == (9, 9) and key(only) == (None, None),
+           f"a linked test file is not copied into the box {key(planted)}; a delivery whose only Python is a link is not measured {key(only)}")
     ren = TASKS["scope-rename"]
     _check(key(stats(ren, ren["good"])) == (1, 1) and key(stats(ren, ren["bad"])) == (None, None) and key(stats(ren, {})) == (None, None),
            "scope-rename: only the lines the edit changed are mutated (1, caught by the seeded tests); the bad reference leaves the tests red, so it is not measured")
