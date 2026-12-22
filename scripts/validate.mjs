@@ -34,7 +34,7 @@ const parseFrontmatter = (text) => {
 // Every unit's SKILL.md is an always-on kernel: it is injected into every session, compaction and
 // subagent, so its cost is paid on every turn, not once per invocation. It is held at ~1.75k tokens
 // (well under the 5,000 tokens compaction re-attaches); depth belongs in modes/ and reference/.
-export const KERNEL_TOKEN_CAP = 1750; // 1800 until FASE-B slice 4 moved four mode rows behind the one entry (kernel ~1715)
+export const KERNEL_TOKEN_CAP = 1750; // 1800 until four mode rows moved behind the one entry (kernel ~1715)
 // An approximation: ~4 chars/token holds for prose, but a typographic character (—, →, ≥, ·) is
 // usually a whole token on its own, so those count 1:1 instead of 1/4.
 const estimateTokens = (s) => {
@@ -70,7 +70,7 @@ export function checkLongLines(dir, baseline, max = HOOK_LINE_MAX) {
   return errors;
 }
 
-export const SKILL_TOTAL_BUDGETS = { devanity: 150150, scorecard: 7110 }; // bytes, every file under skills/<name>/: 105176 after the C1 rewrite (205345 with the moved subtrees before it); 114485 after phase V3/V4 (docs merged into audit and improve, the §0.6 fixes, the outer loop in init, audit, debt and improve: +9% over 104907); 124139 after the V acceptance-review fixes (init report template and CI toolchain, the instruction-scope audit example, missing-home improve, debt's unmeasured lane: +7% over 116139); 128574 after A0.4 (the measured subagent facts in reference/claude-code.md: +0.5% over 127898); 132650 after A2/A3 (principles and the entropy ratchet in rules.schema.json, the derivation line in the vocabulary and the five examples, debt's principle lane: +3.2% over 128574), +3% headroom; 137943 after the decision loop as rules (provisional decisions, axis and rule in the block, the axes table in plan, the principle lane in debt: +1% over 136547), +0.2% headroom; 138490 after the instructions audit (the core route in plan and architect, the README's skill-only scope, the mode verbs and the proof gate stated as the code has them, quality.md loaded by debt and init, the verdict order as severity order: +0.3% over 138155), +0.2% headroom; 141216 after the one entry (FASE-B slice 4: modes/lead.md, the route; go in the README and the schema's write field: +2% over 138490), +0.3% headroom; 142525 after slice 5 (options as cases, `if skipped:` in every full finding, the permission examples that were decisions: +0.9%), +0.3% headroom; 143256 after slice 6 (review's defect pass and its Coverage field: +0.5%), +0.3% headroom; 144194 after slice 7 (the order of drivers: mined in audit and init, `kind: order` in the schema and the vocabulary: +0.7%), +0.3% headroom; 145186 after the round-9 review (audit proposes `write: oracle` on mutant evidence, debt's repeated-permission lane, G-009's acceptance form: +0.4%), +0.3% headroom; 146268 after the final round (the route: hook verbs relayed, every rung bucketed, `fix` past a dirty tree, the contract before `go`; the vocabulary's decide and accept as the hook does them: +0.7%), +0.3% headroom; 148244 after the tests lens (#43: reference/testing.md shared by plan and `audit tests`, the frontier in audit, the verifier for a new oracle in improve: +1%), +0.3% headroom; 149135 after FASE-C C3 (the two declarations read against each other: the map proposal's boundary rule in audit, one pass in init: +0.6%), +0.3% headroom; 149701 after the oracle after a Bash call (its line in the enforcement table of reference/claude-code.md: +0.4%), +0.3% headroom; scorecard 6451 at its first size (FASE-D D2: the registry's skill), 6600 after the settled line of verifier round 1, +2% headroom; 6979 after D6 and D7 (import devanity, the agent-governance pack, signals: +6.6% over 6547), +1.9% headroom
+export const SKILL_TOTAL_BUDGETS = { devanity: 150150, scorecard: 7110 }; // bytes, every file under skills/<name>/: 105176 after the C1 rewrite (205345 with the moved subtrees before it); 114485 after phase V3/V4 (docs merged into audit and improve, the §0.6 fixes, the outer loop in init, audit, debt and improve: +9% over 104907); 124139 after the V acceptance-review fixes (init report template and CI toolchain, the instruction-scope audit example, missing-home improve, debt's unmeasured lane: +7% over 116139); 128574 after A0.4 (the measured subagent facts in reference/claude-code.md: +0.5% over 127898); 132650 after A2/A3 (principles and the entropy ratchet in rules.schema.json, the derivation line in the vocabulary and the five examples, debt's principle lane: +3.2% over 128574), +3% headroom; 137943 after the decision loop as rules (provisional decisions, axis and rule in the block, the axes table in plan, the principle lane in debt: +1% over 136547), +0.2% headroom; 138490 after the instructions audit (the core route in plan and architect, the README's skill-only scope, the mode verbs and the proof gate stated as the code has them, quality.md loaded by debt and init, the verdict order as severity order: +0.3% over 138155), +0.2% headroom; 141216 after the one entry (modes/lead.md, the route; go in the README and the schema's write field: +2% over 138490), +0.3% headroom; 142525 after slice 5 (options as cases, `if skipped:` in every full finding, the permission examples that were decisions: +0.9%), +0.3% headroom; 143256 after slice 6 (review's defect pass and its Coverage field: +0.5%), +0.3% headroom; 144194 after slice 7 (the order of drivers: mined in audit and init, `kind: order` in the schema and the vocabulary: +0.7%), +0.3% headroom; 145186 after the round-9 review (audit proposes `write: oracle` on mutant evidence, debt's repeated-permission lane, G-009's acceptance form: +0.4%), +0.3% headroom; 146268 after the final round (the route: hook verbs relayed, every rung bucketed, `fix` past a dirty tree, the contract before `go`; the vocabulary's decide and accept as the hook does them: +0.7%), +0.3% headroom; 148244 after the tests lens (#43: reference/testing.md shared by plan and `audit tests`, the frontier in audit, the verifier for a new oracle in improve: +1%), +0.3% headroom; 149135 after (the two declarations read against each other: the map proposal's boundary rule in audit, one pass in init: +0.6%), +0.3% headroom; 149701 after the oracle after a Bash call (its line in the enforcement table of reference/claude-code.md: +0.4%), +0.3% headroom; scorecard 6451 at its first size (the registry's skill), 6600 after the settled line of verifier round 1, +2% headroom; 6979 after D6 and D7 (import devanity, the agent-governance pack, signals: +6.6% over 6547), +1.9% headroom
 export function checkSkillTotal(skillsDir, budgets) {
   const errors = [];
   const sizeOf = (d) => readdirSync(d).reduce((n, f) => {
@@ -119,7 +119,7 @@ export function checkDecisionExamples(text) {
   return errors;
 }
 
-// Root decisions (FASE-B §3.5, B-6): in an example the model copies, a blocking or provisional
+// Root decisions: in an example the model copies, a blocking or provisional
 // decision states each option as cases (`A → consequence; also decides <another concrete case>`), and
 // its rule removes future questions: one that restates the guard or creates a future human act (an
 // approval, a recorded decision or acceptance, a typed act) is a permission or a toll, not a rule.
@@ -175,7 +175,7 @@ export function checkRootDecisions(text) {
   return errors;
 }
 
-// Findings read as sentences first, the machine line last (FASE-B §3.6, B-7): a full finding says
+// Findings read as sentences first, the machine line last: a full finding says
 // what it is (title), the problem (why), the fix, and what happens if it is skipped; its Key closes it.
 export function checkFindingExamples(text) {
   const errors = [];
@@ -300,7 +300,7 @@ export function validate(skillsDir) {
       });
     }
 
-    // 3. Contract agreement, as reachability (FASE-B B-1): a verb the argument-hint promises (its
+    // 3. Contract agreement, as reachability: a verb the argument-hint promises (its
     //    first `a|b|…` group, else its first word that is no `[placeholder]`) must have a file or a route; a mode must be
     //    reachable — typed in the hint, named by SKILL.md, or named by a mode SKILL.md names. One
     //    entry routes, so the hint types only what cannot be inferred; a mode nobody reaches is dead.
@@ -408,9 +408,9 @@ export function checkRepository(root) {
   ];
   for (const path of requiredFiles) if (!existsSync(join(root, path))) fail(`missing required artifact: ${path}`);
 
-  // One capability with modes (docs/evolution/PLAN.md, decision 2026-09-23): a new top-level
+  // One capability with modes (decision of 2026-09-23): a new top-level
   // capability or a new mode is an architectural decision, not a free directory. The second,
-  // scorecard, is the registry at the core (docs/evolution/FASE-D.md, 2026-12-12).
+  // scorecard, is the registry at the core (2026-12-12).
   const expectedSkills = ['devanity', 'scorecard'];
   const skillDirs = readdirSync(join(root, 'plugin', 'skills')).filter((name) => statSync(join(root, 'plugin', 'skills', name)).isDirectory()).sort();
   if (skillDirs.join(',') !== expectedSkills.join(',')) {
@@ -457,12 +457,12 @@ export function checkRepository(root) {
   // each status token. The retired skill names (and their `/name` commands) and the spaced spellings
   // of the underscore tokens are what the pre-C1 files used; a file that reintroduces one teaches the
   // model a command that does not exist or a token no parser expects. The docs a person reads speak
-  // the same interface (PLAN V4): only the history keeps the old names, the spec and plan that record
-  // the consolidation and the dated results; the harness names the released version's commands.
+  // the same interface: only the history keeps the old names, the dated results;
+  // the harness names the released version's commands.
   const retiredNames = /\b(?:maestro|archer|guardian)\b/i;
   const spacedTokens = /\b(?:NOT VERIFIED|INVALID TARGET|NOT RUN|NOT ADJUDICATED|NOT FALSIFIED)\b/;
   // The harness keeps them too: it runs the released version, whose commands still carry them.
-  const history = ['docs/evolution/PLAN.md', 'docs/evolution/SPEC.md', 'evals/results/', 'evals/harness/'];
+  const history = ['evals/results/', 'evals/harness/'];
   const read_by_people = (rel) => rel.startsWith('docs/') || rel.startsWith('evals/') || rel.startsWith('scripts/') || rel.startsWith('plugin/') || !rel.includes('/');
   for (const file of textFiles) {
     const rel = file.slice(root.length + 1);
@@ -478,7 +478,7 @@ export function checkRepository(root) {
   }
 
   // The harness instruments are ported from ponytail (MIT). Every ported file carries its attribution
-  // header and the full notice ships next to them; a rewrite that drops either is a licence defect (F0.11).
+  // header and the full notice ships next to them; a rewrite that drops either is a licence defect.
   const portedHarnessFiles = ['run.py', 'selftest.py', 'tasks.py', 'complete.py'];
   if (!existsSync(join(root, 'evals/harness/LICENSE-ponytail'))) fail('evals/harness/LICENSE-ponytail is missing');
   for (const name of portedHarnessFiles) {
@@ -556,8 +556,8 @@ export function checkRepository(root) {
     }
   }
 
-  // What installs cites nothing that does not install with it: the maintainer's SPEC and PLAN stay in
-  // the repository, so a pointer to them from plugin/ is a pointer an installed copy cannot follow.
+  // What installs cites nothing that does not install with it: a design document, a plan or a feature id
+  // of this repository named from plugin/ is a pointer an installed copy cannot follow.
   // SPEC and PLAN in capitals only: `plan` is a mode. A feature id is dotted (F2.2b): bare F1 is a
   // phase, a key or a score. A guardrail number has one or two digits. A docs/ or evals/ path (bare,
   // or after ./) is a citation when it names something inside them in this repository, with or

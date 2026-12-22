@@ -1,4 +1,4 @@
-// `review` reads the diff for what it could delete (FASE-E): what it re-implements and what it adds
+// `review` reads the diff for what it could delete: what it re-implements and what it adds
 // with one use, the deleting fix first. The eval `mode-review-lean` plants both in a diff that works.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

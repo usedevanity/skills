@@ -86,7 +86,7 @@ describe('rules: a path carries no authority', () => {
   });
 });
 
-describe('rules: the repository map (SPEC §0.4)', () => {
+describe('rules: the repository map', () => {
   test('a path may carry purpose and invariants; bad shapes are errors', () => {
     const ok = { version: 1, paths: { 'billing/**': { tier: 'high-risk', purpose: 'charges and refunds', invariants: ['amounts are integer cents', 'refunds never exceed the charge'] } } };
     assert.deepEqual(rules.validate(ok), []);
@@ -142,7 +142,7 @@ describe('rules: the repository map (SPEC §0.4)', () => {
   });
 });
 
-describe('rules: instruction files are never trivial (SPEC §0.3)', () => {
+describe('rules: instruction files are never trivial', () => {
   test('a trivial glob that covers an instruction file is an error; one that does not is fine', () => {
     for (const glob of ['**/*.md', '**', 'CLAUDE.md', 'skills/**', '.claude/**', 'agents/*.md']) {
       const errors = rules.validate({ version: 1, paths: { [glob]: { tier: 'trivial' } } });

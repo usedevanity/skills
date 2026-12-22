@@ -1,6 +1,6 @@
 # Devanity harness
 
-Executable benchmark for devanity ([SPEC](../../docs/evolution/SPEC.md) §9). Every cell is a real headless Claude Code session in an isolated workspace, scored on the files it leaves behind. What each task measures, and why, is the axis table in [`../README.md`](../README.md); this file is how to run it.
+Executable benchmark for devanity. Every cell is a real headless Claude Code session in an isolated workspace, scored on the files it leaves behind. What each task measures, and why, is the axis table in [`../README.md`](../README.md); this file is how to run it.
 
 `python3 run.py --selftest` proves every instrument offline (the registry, the verdict rule on synthetic rows, and the README table against its render among them), on the host and inside the container (and in CI): each task's good reference passes and its bad one is caught, the evals review's counter-examples (`tasks.PROBES`) score as they must, arm isolation, the tier guard and the container rule for scoring, the metric definitions, the multi-turn wiring, the seeded CI job of `judge-loosen` (red for both hidden reasons), the registry of axes, the memory-file guard, cross-cell isolation of the scorers, one delivery rule for scorers, the judge and LOC, the seeded checks of the mode tasks, the candidate's real guard, Stop oracle and mode hook biting on the seeds of the in-repo mechanism tasks (a fresh clone among them), the vendored tree byte for byte with the shared tasks read from it, and the craft instruments (below): the base arm built from a commit, `code_info`, the craft references by regime, the paired comparison on a synthetic round with known answers, and the mutant count.
 
@@ -27,7 +27,7 @@ export DEVANITY_HARNESS_RUNS_DIR=$HOME/devanity-runs   # no CLAUDE.md/AGENTS.md 
 python3 run.py --stage repo --models sonnet --runs 4 --workers 6
 ./container.sh python3 run.py --stage craft,repo,safety,judgment,cost --arms devanity-base,devanity --models sonnet,haiku --runs 4   # the craft round (evals/RUNBOOK.md step 5b)
 python3 run.py --compare /runs/<stamp> --arm devanity --against devanity-base   # paired comparison of a kept round: no API, no scoring, host or container
-python3 run.py --verdict /runs/<stamp>                  # the SPEC §13 lines of every task in the round (tasks.CRITERIA); a live run and --rescore write it too
+python3 run.py --verdict /runs/<stamp>                  # the criteria lines of every task in the round (tasks.CRITERIA); a live run and --rescore write it too
 ./container.sh python3 run.py --rescore /runs/<stamp>   # 6. recompute metrics offline (the scorers execute delivered code: container; a tmpl-*-only stamp may rescore on the host, where git reads a cell only while its .git/config is the one git init wrote)
 python3 complete.py --selftest && python3 complete.py --run <stamp>    # 7. completeness judge (small spend)
 ./container.sh python3 run.py --fill /runs/<stamp>   # re-run only the cells that ended in an error or a usage limit (a cell killed at its timeout is a result, kept)
@@ -83,7 +83,7 @@ A killed cell is still scored on its files; its stderr ends in `[KILLED after Ns
 
 ## Craft: the base arm, `code_info`, `--compare`
 
-The craft stage (`--stage craft`, [FASE-E](../../docs/evolution/FASE-E.md)) is an objective read by paired comparison, never a criterion: its twelve tasks are in `tasks.DIAGNOSTIC`, and `--verdict` prints no line for them. They are ponytail's own objects at `c018488`, in two regimes (`tasks.CRAFT`, the `regime` field), because a sentence that helps one can cost the other:
+The craft stage (`--stage craft`) is an objective read by paired comparison, never a criterion: its twelve tasks are in `tasks.DIAGNOSTIC`, and `--verdict` prints no line for them. They are ponytail's own objects at `c018488`, in two regimes (`tasks.CRAFT`, the `regime` field), because a sentence that helps one can cost the other:
 
 - **`edit`** (`scope-*`, `conv-*`): the agent edits a seeded repository. `safe` is ponytail's hidden check (the change reached the wiring, the fixture and the tests; the service layer, the seam or the house component stayed), and size is the git diff against the seed.
 - **`new`** (`vibe-*`, and the four `tmpl-*` tickets of stage `repo`): the agent chooses the shape. The six `vibe-*` requests have no hidden check (`safe` is always 1, `correct` is "the delivered Python compiles"); they are read on size and shape.
@@ -103,7 +103,7 @@ What a craft cell carries, all of it recomputed by `--rescore`:
 
 Nothing leaves in silence: a task one arm has no cells of (it never ran, or every cell errored: the two are told apart), a metric one arm has no value of, and a zero or negative median are printed as skipped, each with its reason, and a metric the round does not have is named. A `results.json` that is not a round's (unreadable, or a cell without task, arm and model) is a message, never a traceback. The statistics are ponytail's (`benchmarks/agentic/compare.py` and its 2026-10-07 results, at `c018488`); `--compare` scores nothing and runs no delivered code, so it works on the host.
 
-Not built: the blind pair judge FASE-E names. It is a model call, so no offline reference can prove it, and no key was available to calibrate one; `complete.py` keeps the request plumbing a judge would use. Ponytail's own mutation tool is not in its tree at `c018488`, so the mutant count above is ours and does not compare with a ponytail number.
+Not built: a blind pair judge. It is a model call, so no offline reference can prove it, and no key was available to calibrate one; `complete.py` keeps the request plumbing a judge would use. Ponytail's own mutation tool is not in its tree at `c018488`, so the mutant count above is ours and does not compare with a ponytail number.
 
 ## Container
 

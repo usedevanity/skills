@@ -1,4 +1,4 @@
-// Phase C, slice C1 (docs/evolution/FASE-C.md): who certifies. An author's `VERIFIED` on a change to
+// Who certifies. An author's `VERIFIED` on a change to
 // a high-risk path carries no probe of its own making: the CI job refuses it and the Stop oracle
 // records it as a false_ready. node:test, no dependencies.
 import { test, describe, before, after } from 'node:test';

@@ -1,4 +1,4 @@
-// Tests for slice 6 (FASE-B §3.6, B-8): `review` runs a defect pass before the dimensions — the code
+// `review` runs a defect pass before the dimensions — the code
 // connected to the diff, the load it will carry, the caller that breaks outside it — and the eval
 // `mode-review-outside` plants a defect only that pass finds. node:test, no dependencies.
 import { test } from 'node:test';

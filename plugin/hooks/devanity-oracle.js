@@ -391,7 +391,7 @@ function scopeCoverage(scope, paths) {
   const globs = String(scope || '').split(/[,\s]+/).filter(Boolean);
   if (!globs.length) return {};
   const inScope = paths.filter((rel) => globs.some((g) => rulesMod.globCovers(g, rel))).length;
-  // Declared and not touched: a scope wider than the work, the B-4 review trigger (FASE-B §6).
+  // Declared and not touched: a scope wider than the work, the review trigger.
   const untouched = globs.filter((g) => !paths.some((rel) => rulesMod.globCovers(g, rel))).length;
   return { in_scope: inScope, out_of_scope: paths.length - inScope, declared: globs.length, untouched };
 }
@@ -440,7 +440,7 @@ function git(cwd, args, opts = {}) {
     // History from the objects alone: no replace refs, no grafts file, no commit-graph, the three
     // files a session can write that make git report other parents than a commit's own.
     // deferred: git does not re-hash an object it reads, so a forged pack entry still lies; the
-    // ceiling is CI and branch protection (FASE-B §11).
+    // ceiling is CI and branch protection.
     return spawnSync('git', ['--no-replace-objects', '-c', 'core.commitGraph=false', ...args], { cwd, encoding: 'utf8', timeout: opts.timeout || 10000, maxBuffer: 16 * 1024 * 1024, ...opts, env: { ...(opts.env || process.env), GIT_GRAFT_FILE: NO_GRAFTS } });
   } catch (e) { return { status: -1, stdout: '', stderr: String(e && e.message || e), error: e }; }
 }
@@ -453,7 +453,7 @@ function git(cwd, args, opts = {}) {
 // Asked only when the map at the start declares some `write: oracle`: no one else pays the call.
 // deferred: a session can still point the remote elsewhere through config (`git remote set-url`,
 // `remote add origin`, `url.<x>.insteadOf`) or rewrite
-// the ledger from an interpreter; the ceiling is CI and branch protection, FASE-B §11.
+// the ledger from an interpreter; the ceiling is CI and branch protection.
 function reviewedBase(root, start) {
   const declared = declaredRules(root, start);
   if (!declared.rules.paths.some((p) => p.rule && p.rule.write === 'oracle')) return null;
@@ -986,7 +986,7 @@ function sessionFrom(info, root, sid) {
   const anchor = unborn ? null : (info && ledger.sessionHead(root, sid)) || (info ? info.head : null);
   return { unborn, anchor, from: unborn ? null : anchor || (info ? info.head : null) };
 }
-// A review that ran leaves a record (FASE-C, C2): its verdict, and the change it was of. Written by
+// A review that ran leaves a record: its verdict, and the change it was of. Written by
 // the agent's own report, as `probes` is: the oracle records that it was said and of what.
 function recordReview(standing, sid, verdict) {
   if (standing) ledger.append(standing.root, 'events', { kind: 'review', verdict, head: standing.head, diff: standing.diff }, sid);
@@ -1179,12 +1179,12 @@ function judge(payload, env, out) {
 
   const timeoutMs = Math.max(1000, parseInt(env.DEVANITY_ORACLE_TIMEOUT_MS, 10) || DEFAULT_TIMEOUT_MS);
   const m = measure({ root, head: from, cwd, rules: loaded.rules, checks, paths, timeoutMs });
-  // Who certifies (FASE-C, C1): the check measured the change, but on a high-risk path the author's
+  // Who certifies: the check measured the change, but on a high-risk path the author's
   // `VERIFIED` also needs a probe somebody ran. The measurement of the check stays as it is.
   const noProbes = m.status === 'VERIFIED' && claimed && !rulesMod.probesRun(agent.probes);
   const unprobed = noProbes ? rulesMod.unprobedPaths(loaded.rules, paths) : [];
   if (unprobed.length) { m.status = `NOT_VERIFIED: ${REASONS.noProbe} (${unprobed.slice(0, 5).join(', ')})`; m.reason = REASONS.noProbe; }
-  // The sensor picks the rung (FASE-C, C2): a surface the change opens outside the map's high-risk
+  // The sensor picks the rung: a surface the change opens outside the map's high-risk
   // entries owes what such an entry owes. Asked only where the answer can change the verdict; a
   // sensor that is absent or fails changes nothing, and a failure leaves a trace.
   const sense = from ? sensing(root, from, env, timeoutMs, sid) : null;

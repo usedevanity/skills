@@ -1,4 +1,4 @@
-# Devanity harness -- behavior-tier container (PLAN F0.9, SPEC §9 "Dois tiers", guardrail 15).
+# Devanity harness -- behavior-tier container.
 #
 # Behavior-tier cells let the agent run Bash, i.e. execute code it wrote. They only ever run in a
 # disposable container built from this file; run.py refuses them unless DEVANITY_HARNESS_CONTAINER=1,

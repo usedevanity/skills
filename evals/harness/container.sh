@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Host-side wrapper for the devanity harness container (PLAN F0.9, SPEC §9, guardrail 15).
+# Host-side wrapper for the devanity harness container.
 #
 #   ./container.sh                                  # python3 run.py --selftest inside the container
 #   ./container.sh python3 run.py --arms baseline ... # any harness command; arguments are forwarded

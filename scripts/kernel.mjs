@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Kernel checks for plugin/skills/devanity/SKILL.md (docs/evolution/SPEC.md §5.4 and §4.2):
+// Kernel checks for plugin/skills/devanity/SKILL.md:
 //   node scripts/kernel.mjs invariants        # the load-bearing phrases exist verbatim in SKILL.md and AGENTS.md
 //   node scripts/kernel.mjs build-agents      # regenerate AGENTS.md from SKILL.md (the instruction-only fallback)
 //   node scripts/kernel.mjs check-agents      # fail if AGENTS.md drifted from what build-agents would write
@@ -24,10 +24,10 @@ export const INVARIANTS = [
   'deferred:',                  // the debt marker /devanity debt greps for
   'devanity-proof',             // the only place "verified" may appear
   'pending',                    // the decision queue
-  'shape of debt',              // context hygiene (SPEC §0.3): reuse behavior, never the shape of debt
-  'never weaken',               // verifier sovereignty (SPEC §0.2): no check relaxed to go green
-  'a `core` path',              // the pivot-surviving core (SPEC §0.4): its invariants are rung 5
-  // Craft, one phrase per basis-form test (FASE-E); unmeasured until the craft round runs.
+  'shape of debt',              // context hygiene: reuse behavior, never the shape of debt
+  'never weaken',               // verifier sovereignty: no check relaxed to go green
+  'a `core` path',              // the pivot-surviving core: its invariants are rung 5
+  // Craft, one phrase per basis-form test; unmeasured until the craft round runs.
   'must reach',                 // spanning: the scope is every place the change must reach
   'Deletion beats addition',    // irreducible: nothing that can go
   'one owner',                  // orthogonal: new code gives each piece of state one owner

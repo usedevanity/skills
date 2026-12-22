@@ -1,5 +1,5 @@
-// Tests for the full review of FASE-B after #57 (round 9): each case is a promise of
-// docs/evolution/FASE-B.md the branch broke or left out, written before its fix. node:test, no
+// Tests from the full review after #57 (round 9): each case is a promise the branch broke or
+// left out, written before its fix. node:test, no
 // dependencies; every case spawns the hooks against a temporary git repository.
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -163,7 +163,7 @@ describe('what the ledger measures (review 2, 3; §9 signals)', () => {
     assert.deepEqual(ledger.stats(d).acts_per_change, { closed_changes: 1, decide: 0, accept: 0, allow: 1, go: 1 });
   });
 
-  test('scope declared and never touched is counted (the B-4 review trigger, FASE-B §6)', async () => {
+  test('scope declared and never touched is counted (the review trigger)', async () => {
     const d = await repo();
     change(d, 'billing/**, ops/**, src/**');
     writeFileSync(join(d, 'billing', 'mod.js'), 'module.exports = (a, b) => b + a;\n');
@@ -172,7 +172,7 @@ describe('what the ledger measures (review 2, 3; §9 signals)', () => {
     assert.deepEqual(ledger.stats(d).scope_untouched, { changes: 1, declared: 3, untouched: 2 });
   });
 
-  test('an answer outside the options, given after one inside them, is not scored as the first (FASE-D)', async () => {
+  test('an answer outside the options, given after one inside them, is not scored as the first', async () => {
     const d = await repo();
     ledger.append(d, 'decisions', { id: 'Q-1', status: 'pending', by: 'agent', kind: 'human', question: 'q', options: 'a → x · b → y', recommendation: 'a' }, 's1');
     await say(d, '/devanity decide Q-1 a');
@@ -181,7 +181,7 @@ describe('what the ledger measures (review 2, 3; §9 signals)', () => {
     assert.equal(r.scored, 0, 'the answer that stands named no option');
   });
 
-  test('a repeated permission is counted by the grant recorded, whatever path was typed (FASE-D)', async () => {
+  test('a repeated permission is counted by the grant recorded, whatever path was typed', async () => {
     const d = await repo();
     await say(d, `/devanity allow ${join(d, 'src', 'a.py')}`);
     await say(d, '/devanity allow src/b.py');
@@ -276,7 +276,7 @@ describe('the next session sees a change waiting for its `go`; the situation say
 describe('the fail-first baseline is the session start, whatever the session committed (verifier on round 9)', () => {
   const MAP2 = { version: 1, paths: { 'src/**': { tier: 'high-risk', check: 'node --test src/mod.test.js' } } };
   const STEST = "const t=require('node:test');const a=require('node:assert');t('add',()=>a.equal(require('./mod.js')(1,2),3));\n";
-  // `src/**` is high-risk: the claim carries the probes somebody ran (FASE-C, C1).
+  // `src/**` is high-risk: the claim carries the probes somebody ran.
   const VER2 = proof({ check: 'node --test src/mod.test.js', failed_before: 'yes', passed_after: 'yes', probes: '1/1', status: 'VERIFIED' });
   async function seeded(mod) {
     const d = fresh(); git(d, 'init', '-q');

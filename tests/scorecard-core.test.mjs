@@ -1,5 +1,5 @@
-// FASE-D D1: the core of Devanity is a registry of scorecards. Each test is a scenario of
-// docs/evolution/FASE-D.md §2 (S1–S8) or the report's T2, written as what a person or an agent sees.
+// The core of Devanity is a registry of scorecards. Each test is a scenario (S1–S8), or the
+// reproducible history (T2), written as what a person or an agent sees.
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, readFileSync, writeFileSync, mkdirSync, symlinkSync } from 'node:fs';
@@ -343,7 +343,7 @@ describe('reading', () => {
   });
 });
 
-// Verifier round 1 of FASE-D (FAILED, 7 probes, 1 survived): each finding as the scenario it broke.
+// Verifier round 1 (FAILED, 7 probes, 1 survived): each finding as the scenario it broke.
 describe('verifier round 1', () => {
   test('an operator can neither retire the criterion that judges them nor re-version its measure', () => {
     const reg = clinic();

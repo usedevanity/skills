@@ -337,7 +337,7 @@ function stats(cwd, now = Date.now(), window) {
       allow: count(dec, (d) => d.by === 'human' && d.status === 'decided' && isGrant(d) && !Array.isArray(d.paths)),
       go: count(dec, (d) => d.by === 'human' && d.status === 'decided' && Array.isArray(d.paths)),
     },
-    // The FASE-B §9 signals, from what was recorded one by one (a record per id folds repeats away):
+    // The signals, from what was recorded one by one (a record per id folds repeats away):
     // acts per closed change, from the typed turns, every act on a change closed in a window however
     // early; and the areas granted again and again, from the grants (debt proposes `--standing` or an oracle).
     acts_per_change: window ? actsPerOpening(cwd, cutoff, now) : actsPerChange(events, all),
@@ -377,7 +377,7 @@ function principles(cwd, dec) {
   if (!loaded.present || loaded.errors.length) return { candidates: [] };
   const groups = new Map();
   for (const d of dec) {
-    // A permission never writes a principle (FASE-B 3.3): repeated ones are `grants_repeated`.
+    // A permission never writes a principle: repeated ones are `grants_repeated`.
     if (d.status !== 'decided' || d.by !== 'human' || d.act === 'grant' || typeof d.path !== 'string' || !d.path) continue;
     const area = rulesMod.ruleFor(loaded.rules, d.path).glob;
     if (!area) continue;

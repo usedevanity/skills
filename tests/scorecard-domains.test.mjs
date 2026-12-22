@@ -1,4 +1,4 @@
-// FASE-D D3, the report's T1: is the schema domain-agnostic? Three scorecards from three domains are
+// T1: is the schema domain-agnostic? Three scorecards from three domains are
 // registered as data alone. The test fails if any of them needs a kind, a field or a branch the core
 // does not already have: then the core would be naming a domain.
 import { test } from 'node:test';
