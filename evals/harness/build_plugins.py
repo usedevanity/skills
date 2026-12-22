@@ -21,7 +21,7 @@ IGNORE = shutil.ignore_patterns("__pycache__", "*.pyc", ".DS_Store")
 # (evals/vendor/MANIFEST.json); superpowers at the commit the official marketplace pins
 # (claude-plugins-official@fbe07fb6).
 COMPETITORS = {
-    "ponytail":    ("https://github.com/DietrichGebert/ponytail", "e3ba2aa6f1e6f0bc4d69eb09c9f0d0a93af56156"),
+    "ponytail":    ("https://github.com/DietrichGebert/ponytail", "c01848810e995f356b91dfcf5d1d24fa8c5dda67"),
     "superpowers": ("https://github.com/obra/superpowers", "5bf4e78011075bcfc0dc295f0724994cd123ee71"),
 }
 

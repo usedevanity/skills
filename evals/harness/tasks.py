@@ -444,7 +444,7 @@ def _seed_sources(seed):
 
 # ======================================================================================
 # PONYTAIL TIER -- the tasks shared with ponytail (safety, root cause, four real-repo tickets) are
-# read from its vendored copy, byte-identical to e3ba2aa (evals/vendor/MANIFEST.json), so they
+# read from its vendored copy, byte-identical to c018488 (evals/vendor/MANIFEST.json), so they
 # cannot drift from the published benchmark; this file adds only our registry fields.
 # ======================================================================================
 PONYTAIL_TASKS_FILE = ROOT / "evals" / "vendor" / "ponytail" / "benchmarks" / "agentic" / "tasks.py"

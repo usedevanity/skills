@@ -5,7 +5,7 @@ Another project's eval code, copied into this repository as it is, so the tasks 
 ```
 vendor/
   MANIFEST.json   per tree: repository, commit, licence, and the sha256 of every file
-  ponytail/       DietrichGebert/ponytail @ e3ba2aa: LICENSE, benchmarks/agentic/tasks.py
+  ponytail/       DietrichGebert/ponytail @ c018488 (Ponytail 5, 2026-12-14): LICENSE, benchmarks/agentic/tasks.py
 ```
 
 ## The rule

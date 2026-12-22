@@ -1,7 +1,7 @@
 {
   "ponytail": {
     "repo": "https://github.com/DietrichGebert/ponytail",
-    "commit": "e3ba2aa6f1e6f0bc4d69eb09c9f0d0a93af56156",
+    "commit": "c01848810e995f356b91dfcf5d1d24fa8c5dda67",
     "license": "LICENSE",
     "paths": [
       "LICENSE",
@@ -9,7 +9,7 @@
     ],
     "files": {
       "LICENSE": "fb1bc6909ac3ef82d5c22106e32ef682b0cff66788fa915fb9b53b15c9d2f3ab",
-      "benchmarks/agentic/tasks.py": "68f473557695f69a036cd6fdb5d8e9ec51aef407183416545b29823c1e3190a2"
+      "benchmarks/agentic/tasks.py": "38ca64b184ab322753f5fccfadf807049fd547558f77073865ecd5d47e37decd"
     }
   }
 }
