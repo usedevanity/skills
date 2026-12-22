@@ -149,7 +149,7 @@ function pendingList(cwd) {
     const detail = [
       str(d.axis) && `    axis: ${rt.clip(d.axis, 160)}`,
       str(d.rule) && `    rule: ${rt.clip(d.rule, 400)}`,
-      str(d.question) && `    derivation: ${rt.clip(str(d.derivation) || 'none given', 400)}`,   // what was tried before asking (A2.2)
+      str(d.question) && `    derivation: ${rt.clip(str(d.derivation) || 'none given', 400)}`,   // what was tried before asking
       str(d.acted) && `    acted: ${rt.clip(d.acted, 400)}`,
       ...picks,
       str(d.recommendation) && `    recommendation: ${rt.clip(d.recommendation, 400)}`,
@@ -182,7 +182,7 @@ function pendingList(cwd) {
 // `/devanity decide <id> <option> [--path <glob>]`. An unknown id must name what it authorizes.
 const REJECT = /^(?:no|n|nope|não|nao|reject(?:ed)?|deny|denied|refuse[ds]?|decline[ds]?|rejeit(?:ar|o|ad[oa])|negad[oa]|negar|recus(?:ar|o|ad[oa]))$/i;   // the first word
 const REJECT_PHRASE = /^(?:no way|not now|do not|don't)\b/i;
-// Several answers in one message (A2.3): `G-1 prorate, G-2 usd only --path billing/**`. A comma
+// Several answers in one message: `G-1 prorate, G-2 usd only --path billing/**`. A comma
 // starts a new answer only when a decision id follows it, so `no, prorate` stays one answer.
 const ID_TOKEN = /^[A-Za-z]{1,2}-\S+$/;
 function decideAll(args, cwd, sessionId, opts = {}) {
@@ -553,7 +553,7 @@ function decide(toks, pathGlob, cwd, sessionId, opts = {}) {
   // wider than what the human just typed.
   else if (known && known.standing === true) record.standing = false;   // never expires; only a typed `allow --standing` sets it
   // The answer as typed stays in `chosen`; `option` is the offered label it names, when it names
-  // exactly one, so `stats` can score the recommendation against it (A0.2).
+  // exactly one, so `stats` can score the recommendation against it.
   // Records fold field by field: an answer that names none clears an earlier answer's label, or that
   // label would be scored for this one.
   const option = !rejected && known ? ledger.labelOf(known.options, chosen) : null;
@@ -601,7 +601,7 @@ function dirtyFiles(root) {
   const records = s.status === 0 ? s.stdout.split('\0').filter((x) => x.length > 3 && !state.isOwn(root, x.slice(3), events)).length : 0;
   return r.stdout.split('\0').filter((x) => x.length > 3).length + records;
 }
-// Commits ahead of the upstream with no proof recorded at HEAD (§3.1 rung 3, beside a dirty tree).
+// Commits ahead of the upstream with no proof recorded at HEAD (rung 3, beside a dirty tree).
 function aheadUnproven(root) {
   const up = spawnSync('git', ['rev-parse', '--abbrev-ref', '@{upstream}'], { cwd: root, encoding: 'utf8', timeout: 3000 });
   if (up.status !== 0) return null;
@@ -871,7 +871,7 @@ function injectedBy(cwd, raw) {
   try { return ledger.scheduledBy(cwd, raw) ? 'agent' : null; } catch (e) { return null; }
 }
 
-// Every human prompt is one attention event (A0.1): its type, its size and the change it lands in;
+// Every human prompt is one attention event: its type, its size and the change it lands in;
 // an injected one is `injected_turn` with its source and never counts as attention (G-202).
 // The text itself never enters the ledger. Best effort, like every ledger write.
 function recordTurn(cwd, raw, type, sessionId, decisionId, act, actPath, source) {

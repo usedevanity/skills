@@ -99,7 +99,7 @@ describe('rules: the repository map', () => {
     }
   });
 
-  test('an invariant may be a principle object {id, rule, kind?, from|declared, check?}; ids are unique across the map (A2.1)', () => {
+  test('an invariant may be a principle object {id, rule, kind?, from|declared, check?}; ids are unique across the map', () => {
     const P = { id: 'P-001', rule: 'amounts are integer cents', kind: 'product', from: ['G-031'], check: 'npm test -- money' };
     const ok = { version: 1, paths: { 'billing/**': { tier: 'high-risk', invariants: ['refunds never exceed the charge', P] }, 'ledger/**': { invariants: [{ id: 'P-002', rule: 'entries are append-only', declared: true }] } } };
     assert.deepEqual(rules.validate(ok), []);
@@ -124,7 +124,7 @@ describe('rules: the repository map', () => {
     assert.ok(Array.isArray(items.anyOf) && items.anyOf.some((t) => t.type === 'object' && t.required.includes('id') && t.required.includes('rule')), 'the published schema accepts the object form');
   });
 
-  test('delta.entropy accepts only `ratchet` (A3.3)', () => {
+  test('delta.entropy accepts only `ratchet`', () => {
     assert.deepEqual(rules.validate({ version: 1, paths: { 'a/**': { delta: { entropy: 'ratchet' } } } }), []);
     assert.ok(rules.validate({ version: 1, paths: { 'a/**': { delta: { entropy: 'strict' } } } }).some((e) => e.includes('entropy')));
     const schema = JSON.parse(readFileSync(join(root, 'plugin', 'skills', 'devanity', 'reference', 'rules.schema.json'), 'utf8'));

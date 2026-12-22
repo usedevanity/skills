@@ -107,7 +107,7 @@ describe('the session-start anchor never falls back to a HEAD the session moved 
   });
 });
 
-describe('the order of §3.3: the oracle answers before an approved scope (review 14)', () => {
+describe('the order of the answers: the oracle answers before an approved scope (review 14)', () => {
   test('`go` on another area does not switch off a path the map says is write: oracle', async () => {
     const d = await repo();
     assert.equal((await tryEdit(d, 'billing/mod.js')).code, 0);
@@ -144,7 +144,7 @@ describe('a risk acceptance expires: it is never a principle, never signed in a 
   });
 });
 
-describe('what the ledger measures (review 2, 3; §9 signals)', () => {
+describe('what the ledger measures (review 2, 3)', () => {
   test('permissions are never principle candidates; repeated permissions on one area are counted', async () => {
     const d = await repo();
     for (const g of ['ops/a/**', 'ops/b/**', 'ops/c/**']) await say(d, `/devanity allow ${g}`);
@@ -194,13 +194,13 @@ describe('what the ledger measures (review 2, 3; §9 signals)', () => {
     assert.ok(debt.includes('grants_repeated') && debt.includes('allow <glob> --standing') && debt.includes('"write": "oracle"'), 'the debt lane names the signal and both promotions');
   });
 
-  test('audit proposes `write: oracle` for a high-risk entry only on mutant evidence, for a human to accept (review 7, §3.4)', () => {
+  test('audit proposes `write: oracle` for a high-risk entry only on mutant evidence, for a human to accept (review 7)', () => {
     const audit = readFileSync(join(root, 'plugin', 'skills', 'devanity', 'modes', 'audit.md'), 'utf8');
     assert.ok(audit.includes('mutants.mjs') && audit.includes('"write": "oracle"'), 'audit names the probe and the opt-in it proposes');
   });
 });
 
-describe('a block names the level that would have avoided it (review 4, §3.3)', () => {
+describe('a block names the level that would have avoided it (review 4)', () => {
   test('the message names a standing permission and the oracle opt-in; the event records the level', async () => {
     const d = await repo();
     const r = await tryEdit(d, 'ops/x.py');

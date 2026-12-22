@@ -67,7 +67,7 @@ describe('rules CI', () => {
     assert.equal(r.code, 0, r.out); assert.match(r.out, /docs\/b\.md: tier trivial/);
   });
 
-  test('entropy is reported for every change, and a `delta.entropy: ratchet` glob fails the job when it got worse (A3.2, A3.3)', () => {
+  test('entropy is reported for every change, and a `delta.entropy: ratchet` glob fails the job when it got worse', () => {
     const block = ['const a = read(x);', 'if (!a) {', '  return fail(1);', '}', 'const b = parse(a);', 'return b.value;'].join('\n');
     const dupe = { 'billing/a.js': `${block}\n`, 'billing/b.js': `${block}\n` };
     let d = seed({ rules: { version: 1, paths: { 'billing/**': { tier: 'normal' } } }, changes: dupe });

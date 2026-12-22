@@ -1,10 +1,10 @@
 #!/usr/bin/env node
-// Entropy delta between two revisions, for the reference CI job and the debt mode (A3.2): over the
+// Entropy delta between two revisions, for the reference CI job and the debt mode: over the
 // text files the change touched, how much of what they hold is copied (5-line windows that also
 // occur elsewhere in the repository at that revision), how many suppressions they carry, how many
 // `any`s and casts. Each as before → after → delta; `worse` when any delta is positive. The repository
 // at each revision is read with one `git cat-file --batch`, never checked out. Exit 0: it reports;
-// the ratchet that fails on it is the CI job's (`delta.entropy: ratchet`, A3.3).
+// the ratchet that fails on it is the CI job's (`delta.entropy: ratchet`).
 //   node entropy.mjs --base <ref> [--head <ref>] [--json] [-- <scope…>]
 import { gitRun } from './surfaces.mjs';
 import { spawnSync } from 'node:child_process';

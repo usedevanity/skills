@@ -479,7 +479,7 @@ function authorityMessage(command, need, auth) {
   ].join('\n');
 }
 
-// A role's write boundary (A1.3): the implementer never writes a test file, the oracle-author
+// A role's write boundary: the implementer never writes a test file, the oracle-author
 // writes only test files. Who is who comes from the host's agent_type; a human's permission on the
 // path lifts it, like every other block.
 function roleMessage(tool, rel, role, via) {
@@ -538,7 +538,7 @@ function oracleContext(root, granted, sid) {
   return fresh.map((g) => rt.clip(`devanity: \`${g.glob}\` is write: oracle. This write needed no permission and owes a measured proof in this turn: run \`${g.check}\` and end with a devanity-proof block. Tests that existed at the reviewed base the session started from stay as they are.`, 400)).join('\n');
 }
 
-// One writer per area (A4.2): an open child change (one with a `parent`) declared by a node holds
+// One writer per area: an open child change (one with a `parent`) declared by a node holds
 // the paths its scope covers; any other writer, another node or the session itself, is blocked
 // there until it closes. No lock: the ledger's open contracts are the schedule.
 function heldBy(open, rel, agentId) {

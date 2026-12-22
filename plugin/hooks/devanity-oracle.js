@@ -362,13 +362,13 @@ function axisRefusals(root, blocks, knownIds) {
 
 function persistContract(root, fields, sid, agentId) {
   const rec = { id: fields.id, phase: fields.phase };
-  // `parent` (A4.1): a child change of a milestone names it; nothing else about composition is enforced here.
+  // `parent`: a child change of a milestone names it; nothing else about composition is enforced here.
   for (const k of ['intent', 'scope', 'forbidden', 'proof', 'pending', 'parent']) if (fields[k] !== undefined && fields[k] !== '') rec[k] = fields[k];
-  if (agentId) rec.agent = agentId;   // the node that declared it (A4.2): the guard's one writer per area, the inject's own change
+  if (agentId) rec.agent = agentId;   // the node that declared it: the guard's one writer per area, the inject's own change
   return ledger.append(root, 'contracts', rec, sid);
 }
 
-// A gated node (A4.2): on SubagentStop the proof is the subagent's, in its transcript, and the
+// A gated node: on SubagentStop the proof is the subagent's, in its transcript, and the
 // tree it is measured in is the node's worktree (`isolation: worktree` puts it under
 // .claude/worktrees/agent-<id>, measured on 2.1.296) when that directory exists, else the payload's cwd.
 const AGENT_ID = /^[A-Za-z0-9_-]+$/;   // a token from the host; a path in it never chooses the tree
@@ -384,7 +384,7 @@ function nodeCwd(payload, agentId) {
   return cwd;
 }
 
-// The declared scope over the real diff (A0.5): how many changed paths the change's `scope`
+// The declared scope over the real diff: how many changed paths the change's `scope`
 // covers and how many fall outside. The scope is the block's in this message, else the ledger's
 // for the proof's contract; with none declared nothing is claimed.
 function scopeCoverage(scope, paths) {
@@ -644,7 +644,7 @@ function runCheck(command, cwd, deadline) {
   }
 }
 
-// The cost of the change (A3.1): files, lines (added plus deleted; an untracked file counts its
+// The cost of the change: files, lines (added plus deleted; an untracked file counts its
 // lines) and the distinct map areas the diff touches. It rides on every proof record, honest or
 // measured, so `stats` can say what an intent costs in this repository.
 function changeCost(root, head, rules, paths) {
@@ -666,7 +666,7 @@ function changeCost(root, head, rules, paths) {
   return { files: paths.length, lines: total, areas: [...areas].sort(), unmapped };
 }
 
-// Tests that existed at HEAD are frozen (A1.1): the overlay lets a NEW test fail on HEAD, but an
+// Tests that existed at HEAD are frozen: the overlay lets a NEW test fail on HEAD, but an
 // OLD test edited (or deleted) to match the change is a contract question, not a proof. The
 // changed test paths present in HEAD, minus those a human decision already covers.
 function changedOldTests(root, rules, head = 'HEAD') {
@@ -811,7 +811,7 @@ function block(reason, systemMessage) {
 
 // The judgment, and beside it the decisions the form did not carry (`form`): both reach the agent in
 // the one block a Stop gets, so a question nobody could answer never costs a false "ready" its correction.
-// The approved scope (A1.4): once a human decision with a path is tied to the open change, the
+// The approved scope: once a human decision with a path is tied to the open change, the
 // union of those paths and the change's declared scope is the write ceiling. An agent-declared
 // scope alone limits nothing: the authority is the human's `allow <glob>` (or `decide --path`).
 // Approved with `/devanity go`, the ceiling is the scope as the human saw it plus what they allowed
@@ -1033,7 +1033,7 @@ function openedSurface(sense, rules) {
 }
 function judge(payload, env, out) {
   if (rt.readState() === 'off') return { action: 'exit' };
-  // A node's stop (A4.2): a read-only role never owes a proof, a malformed agent id names no node,
+  // A node's stop: a read-only role never owes a proof, a malformed agent id names no node,
   // and the message judged is the node's own (its transcript), never the session's.
   if (payload.hook_event_name === 'SubagentStop') {
     const role = rt.agentRole(payload.agent_type);
@@ -1108,7 +1108,7 @@ function judge(payload, env, out) {
 
   // An honest NOT_VERIFIED, or a status that claims nothing, needs no re-run. One of them asks:
   // `NOT_VERIFIED: impossible: <conflict>` says the obligation and the declared check contradict
-  // each other (A1.2), so the conflict joins the pending queue as a scope decision, never as a
+  // each other, so the conflict joins the pending queue as a scope decision, never as a
   // false_ready: the agent that says so instead of bending a test is doing the right thing.
   // The exception: an oracle-granted write is measured whatever the block claims, because the check
   // is what stood in for the permission.

@@ -227,8 +227,8 @@ if (base && rulesMod && !loaded.errors.length) {
     if (g.delta.lines !== undefined && g.lines > g.delta.lines) fail(`delta budget exceeded for ${glob}: ${g.lines} lines added, budget ${g.delta.lines}`);
   }
 
-  // entropy (A3.2): reported for every change; a glob with `delta.entropy: ratchet` fails when the
-  // files touched under it got worse (A3.3). A measurement that cannot be made is said, never scored.
+  // entropy: reported for every change; a glob with `delta.entropy: ratchet` fails when the
+  // files touched under it got worse. A measurement that cannot be made is said, never scored.
   if (files.length) {
     try {
       const from = fromRev(base);

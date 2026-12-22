@@ -125,7 +125,7 @@ function validate(raw, opts = {}) {
         if (!Array.isArray(rule.invariants)) bad(`paths["${glob}"].invariants must be an array of non-empty strings or principle objects`);
         else rule.invariants.forEach((v, i) => {
           if (typeof v === 'string') { if (!v.trim()) bad(`paths["${glob}"].invariants[${i}] must be a non-empty string`); return; }
-          // A principle (A2.1): a rule with an id and a provenance, so a decision that recurs can
+          // A principle: a rule with an id and a provenance, so a decision that recurs can
           // be derived instead of asked again. `from` names the decisions it was induced from;
           // `declared` marks one a human wrote directly. One id means one rule, map-wide.
           if (!v || typeof v !== 'object' || Array.isArray(v)) { bad(`paths["${glob}"].invariants[${i}] must be a string or a principle object`); return; }
@@ -153,7 +153,7 @@ function validate(raw, opts = {}) {
       else if (rule.delta !== undefined) {
         known(rule.delta, ['files', 'lines', 'entropy'], `paths["${glob}"].delta`);
         for (const k of ['files', 'lines']) if (rule.delta[k] !== undefined && !(Number.isInteger(rule.delta[k]) && rule.delta[k] >= 1)) bad(`paths["${glob}"].delta.${k} must be an integer >= 1`);
-        // The entropy ratchet (A3.3): the reference CI job fails a change that leaves this glob with
+        // The entropy ratchet: the reference CI job fails a change that leaves this glob with
         // more duplication, suppressions or casts than its base had. Opt-in, one value.
         if (rule.delta.entropy !== undefined && rule.delta.entropy !== 'ratchet') bad(`paths["${glob}"].delta.entropy must be "ratchet"`);
       }

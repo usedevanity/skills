@@ -226,7 +226,7 @@ test('surfaces: run through a symlinked path it still reports (an install path m
   assert.deepEqual(JSON.parse(r.out).unresolved.map((u) => u.target), ['src/gone.js']);
 });
 
-test('entropy: duplication by 5-line window, new suppressions and new casts between two revisions, over the changed text files only (A3.2)', () => {
+test('entropy: duplication by 5-line window, new suppressions and new casts between two revisions, over the changed text files only', () => {
   const d = join(temp, `e${++n}`); mkdirSync(d); git(d, 'init', '-q', '-b', 'main');
   const block = ['const a = read(x);', 'if (!a) {', '  return fail(1);', '}', 'const b = parse(a);', 'return b.value;'].join('\n');
   // a Latin-1 text file (not UTF-8, no NUL) and a path with a newline sort before the changed file: neither may shift the batch parse

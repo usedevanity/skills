@@ -76,7 +76,7 @@ const sensed = (cli) => cleanEnv({ DEVANITY_BALANCE_COMPARE: cli });
 const say = (d, env, text) => run(ORACLE, env, d, { hook_event_name: 'Stop', session_id: 's1', cwd: d, transcript_path: join(d, 'nope.jsonl'), stop_hook_active: false, last_assistant_message: text });
 const REVIEW = (verdict) => `### Verdict ${verdict}\n\n### Your move\nnothing: ship\n\n### Summary\nOne dependency added. reviewed 3/3 changed files`;
 
-describe('C2, Stop oracle: a surface the sensor names owes a probe', () => {
+describe('Stop oracle: a surface the sensor names owes a probe', () => {
   test('a new dependency with no probe run is corrected, counted, and paid by the agent', async () => {
     const d = repo();
     const cli = compare(comparison([dependency('koa')]));
@@ -231,7 +231,7 @@ describe('C2, Stop oracle: a surface the sensor names owes a probe', () => {
   });
 });
 
-describe('C2, the sensor is read as data and inside the hook\'s time', () => {
+describe('the sensor is read as data and inside the hook\'s time', () => {
   const failsQuietly = async (env, why) => {
     const d = repo();
     const started = Date.now();
@@ -288,7 +288,7 @@ describe('C2, the sensor is read as data and inside the hook\'s time', () => {
   });
 });
 
-describe('C2, situation: the sensor is named, with what the working tree opens', () => {
+describe('situation: the sensor is named, with what the working tree opens', () => {
   const say = async (d, env) => (await run(MODE, env, d, { hook_event_name: 'UserPromptSubmit', session_id: 's1', cwd: d, prompt: '/devanity' })).stdout;
 
   test('with the sensor, each new surface is a line', async () => {
@@ -316,7 +316,7 @@ describe('C2, situation: the sensor is named, with what the working tree opens',
   });
 });
 
-describe('C2, Stop oracle: a surface the sensor names owes a review once it is probed', () => {
+describe('Stop oracle: a surface the sensor names owes a review once it is probed', () => {
   const koa = () => compare(comparison([dependency('koa')]));
   const called = (cli) => existsSync(join(dirname(cli), 'args.json'));
 
@@ -529,7 +529,7 @@ describe('C2, Stop oracle: a surface the sensor names owes a review once it is p
   });
 });
 
-describe('C2, CI job: an unprobed VERIFIED on a change that opens a new surface fails', () => {
+describe('CI job: an unprobed VERIFIED on a change that opens a new surface fails', () => {
   // main holds the map and two files; `feature` changes one on a normal path.
   function ciRepo() {
     const d = fresh();

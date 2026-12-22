@@ -350,14 +350,14 @@ function stats(cwd, now = Date.now(), window) {
   };
 }
 
-// What a change costs here (A3.1): the latest proof per contract carries the diff's files, lines
+// What a change costs here: the latest proof per contract carries the diff's files, lines
 // and map areas; the medians say what an intent costs in this repository.
 function cost(proofs) {
   const last = new Map();
   for (const p of proofs) if (p && typeof p.files === 'number') last.set(p.contract || 'adhoc', p);
   const rows = [...last.values()];
   const median = (xs) => { if (!xs.length) return null; const s = [...xs].sort((a, b) => a - b); const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
-  // Scope coverage (A0.5): over the changes that declared a scope, the share of changed paths it covered.
+  // Scope coverage: over the changes that declared a scope, the share of changed paths it covered.
   const scoped = rows.filter((r) => typeof r.in_scope === 'number');
   const inScope = scoped.reduce((n, r) => n + r.in_scope, 0);
   const scopedFiles = scoped.reduce((n, r) => n + r.in_scope + (r.out_of_scope || 0), 0);
@@ -367,7 +367,7 @@ function cost(proofs) {
   };
 }
 
-// Principle candidates (A2.4): three or more human decisions of one kind under one map area are
+// Principle candidates: three or more human decisions of one kind under one map area are
 // the regularity `debt` turns into a proposed principle (the map entry's `invariants`, `from` the
 // decisions). Measured here; the proposal stays the mode's, the acceptance the human's.
 const PRINCIPLE_MIN = 3;
@@ -442,7 +442,7 @@ function grantsRepeated(cwd, records) {
   return [...counts].filter(([, c]) => c >= 2).map(([area, count]) => ({ area, count })).sort((a, b) => b.count - a.count || a.area.localeCompare(b.area));
 }
 
-// Human turns (A0.1): what the developer's attention was spent on, and how much of it landed
+// Human turns: what the developer's attention was spent on, and how much of it landed
 // inside the open change.
 function attention(events, open) {
   const turns = events.filter((e) => e.kind === 'human_turn');
@@ -451,7 +451,7 @@ function attention(events, open) {
   return { human_turns: turns.length, decide: of('decide'), command: of('command'), message: of('message'), in_open_change: turns.filter((t) => openIds.has(t.contract)).length };
 }
 
-// How often the agent's recommendation was the answer the human gave (A0.2): scored only where the
+// How often the agent's recommendation was the answer the human gave: scored only where the
 // answer matched an offered label and the recommendation named one; per decide kind.
 function recommendation(dec) {
   const decided = dec.filter((d) => d.status === 'decided' && d.by === 'human');
