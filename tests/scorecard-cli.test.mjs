@@ -1,4 +1,4 @@
-// FASE-D D2 and D4: the registry as a person and an agent reach it, the software-architecture pack,
+// The registry as a person and an agent reach it, the software-architecture pack,
 // and a real Balance assessment read through it. Driven through `run`, the function the command is.
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';

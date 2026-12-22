@@ -1,4 +1,4 @@
-// Tests for the situation (FASE-B 3.1): `/devanity` alone, or with a goal, makes the hook compute the
+// Tests for the situation: `/devanity` alone, or with a goal, makes the hook compute the
 // state the router reads — what is owed (with the exact line to type), the open change and its phase,
 // work not reviewed, the map — and name the first rung of the route that holds. The hook never chooses
 // the procedure; it states the facts and the rung. node:test, no dependencies.

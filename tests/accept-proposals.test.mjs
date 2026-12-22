@@ -54,7 +54,7 @@ function withProposals() {
 }
 const state = (d) => openRegistry(join(d, '.scorecard')).state();
 
-describe('a typed act accepts the scorecard proposals (PLAN item 0)', () => {
+describe('a typed act accepts the scorecard proposals', () => {
   test('`/devanity accept proposals` writes every open proposal as the person\'s definition', async () => {
     const { d, ids } = withProposals();
     const out = await typed(d, '/devanity accept proposals', baseEnv({ DEVANITY_PRINCIPAL: 'human:ana' }));

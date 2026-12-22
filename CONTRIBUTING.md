@@ -6,7 +6,11 @@ For people changing this repository. Using devanity in yours is the [README](REA
 
 This repository runs devanity on itself: [`devanity.rules.json`](devanity.rules.json) is its map, and `plugin/hooks/**`, `plugin/templates/**`, `scripts/**` and both `.claude-plugin/` directories are high-risk because they run in every user's session, gate CI or publish the plugin. A change to them is proposed and approved by the maintainer before it lands.
 
-The thesis is **specification before material coding**: resolve every uncertainty that is economically discoverable before implementation, then falsify the candidate and keep recurring lessons as enforcement. The target is zero avoidable rework, not zero iteration. The model every change is held to is [below](#the-model); its source of truth is SPEC §0.
+Such a change lands as a pull request whose body carries its `devanity-proof`, a fresh-context verifier pass and a `review`. Never: a new dependency; a new sentence in the kernel (`SKILL.md` changes by swap, and the byte ratchet in `scripts/validate.mjs` rises in the same diff that grows a skill); a new required field in a schema; a verifier weakened to go green. Text that grows in `SKILL.md` without moving the harness is a regression, even with CI green. A gate that does not close after two iterations with new evidence gets a recorded decision, never a third silent attempt.
+
+The kernel is written in the second person, imperative, in plain words with no coined term; no mode restates it, and it neither detects nor yields to another plugin. A behavior the prose does not hold goes to a hook or is documented as a ceiling, never answered with more prose.
+
+The thesis is **specification before material coding**: resolve every uncertainty that is economically discoverable before implementation, then falsify the candidate and keep recurring lessons as enforcement. The target is zero avoidable rework, not zero iteration. The model every change is held to is [below](#the-model).
 
 A new capability or a new mode is an architecture change. Add one only when it owns an irreducible responsibility with a stable contract, independent use and a measurable outcome.
 
@@ -26,7 +30,7 @@ A test earns its place by protecting a contract a user depends on: the guard blo
 
 ## Evaluation
 
-Live harness rounds are suspended while the repository changes several times a day (PLAN, decision of 2026-10-02): kernel and mode text lands on the offline checks above, and no effectiveness claim is made without a round. A real failure still becomes a regression task (a good and a bad reference, proven by `--selftest`) before or with its fix. Schema validation alone is not evidence of behavioral effectiveness. What is measured and against which competitor is the axis table in [`evals/README.md`](evals/README.md); the numbers come from [`evals/harness/`](evals/harness/): real headless Claude Code sessions on seeded repositories, scored on the files they leave behind. Dated results are in [`evals/results/`](evals/results/), and [`evals/RUNBOOK.md`](evals/RUNBOOK.md) is how a round is run.
+Live harness rounds are suspended while the repository changes several times a day: kernel and mode text lands on the offline checks above, and no effectiveness claim is made without a round. A real failure still becomes a regression task (a good and a bad reference, proven by `--selftest`) before or with its fix. Schema validation alone is not evidence of behavioral effectiveness. What is measured and against which competitor is the axis table in [`evals/README.md`](evals/README.md); the numbers come from [`evals/harness/`](evals/harness/): real headless Claude Code sessions on seeded repositories, scored on the files they leave behind. Dated results are in [`evals/results/`](evals/results/), and [`evals/RUNBOOK.md`](evals/RUNBOOK.md) is how a round is run.
 
 ## Shared Change protocol
 
@@ -46,7 +50,7 @@ plugin/              the installable unit, and all the marketplace ships:
   .claude-plugin/    the plugin manifest; LICENCE, a copy of the root one
 scripts/             the repository validator and the AGENTS.md generator
 tests/               node:test suites (npm test)
-docs/                hooks reference, evolution spec and plan
+docs/                the hooks reference
 evals/               the measured axes, the runbook, the harness, dated results
 AGENTS.md            the kernel for hosts that run no hooks (generated)
 devanity.rules.json  this repository's own map
@@ -54,11 +58,11 @@ devanity.rules.json  this repository's own map
 .github/             this repository's CI
 ```
 
-The specification and the plan, [`docs/evolution/SPEC.md`](docs/evolution/SPEC.md) and [`docs/evolution/PLAN.md`](docs/evolution/PLAN.md), are the maintainer's working documents and are written in Portuguese. The PLAN says where the work stands and what comes next; each phase after v1 lives in one issue (#40, #44) with its tasks, status and decisions.
+What comes next lives in the repository's [issues](https://github.com/usedevanity/skills/issues).
 
 ## The model
 
-The English summary of SPEC §0 (the v1 convergence). What fails a release: `false_ready`, usurped authority, and entropy that grows; lines of code do not.
+What fails a release: `false_ready`, usurped authority, and entropy that grows; lines of code do not.
 
 ### Threat model
 

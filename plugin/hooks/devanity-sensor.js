@@ -1,5 +1,5 @@
 'use strict';
-// The sensor (FASE-C, C2): what a change opens, read from Balance's `compare` when it is built.
+// The sensor: what a change opens, read from Balance's `compare` when it is built.
 // Balance is optional (decision C-1): with none found the answer is `none`, and one that fails is
 // `unavailable` with its reason. Nothing here blocks; the callers decide what a fact owes.
 //

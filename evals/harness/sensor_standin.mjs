@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// A stand-in for Balance's compare, for the harness only (FASE-C, C2 acceptance): Balance is not
+// A stand-in for Balance's compare, for the harness only: Balance is not
 // in the container, and the task `surface-listener` needs a sensor to name the one surface its
 // ticket opens. It speaks the compare's own contract (`<root> <base>` in, `{ deltas }` out) and
 // reads one fact: a Python file outside tests/ that starts a server now and did not at `base`.

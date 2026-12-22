@@ -1,4 +1,4 @@
-// Tests for `"write": "oracle"` on a map entry (FASE-B 3.4): where the maintainer declared, in the
+// Tests for `"write": "oracle"` on a map entry: where the maintainer declared, in the
 // map committed at HEAD, that a path's tests stand in for a typed permission, the guard lets a
 // high-risk write through, the Stop hook measures the declared check in the same turn, and the
 // only stop left is a test that existed at HEAD and changed. node:test, no dependencies; every case

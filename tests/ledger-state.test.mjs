@@ -1,4 +1,4 @@
-// Tests for the ledger's stateful half (PLAN F3.1, F3.2, F3.6, F3.7): contract records written by
+// Tests for the ledger's stateful half: contract records written by
 // the Stop hook, 24 h expiry, phase-aware injection, `/devanity reset|status`, and the stats CLI.
 // node:test, no dependencies; every hook case spawns the script as a child process against a
 // temporary git repository, the way the host runs it.
@@ -67,7 +67,7 @@ const seedContract = (cwd, fields, ts) => {
 };
 const parseSubagent = (stdout) => JSON.parse(stdout).hookSpecificOutput.additionalContext;
 
-describe('contract block (F3.1)', () => {
+describe('contract block', () => {
   test('parser: first block wins, phase upper-cased, fence and spacing tolerated; no id or unknown phase -> null', () => {
     const text = 'Done.\n```\ndevanity-contract:\n   id :  C-9\n\tphase: execute\n  intent: x\n```\ndevanity-contract:\n  id: C-10\n  phase: DONE\n';
     const b = oracle.findContractBlock(text);
@@ -305,7 +305,7 @@ describe('a [DECIDE] block becomes a pending decision a human can answer later',
   });
 });
 
-describe('phase-aware injection (F3.2)', () => {
+describe('phase-aware injection', () => {
   test('no open contract -> no section; expired -> no section', async () => {
     const d = repo();
     let r = await run(INJECT, { input: sessionStart(d), args: ['SessionStart'], cwd: d });
@@ -427,7 +427,7 @@ describe('phase-aware injection (F3.2)', () => {
   });
 });
 
-describe('/devanity reset and status (F3.6)', () => {
+describe('/devanity reset and status', () => {
   test('status reports state, the open change and the pending queue, read-only', async () => {
     const d = repo();
     let r = await run(MODE, { input: prompt(d, '/devanity status'), cwd: d });
@@ -472,7 +472,7 @@ describe('/devanity reset and status (F3.6)', () => {
   });
 });
 
-describe('ledger CLI (F3.7)', () => {
+describe('ledger CLI', () => {
   test('stats --json shape and the counts behind it; text form renders every line', async () => {
     const d = repo();
     seedContract(d, { id: 'C-open' });
@@ -669,7 +669,7 @@ describe('attention ledger (A0.1, A0.2)', () => {
   });
 });
 
-describe('stats over a window (FASE-D: the ledger as a provider)', () => {
+describe('stats over a window (the ledger as a provider)', () => {
   test('an id closed and declared again is a new change: its acts are those since the last closing', () => {
     const d = repo();
     const at = (day, h) => `2026-${day}T${h}:00:00.000Z`;

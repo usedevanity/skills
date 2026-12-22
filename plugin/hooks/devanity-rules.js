@@ -343,7 +343,7 @@ function footprint(rules, globs) {
   return { areas, wide };
 }
 
-// An order of drivers (FASE-B §3.5, `kind: order`): "a > b > c", two or more, each once; null otherwise.
+// An order of drivers (`kind: order`): "a > b > c", two or more, each once; null otherwise.
 function orderDrivers(rule) {
   const d = String(rule).split('>').map((x) => x.trim());
   // a driver is a name of a few words, so prose with a `>` in it ("latency > 2s") is no order
@@ -376,9 +376,9 @@ function invariantText(inv) {
   return inv && typeof inv === 'object' ? `${inv.id}: ${inv.rule}` : String(inv);
 }
 
-// ---- who certifies (FASE-C, C1) -------------------------------------------------------------------
+// ---- who certifies -------------------------------------------------------------------
 // The paths of a change whose proof needs a probe: those the map reads as high-risk, unless a human
-// declared there that the tests stand in (`write: oracle`, FASE-B), where the check is the certifier.
+// declared there that the tests stand in (`write: oracle`), where the check is the certifier.
 function unprobedPaths(rules, paths) {
   return paths.filter((rel) => { const r = ruleFor(rules, rel); return r.tier === 'high-risk' && r.write !== 'oracle'; });
 }

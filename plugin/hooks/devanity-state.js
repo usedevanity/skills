@@ -1,4 +1,4 @@
-// The state that lives in the tree (FASE-C, C4): what was settled, where a session with no memory
+// The state that lives in the tree: what was settled, where a session with no memory
 // and a fresh clone can read it. One file per record under `.devanity/<kind>/`, named by the hash
 // of what the record is about, so two branches that settle different things never touch the same
 // file and the same thing settled twice is one file.

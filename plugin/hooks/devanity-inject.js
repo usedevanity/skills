@@ -135,7 +135,7 @@ function queueContext(cwd) {
   if (areas.length) {
     lines.push(`Permissions asked (${areas.length}): ${areas.slice(0, 5).map((a) => clip(a.area, 60)).join(', ')}${areas.length > 5 ? ', …' : ''}. A human grants one with /devanity allow <glob>.`);
   }
-  // A change an unattended session declared and could not start: its launch line (FASE-B S7).
+  // A change an unattended session declared and could not start: its launch line.
   try { const waiting = require('./devanity-mode').launchLine(require('./devanity-mode').launch(cwd)); if (waiting) lines.push(`Waiting for its launch: ${clip(waiting, LAUNCH_MAX_CHARS)}`); } catch (e) { /* the queue is best effort */ }
   return lines.join('\n');
 }

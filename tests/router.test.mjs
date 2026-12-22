@@ -1,4 +1,4 @@
-// Tests for the one entry (FASE-B B-1, §3.1–3.2, slice 4): `/devanity` alone or with a goal is routed
+// Tests for the one entry: `/devanity` alone or with a goal is routed
 // by `modes/lead.md`; the kernel keeps its craft and three depth rows; the typed surface is intent,
 // views and acts. The validator's contract rule becomes reachability: every verb the hint promises
 // has a file or a route, every mode is reachable (typed, named by the kernel, or named by a mode the

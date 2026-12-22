@@ -442,7 +442,7 @@ function accept(args, cwd, sessionId) {
     out.push(decideAll(m[1], cwd, sessionId));
   }
   const all = ledger.pendingDecisions(cwd).filter((d) => d.provisional === true && !excepted.has(d.id));
-  // A risk is signed one by one (FASE-B 3.3): the batch answers everything else.
+  // A risk is signed one by one: the batch answers everything else.
   const risks = all.filter((d) => d.decide_kind === 'acceptance');
   const provisional = all.filter((d) => d.decide_kind !== 'acceptance');
   for (const d of risks) out.push(`DEVANITY ACCEPT: ${rt.clip(d.id, 40)} is a risk acceptance; a human signs it alone with \`/devanity decide ${rt.clip(d.id, 5000)} <option>\`.`);
@@ -564,7 +564,7 @@ function decide(toks, pathGlob, cwd, sessionId, opts = {}) {
   const change = ledger.openContract(cwd);
   record.contract = record.standing ? null : (change ? change.id : null);   // null, not absent: the ledger merges field by field
   if (!ledger.append(cwd, 'decisions', record, sessionId)) return `DEVANITY ${opts.paths ? 'GO' : 'DECIDE'}: the ledger could not be written; nothing recorded.`;
-  // An answered question is state of the repository (FASE-C, C4): one record in the tree, by axis
+  // An answered question is state of the repository: one record in the tree, by axis
   // and rule, so a fresh clone reads it. A permission and a risk acceptance are not: one authorizes
   // and the other expires, and both stay in the ledger. The record states; it authorizes nothing.
   const answers = known && !record.act && !opts.paths && known.act !== 'grant' && typeof known.question === 'string';
@@ -577,7 +577,7 @@ function decide(toks, pathGlob, cwd, sessionId, opts = {}) {
   if (opts.say) return opts.say();
   const scope = pathGlob || (known && known.path) || null;
   if (rejected) return `DEVANITY DECISION REJECTED: ${id} = ${chosen}, by human. ${scope ? `Guarded edits under ${scope} stay blocked.` : 'It authorizes no edit.'}${known && known.provisional === true ? ' Revert the provisional slice it names.' : ''}`;
-  // A risk acceptance expires and nothing stands in for it (FASE-B 3.3): never a principle of the map.
+  // A risk acceptance expires and nothing stands in for it: never a principle of the map.
   const principle = !known ? '' : known.decide_kind === 'acceptance'
     ? ' A risk acceptance is recorded in the ledger only, never written to the map: it lasts as its rule says, and no later case derives from it.'
     : writePrinciple(cwd, known.path || !pathGlob ? known : { ...known, path: pathGlob }, id, chosen);   // the path this answer names reads as the earlier one would
@@ -586,7 +586,7 @@ function decide(toks, pathGlob, cwd, sessionId, opts = {}) {
   return `DEVANITY DECISION RECORDED: ${id} = ${chosen}, path ${scope}, by human. Guarded edits under that path are allowed ${lasts}.${principle}`;
 }
 
-// ---- the situation (FASE-B 3.1) ---------------------------------------------
+// ---- the situation ---------------------------------------------
 //
 // What the router reads, computed here so the model collects nothing: what is owed (with the line to
 // type), the open change and its phase, work not reviewed, the map. `next:` names the first rung of
@@ -643,7 +643,7 @@ function owedNow(cwd) {
   }
   if (questions.length > 5) owedLines.push(`- owed: … ${questions.length - 5} more (\`/devanity pending\`)`);
   // Every answer a human owes, in one message: `decide` takes several, comma-separated. A risk
-  // acceptance stays out: it is signed alone (FASE-B 3.3).
+  // acceptance stays out: it is signed alone.
   // An id is never clipped here (the line must answer it); one with no label to offer is named beside
   // the line, never put in it as a placeholder a human could type as an answer.
   const answerable = questions.filter((q) => q.decide_kind !== 'acceptance');
@@ -662,7 +662,7 @@ function owedNow(cwd) {
   if (waiting) owedLines.push(`- launch: ${waiting}`);
   return { questions, areas, owedLines, l, waiting, oneLine, declared };
 }
-// The sensor's line (FASE-C, C2): what the working tree opens since the upstream, read from Balance
+// The sensor's line: what the working tree opens since the upstream, read from Balance
 // when its compare is built. Stated, never blocking: the Stop oracle is where it is owed. Its time
 // is a part of this hook's own deadline, never all of it.
 const SENSOR_TIMEOUT_MS = 2000;
@@ -694,7 +694,7 @@ function situation(cwd, goal) {
   if (c) lines.push(`- open change: ${rt.clip(c.id, 40)} in ${rt.clip(c.phase, 20)}${c.intent ? ` (${rt.clip(c.intent, 100)})` : ''}`);
   const dirty = dirtyFiles(root);
   if (dirty) lines.push(`- unreviewed: ${dirty} changed file(s) in the working tree`);
-  // git did not answer: the router is told, and collects that part itself (FASE-B §11).
+  // git did not answer: the router is told, and collects that part itself.
   const unknown = dirty === null;
   if (unknown) {
     lines.push('- unreviewed: state unavailable (git did not answer); collect `git status` yourself');
@@ -703,7 +703,7 @@ function situation(cwd, goal) {
   const ahead = aheadUnproven(root);
   if (ahead) lines.push(`- unreviewed: ${ahead.n} commit(s) ahead of ${rt.clip(ahead.upstream, 60)} with no proof`);
   lines.push(sensorLine(cwd, root, loaded.present && !loaded.errors.length ? loaded.rules : null));
-  // What the tree holds as settled (FASE-C, C4): read from `.devanity/`, so a clone with no ledger
+  // What the tree holds as settled: read from `.devanity/`, so a clone with no ledger
   // knows it. A goal that names a closed finding's Key is told so, with the commit that brought it.
   const closed = state.read(root, 'closed');
   const answered = state.read(root, 'decided');

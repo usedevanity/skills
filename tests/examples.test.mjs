@@ -1,4 +1,4 @@
-// Tests for slice 5 (FASE-B §3.5–3.6, B-6, B-7): the examples the model copies carry the grammar.
+// The examples the model copies carry the grammar.
 // A root decision states its options as cases (each names another concrete case it decides) and a
 // rule that removes future questions (never one that restates the guard or creates a future human
 // act); a full finding reads as sentences, ending with what happens if it is skipped, and keeps its

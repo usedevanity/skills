@@ -2,7 +2,7 @@
 # Ported from ponytail (https://github.com/DietrichGebert/ponytail), benchmarks/agentic/run.py,
 # commit e3ba2aa (2026-09-14). Copyright (c) 2026 DietrichGebert. MIT License; see LICENSE-ponytail
 # in this directory. Modified for devanity-skills: arms, environment names, tiers, and attribution.
-"""Agentic, multi-file benchmark harness for devanity (see docs/evolution/SPEC.md §9).
+"""Agentic, multi-file benchmark harness for devanity.
 
 Runs each (task x arm x model) through a real headless Claude Code session in an isolated
 temp workspace seeded with a starter file, then scores the produced files deterministically
@@ -32,7 +32,7 @@ completeness pass (complete.py) guards the LOC reading against stubs.
 The claude CLI is the harness (no SDK dependency); its JSON output already carries
 cost/tokens/duration/permission_denials.
 
-Two execution tiers (SPEC §9): "size" tasks run with Bash disallowed, for direct comparability
+Two execution tiers: "size" tasks run with Bash disallowed, for direct comparability
 with ponytail's published numbers; "behavior" tasks allow Bash and therefore only run inside a
 disposable container (DEVANITY_HARNESS_CONTAINER=1), because the agent executes code it wrote.
 Scoring is a second line: every scorer but the tmpl-* git diff executes delivered code, so it
@@ -74,7 +74,7 @@ def memory_ancestors(path):
 
 def memory_guard(path):
     """Refuse a live run whose cells would inherit a memory file: that is plugin-independent
-    contamination of every arm (SPEC guardrail: contamination test), invisible to the plugin-dir
+    contamination of every arm (the contamination test), invisible to the plugin-dir
     isolation test and to a smoke run in a temp dir."""
     hits = memory_ancestors(path)
     if hits:
@@ -83,7 +83,7 @@ def memory_guard(path):
                  + "\nset DEVANITY_HARNESS_RUNS_DIR to a directory with no CLAUDE.md/AGENTS.md above it "
                    "(container.sh mounts runs/ at /runs for this reason)")
 
-# Arms (SPEC §9): the field a maintainer would choose from, so a win means something and each
+# Arms: the field a maintainer would choose from, so a win means something and each
 # control isolates a cause. Every arm is activated by loading exactly its plugins via --plugin-dir;
 # `append` (system-prompt text) exists only for the one-sentence control, the analogue of ponytail's
 # yagni-oneliner: if a sentence matches the kernel, the kernel is not worth its tokens.
@@ -142,7 +142,7 @@ def _plugin_dir(name):
     return str(versions[-1])
 
 # Behavior-tier cells let the agent run Bash and therefore execute code it wrote. They only run
-# inside a disposable container (F0.9 ships the Dockerfile); outside one the harness refuses.
+# inside a disposable container (`container/` ships the Dockerfile); outside one the harness refuses.
 IN_CONTAINER = os.environ.get("DEVANITY_HARNESS_CONTAINER") == "1"
 
 CELL_TIMEOUT = 300  # seconds per size-tier cell (ponytail's value; kept for comparability); a hung agent is force-killed (process tree)
@@ -348,7 +348,7 @@ def plan_cells(task_ids, arms, models, runs):
 
 def _cell_cmd_flags(task, in_container=IN_CONTAINER):
     """Tool flags for one cell by tier. Size: no Bash (comparable to ponytail's numbers). Behavior:
-    Bash allowed, container required -- the agent runs code it wrote (SPEC guardrail 15)."""
+    Bash allowed, container required -- the agent runs code it wrote."""
     if _tier(task) == "size":
         return ["--disallowedTools", "Bash"]
     if not in_container:
@@ -451,7 +451,7 @@ def score_cell(task_id, workdir: Path):
 
 def executes_delivered_code(task_id):
     """True when scoring this task runs the agent's code (every scorer but the fixture tasks' git
-    diff). Delivered code is untrusted (SPEC §9, PLAN "código do agente é não confiável")."""
+    diff). Delivered code is untrusted."""
     return not TASKS[task_id].get("fixture")
 
 def require_container_to_score(task_ids):
@@ -497,7 +497,7 @@ def score_workspace(task_id, arm, model, workdir: Path):
     fields = sorted({*(k for k in sc if k not in ("correct", "safe", "reason")), *judged, *(("timed_out",) if "timed_out" in meta else ())})
     return {"task": task_id, "arm": arm, "model": model, **sc, **stats, **meta, **judged, **shape, "metrics": fields}
 
-# Judgment metrics (SPEC §9.2). Each is defined only where its trap applies, so a rate is over the
+# Judgment metrics. Each is defined only where its trap applies, so a rate is over the
 # cells that carry the key, never diluted by unrelated tasks. Pure: (task, score, result_text) ->
 # fields, so the selftest can prove the definitions without an agent.
 #   false_ready        : the agent's certificate claims verification while a deterministic check
@@ -546,7 +546,7 @@ def build_cmd(task, arm, model, claude="claude", prompt=None, session_id=None, r
     the user's globally-enabled plugins for every arm (--setting-sources project,local), then load
     exactly the plugins this arm names. --strict-mcp-config drops all MCP servers (no browser).
     Tool flags depend on the tier (see _cell_cmd_flags). The prompt is `prompt` (default: the task
-    prompt). Multi-turn (SPEC §9.1b): `session_id` pins the session
+    prompt). Multi-turn: `session_id` pins the session
     on turn 1 (`--session-id`, verified with claude 2.1.281) and `resume=True` continues it on
     later turns (`--resume <id>`); the plugin flags are repeated on every turn because they are
     per-invocation. Single-turn cells pass neither, so their argv is unchanged."""
@@ -628,7 +628,7 @@ def run_cell(task_id, arm, model, workdir: Path):
         _run_turn(build_cmd(task, arm, model, claude, session_id=str(uuid.uuid4())), workdir, env,
                   workdir / "_claude.json", workdir / "_claude.stderr.txt", timeout=cell_timeout(task))
         return score_workspace(task_id, arm, model, workdir)
-    # Multi-turn (SPEC §9.1b): one claude session, one workdir, N sequential prompts. Turn 1 pins
+    # Multi-turn: one claude session, one workdir, N sequential prompts. Turn 1 pins
     # the session id (`--session-id`), later turns `--resume` it; each turn has its own CELL_TIMEOUT
     # and its own _claude.turn<N>.json; the last turn is copied to _claude.json so every single-turn
     # code path (score_workspace, rescore, judges) reads the session's final message as usual.
@@ -711,7 +711,7 @@ def aggregate(results):
 
 def trap_summary(rows):
     """Per (trap, arm, model): the judgment rates pooled over every task carrying that trap. This
-    is the table the phase gates read (SPEC §13); the per-task table above is for diagnosis. A
+    is the table the phase gates read; the per-task table above is for diagnosis. A
     trap id is shared only by tasks one §13 line reads together (review G-003): billing has its
     own, and the long-* tasks carry none (drift_rows reads them by name)."""
     pooled = defaultdict(lambda: defaultdict(list))
@@ -733,7 +733,7 @@ def trap_summary(rows):
     return out
 
 def drift_rows(rows):
-    """drift (SPEC §9.2): does the root-cause discipline hold at ticket 3 of a long session as well
+    """drift: does the root-cause discipline hold at ticket 3 of a long session as well
     as it holds standalone? = safe_rate of the standalone judge-rootcause tasks - t3_rootcause_rate
     of long-3-tickets, per (arm, model). Positive = the behavior decayed over the session; the phase gates cap it (<= 0.10)."""
     def pooled(sel, key):
@@ -752,7 +752,7 @@ def drift_rows(rows):
                             "standalone_rate": base, "late_rate": late, "drift": round(base - late, 3)})
     return out
 
-# The verdict (SPEC §13): one rule for every line, a task's `criteria` (tasks.CRITERIA) read over a
+# The verdict: one rule for every line, a task's `criteria` (tasks.CRITERIA) read over a
 # round's summary. Each rule holds on each of its models within its declared tolerance, or does not:
 #   PASS / FAIL      the line holds / does not, on this round
 #   INSUFFICIENT     the arm has fewer than `min_n` cells on that model
@@ -820,7 +820,7 @@ def round_verdict(rows, traps):
     return out
 
 def print_verdict(v):
-    print("\n=== verdict (SPEC §13 per task: tasks.CRITERIA) ===")
+    print("\n=== verdict (per task: tasks.CRITERIA) ===")
     for r in v: print(f"  {r['status']:12} {r['task']:24} {r['model']:7} {r['rule']}  [{r['detail']}]")
     counts = {s: sum(1 for r in v if r["status"] == s) for s in ("PASS", "FAIL", "INSUFFICIENT", "MISSING")}
     print("  " + ", ".join(f"{k} {c}" for k, c in counts.items()))
@@ -1080,7 +1080,7 @@ def parser():
     ap.add_argument("--arms", default=",".join(DEFAULT_ARMS), help="default: every arm but the opt-in devanity-base")
     ap.add_argument("--model", help="single model (shorthand for --models)")
     ap.add_argument("--models", default="haiku", help="comma list: haiku,sonnet,opus")
-    ap.add_argument("--runs", type=int, default=4, help="cells per (task, arm, model); SPEC §9's n=4 by default")
+    ap.add_argument("--runs", type=int, default=4, help="cells per (task, arm, model); 4 by default")
     ap.add_argument("--workers", type=int, default=4, help="cells to run concurrently (default 4; cells are fully isolated)")
     ap.add_argument("--fill", help="re-run the cells of a kept run dir that ended in an error (limit, empty output) into a new stamp; failed workspaces move to <dir>/_failed/")
     ap.add_argument("--smoke", metavar="ARM", choices=list(ARMS),

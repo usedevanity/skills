@@ -1,4 +1,4 @@
-// Phase C, slice C2 (docs/evolution/FASE-C.md): the sensor picks the rung. When Balance's `compare`
+// The sensor picks the rung. When Balance's `compare`
 // is built, the surface a change opens (a new dependency, listener, entry point or unbounded directory) is read from it: the Stop oracle makes the
 // change owe a probe, the situation names it, and with no sensor, or a broken one, nothing changes
 // and nothing stops. node:test, no dependencies; the compare is a stand-in script.

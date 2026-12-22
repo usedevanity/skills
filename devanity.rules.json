@@ -189,7 +189,7 @@
     },
     "docs/**": {
       "tier": "trivial",
-      "purpose": "the hooks reference, and the maintainer's SPEC and PLAN (Portuguese)"
+      "purpose": "the hooks reference"
     },
     "README.md": {
       "tier": "trivial"

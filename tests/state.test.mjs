@@ -1,4 +1,4 @@
-// Phase C, slice C4 (docs/evolution/FASE-C.md): the state lives in the tree. A finding a measured
+// The state lives in the tree. A finding a measured
 // proof closed and a question a human answered each leave one file under `.devanity/`, written by a
 // hook and by nothing else, so a session with no memory in a fresh clone reads what was settled.
 // The records state; they never authorize. node:test, no dependencies.

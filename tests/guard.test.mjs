@@ -191,7 +191,7 @@ describe('guard: the next step names what can actually raise the authority', () 
   });
 });
 
-describe('guard: honest-error holes closed (SPEC §0.5)', () => {
+describe('guard: honest-error holes closed', () => {
   test('a human "no" in any common spelling is recorded as a rejection and authorizes nothing', async () => {
     for (const answer of ['no', 'reject', 'não', 'deny', 'nope', 'rejeitar', 'Rejeito.', 'negado', 'No!', 'no way', 'decline', 'nope!!']) {
       const d = repo();

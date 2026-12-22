@@ -501,7 +501,7 @@ function scopeMessage(tool, rel, ceiling, via, launch) {
   ].join('\n');
 }
 
-// `"write": "oracle"` (FASE-B 3.4): the maintainer declared, by PR, that this path's check over the
+// `"write": "oracle"`: the maintainer declared, by PR, that this path's check over the
 // tests at the session's start stands in for a typed permission. Only the map committed there says so (a tool
 // cannot write the map, and a session cannot review itself), the working tree's map must agree (a
 // human revoking it locally is heard at once), and it holds only while every test that existed at
@@ -850,7 +850,7 @@ function evaluate(payload, env, opts = {}) {
     // The approved scope of the change (`/devanity go`) lifts the two blocks below, the ceiling and
     // the high-risk path; a role's boundary and a held area above still take a permission typed for the path.
     if (human) return;
-    // Who answers "may I write here?" (FASE-B 3.3): the oracle in the map first, then the approved
+    // Who answers "may I write here?": the oracle in the map first, then the approved
     // scope, then a typed permission.
     const rule = ruleWithProtected(loaded, rel);
     const byOracle = rule.tier === 'high-risk' ? oracleGrant(root, rule, rel, memo, payload.session_id ? String(payload.session_id) : null) : null;

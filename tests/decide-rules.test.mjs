@@ -129,7 +129,7 @@ describe('an answer is a rule: it is written into the map as a principle of its 
   });
 });
 
-// FASE-C, C4 (T6): the axis is resolved against the keys of the map when the block is rendered, so a
+// The axis is resolved against the keys of the map when the block is rendered, so a
 // rule never stays out of the map because the area was named by a nickname.
 describe('the axis of a [DECIDE] is resolved against the map when it is rendered', () => {
   const rulesMod = require(join(hooksDir, 'devanity-rules.js'));
@@ -459,7 +459,7 @@ describe('/devanity allow is authority, apart from any choice', () => {
   });
 });
 
-describe('kind: order — the order of drivers is a principle; a trade answered as `a > b` extends it (FASE-B §3.5, slice 7)', () => {
+describe('kind: order — the order of drivers is a principle; a trade answered as `a > b` extends it', () => {
   const rulesMod = require(join(hooksDir, 'devanity-rules.js'));
   const withOrder = (rule) => ({ version: 1, paths: { 'billing/**': { tier: 'high-risk', invariants: [{ id: 'P-001', kind: 'order', rule, declared: true }] } } });
   const trade = (id, rule, axis = `billing/** × ${id}`) => decideBlock('blocking', id, `Which driver wins in ${id}?`, { rule, axis, options: 'a → x; also decides y · b → z; also decides w', recommendation: 'a, p=0.7' }).replace('[rule]', '[trade]');

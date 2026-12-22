@@ -1,4 +1,4 @@
-// Tests for plugin/scripts/devanity-rules-ci.mjs (the reference CI job, F2.8). node:test, no dependencies.
+// Tests for plugin/scripts/devanity-rules-ci.mjs (the reference CI job). node:test, no dependencies.
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';

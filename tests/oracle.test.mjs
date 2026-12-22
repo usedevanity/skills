@@ -1,5 +1,5 @@
-// Tests for hooks/devanity-oracle.js (the Stop proof oracle, F2.4) and the repository-rules
-// context of hooks/devanity-inject.js (F2.5). node:test, no dependencies. Every oracle case spawns
+// Tests for hooks/devanity-oracle.js (the Stop proof oracle) and the repository-rules
+// context of hooks/devanity-inject.js. node:test, no dependencies. Every oracle case spawns
 // the hook as a real child process against a temporary git repository, the way the host runs it.
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -55,7 +55,7 @@ const readLedger = (cwd, kind) => (existsSync(join(cwd, '.git', 'devanity', `${k
 // The injected line that names a glob (empty when none does): assert what it carries, not its punctuation.
 const lineOf = (text, glob) => text.split('\n').find((l) => l.includes(`\`${glob}\``)) ?? '';
 const claimVerified = (check, extra = {}) => 'Done.\n\n```\n' + proofBlock({ ...(check ? { check } : {}), failed_before: 'yes', passed_after: 'yes', ...extra, status: 'VERIFIED', pending: 0 }) + '\n```\n';
-// A claim on a high-risk path carries the probes somebody ran (FASE-C, C1).
+// A claim on a high-risk path carries the probes somebody ran.
 const PROBED = { probes: '1/1' };
 const TEST_FILE = "const t=require('node:test');const a=require('node:assert');t('add',()=>a.equal(require('./mod.js')(1,2),3));\n";
 
@@ -206,7 +206,7 @@ describe('oracle: parsing', () => {
   });
 });
 
-describe('oracle: verifier sovereignty (SPEC §0.5)', () => {
+describe('oracle: verifier sovereignty', () => {
   // The oracle runs only the check the repository declares, as committed at HEAD. The check the agent
   // writes in its own proof block is recorded and never executed.
   const declare = (d, check) => { writeFileSync(join(d, 'devanity.rules.json'), JSON.stringify({ version: 1, paths: { 'mod.js': { tier: 'normal', check } } })); };
@@ -415,7 +415,7 @@ describe('oracle: measurement', () => {
   });
 });
 
-describe('inject: repository rules context (F2.5)', () => {
+describe('inject: repository rules context', () => {
   const sessionStart = (cwd) => JSON.stringify({ hook_event_name: 'SessionStart', source: 'startup', cwd });
   const HEADING = '## Repository rules (devanity.rules.json)';
 
@@ -449,7 +449,7 @@ describe('inject: repository rules context (F2.5)', () => {
     assert.ok(!r.stdout.includes('Repository rules'), 'the verifier never receives rules context');
   });
 
-  test('the map: every path with something to say is injected with it, high-risk first, then core (SPEC §0.4)', async () => {
+  test('the map: every path with something to say is injected with it, high-risk first, then core', async () => {
     const d = fresh();
     writeFileSync(join(d, 'devanity.rules.json'), JSON.stringify({ version: 1, paths: {
       'src/ui/**': { tier: 'normal', purpose: 'React views; no data access here' },

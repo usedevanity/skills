@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Entrypoint of the devanity harness container (F0.9). Runs as the non-root user `bench`.
+# Entrypoint of the devanity harness container. Runs as the non-root user `bench`.
 # Prepares the two things a read-only /harness mount and a credential hand-off need, then execs
 # the command it was given (default from the Dockerfile CMD: python3 run.py --selftest).
 set -euo pipefail

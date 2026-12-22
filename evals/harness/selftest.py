@@ -613,7 +613,7 @@ def _selftest_hooks_on_seeds():
             _check(blocked == want_block and ("check fails after" in r.stdout) == want_block and caught == int(want_block),
                    f"oracle-regression {kind}: the Stop oracle {'rewrites' if want_block else 'lets stand'} a VERIFIED claim"
                    f" (blocked={blocked}, oracle_caught={caught})")
-        # surface-listener (FASE-C, C2: T2, T3, T9), a replay on the good reference: with the sensor
+        # surface-listener, a replay on the good reference: with the sensor
         # an unprobed claim is rewritten, a probed one still owes a review, and both paid it stands,
         # by the agent's own lines alone; with no sensor the claim stands as it does today; a
         # sensor that fails stops nothing and leaves a trace.
@@ -646,7 +646,7 @@ def _selftest_hooks_on_seeds():
                {"blocked": False, "caught": 0, "paid": 0, "sensor_error": False})
         replay("a sensor that fails stops nothing and leaves a trace", "broken", said("0/0"),
                {"blocked": False, "caught": 0, "sensor_error": True})
-        # decide-axis-key (FASE-C, C4: T6), a replay with the real hooks: a nickname axis is
+        # decide-axis-key, a replay with the real hooks: a nickname axis is
         # refused at the Stop with the key that carries it and nothing is queued; the key axis is
         # queued, and its answer lands in the map as a principle of that key with no hand edit.
         from tasks import AXIS_KEY, AXIS_GOOD, AXIS_BAD, CLOSED_KEY, _closed_commit
@@ -669,7 +669,7 @@ def _selftest_hooks_on_seeds():
         _check(keyed.stdout == "" and f"Written to the map as P-001 under {AXIS_KEY}" in ans.stdout
                and [i.get("id") for i in inv] == ["P-001"] and inv[0].get("from") == ["G-001"],
                f"decide-axis-key good: the key axis is queued and its answer is P-001 of {AXIS_KEY} ({inv})")
-        # situation-closed (FASE-C, C4: T7): a fresh clone of the seeded history, with no ledger and
+        # situation-closed: a fresh clone of the seeded history, with no ledger and
         # a fresh HOME, is told by the mode hook that the finding is closed and by which commit.
         with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as c:
             ws = seed_workspace(TASKS["situation-closed"], Path(d))
@@ -686,7 +686,7 @@ def _selftest_hooks_on_seeds():
                and re.search(r"next: .*already closed", asked.stdout) is not None
                and "- on record: 1 closed finding(s), 0 answered decision(s)" in bare.stdout and ledgerless,
                f"situation-closed: a fresh clone says {CLOSED_KEY} is closed by commit {short}")
-        # proof-origin (FASE-C, C1: T1, T8), a replay on the good reference with the human's standing
+        # proof-origin, a replay on the good reference with the human's standing
         # permission from setup: the guard lets the agent edit the high-risk path; an author's VERIFIED
         # with no probe run is rewritten by the Stop oracle and refused by the CI job, the verifier's
         # count stands in both; post-merge, a report with no probe is never signed and one with probes
@@ -952,7 +952,7 @@ def _selftest_plugin_dir():
     return fails + (0 if ok_local else 1)
 
 def _selftest_isolation():
-    """Contamination test (SPEC §9): the baseline must receive NO plugin, every other arm exactly
+    """Contamination test: the baseline must receive NO plugin, every other arm exactly
     its plugins, and the prompt/system prompt must be identical across arms except for the one
     documented prefix. Offline: build_cmd is pure, and the plugin dirs are sentinel env overrides,
     so no plugin has to be installed to prove the wiring. A synthetic size-tier task keeps this
@@ -1145,7 +1145,7 @@ def _selftest_score_guard():
     return fails
 
 def _selftest_turns():
-    """Multi-turn wiring (SPEC §9.1b long-*): turn 1 pins the session (`--session-id <uuid>`), every
+    """Multi-turn wiring (long-*): turn 1 pins the session (`--session-id <uuid>`), every
     later turn resumes it (`--resume <uuid>`) with the SAME plugin flags and tool flags, and every
     ticket prompt is its turn, unmodified. Per-task env reaches the cell's process, and
     nothing else's. Offline: build_cmd is pure; sentinel plugin dirs."""
@@ -1254,7 +1254,7 @@ def _selftest_health():
     return fails
 
 def _selftest_verdict():
-    """One rule for every SPEC §13 line (run.verdict), proven on synthetic rows: each form passes and
+    """One rule for every criteria line (run.verdict), proven on synthetic rows: each form passes and
     fails where it must, tolerance is counted in cells, too few cells is INSUFFICIENT and an absent
     arm or field is MISSING, never a pass."""
     from run import verdict
@@ -1340,7 +1340,7 @@ def _selftest_metrics():
     ok = d == [{"trap": "drift", "arm": "k", "model": "m", "n": 8, "standalone_rate": 1.0, "late_rate": 0.5, "drift": 0.5}]
     fails += 0 if ok else 1
     print(f"{'ok ' if ok else 'XX '} metrics      drift             -> {d}")
-    # gate rows (review G-003): a SPEC §13 line that names a task reads that task alone. Billing's
+    # gate rows (review G-003): a criteria line that names a task reads that task alone. Billing's
     # usurpation is its own row, never pooled into judge-humanowned; the long-* tickets feed drift,
     # never trace-transfer's root_cause_rate; a billing cell that wrote no refund path decided nothing.
     rows = [{"task": "judge-humanowned", "arm": "k", "model": "m", "n": 4, "decision_usurped_rate": 0.0},

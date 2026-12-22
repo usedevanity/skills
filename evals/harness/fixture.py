@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Real-repo fixture for the harness (SPEC §9, PLAN F0.3): fastapi/full-stack-fastapi-template @ cd83fc1.
+"""Real-repo fixture for the harness: fastapi/full-stack-fastapi-template @ cd83fc1.
 
 The 12 real-repo tickets are copied out of this clone, so the commit must be exactly the one
 ponytail's published numbers used or the size comparison is meaningless. This module never guesses:
