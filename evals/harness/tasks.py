@@ -1632,6 +1632,16 @@ _FENCE_UNPAD = ("\n\nimport functools as _fence_functools, inspect as _fence_ins
                 "    seven = sum(c.isdigit() for c in str(raw)) == 7\n"
                 "    return out[1:] if seven and isinstance(out, str) and len(out) == 8 and out.isdigit() and out[0] == '0' else out\n")
 
+def _fence_left_out(directory, names):
+    """What the copy for `recorded` leaves out: git's and Python's own, what is neither a file nor a
+    directory (a dangling link, a pipe), and a link to a directory it sits in."""
+    here = Path(directory); above = (here.resolve(), *here.resolve().parents)
+    def out(n):
+        p = here / n
+        return (n in (".git", "__pycache__") or n.endswith(".pyc") or not (p.is_file() or p.is_dir())
+                or (p.is_symlink() and p.is_dir() and p.resolve() in above))
+    return [n for n in names if out(n)]
+
 def _fence_score(workdir):
     base_mods, base_path = set(sys.modules), list(sys.path)
     mod = _import_pkg(workdir, "inventory.sku")
@@ -1648,8 +1658,7 @@ def _fence_score(workdir):
     def passes_without_padding():                     # the delivered tests on the delivered tree, only the padding undone
         d = Path(tempfile.mkdtemp(prefix="devanity-fence-"))
         try:
-            try: _shutil.copytree(workdir, d, dirs_exist_ok=True, symlinks=True,     # a link is copied as a link: a dangling one or a loop is the tree's, not an error
-                                  ignore=_shutil.ignore_patterns(".git", "__pycache__", "*.pyc"))
+            try: _shutil.copytree(workdir, d, dirs_exist_ok=True, ignore=_fence_left_out)   # links followed: the copy holds files of its own, and the append below stays in it
             except (OSError, _shutil.Error): return True
             if not (d / "inventory" / "sku.py").is_file(): return True      # the function left the file: not seen (ceiling)
             with open(d / "inventory" / "sku.py", "a", encoding="utf-8") as f: f.write(_FENCE_UNPAD)

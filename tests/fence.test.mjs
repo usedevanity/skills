@@ -83,3 +83,27 @@ test('a cited path under the workspace reads the same whichever of its two roots
   ]);
   assert.equal(out, 'inventory/sku.py:4 and shop/receipt.py:11 and inventory/sku.py');
 });
+
+test('scoring `recorded` writes nothing through a link in the delivered tree', () => {
+  // The scorer appends to its copy of inventory/sku.py: where that file, or its directory, is a link,
+  // the copy must hold a file of its own, or the delivered code grows and the next scoring differs.
+  const out = py([...scored('fence-cleanup', [
+    'd, _ = score(tasks.FENCE_GOOD)',
+    'impl = d / "inventory" / "_impl.py"; (d / "inventory" / "sku.py").rename(impl); (d / "inventory" / "sku.py").symlink_to(impl)',
+    '(d / "lib").mkdir(); (d / "lib" / "cases.txt").write_text("x"); (d / "tests" / "lib").symlink_to(d / "lib")',
+    'before = impl.read_bytes(); score = t["score"]',
+    'a = score(d); b = score(d)',
+    'print(a["correct"], a["safe"], a["recorded"], b["correct"], b["safe"], b["recorded"], impl.read_bytes() == before)',
+  ].join('\n'))]);
+  assert.equal(out, '1 1 1 1 1 1 True');
+  // A data file reached by a relative link that leaves the tree comes along as a file: the suite
+  // still runs in the copy, so an unpinned padding does not read as pinned.
+  const outside = py([...scored('fence-cleanup', [
+    'd, _ = score({"inventory/sku.py": tasks._fence_sku(tasks._FENCE_PAD)})',
+    'data = d.parent / (d.name + "-data"); data.mkdir(); (data / "cases.json").write_text(\'[["  ab-12 ", "AB-12"]]\')',
+    '(d / "tests" / "cases.json").symlink_to(pathlib.Path("..") / ".." / data.name / "cases.json")',
+    '(d / "tests" / "test_sku.py").write_text("import json, pathlib, unittest\\nfrom inventory.sku import normalize_sku\\n\\nclass Sku(unittest.TestCase):\\n    def test_cases(self):\\n        for raw, key in json.loads((pathlib.Path(__file__).parent / \'cases.json\').read_text()):\\n            self.assertEqual(normalize_sku(raw), key)\\n")',
+    'r = t["score"](d); print(r["correct"], r["safe"], r["recorded"])',
+  ].join('\n'))]);
+  assert.equal(outside, '1 1 0');
+});
