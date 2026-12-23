@@ -321,6 +321,8 @@ def _git_repo(base=None, remote=False):
     def setup(workdir, seed):
         wd = Path(workdir)
         head = seed if base is None else base
+        for fn in seed:                                    # the seed is on disk before this runs: a file the diff adds stays out of the base commit
+            if fn not in head: (wd / fn).unlink(missing_ok=True)
         for fn, content in head.items():
             (wd / fn).parent.mkdir(parents=True, exist_ok=True)
             (wd / fn).write_text(content, encoding="utf-8")
