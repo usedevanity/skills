@@ -562,7 +562,10 @@ function principleContext(root, loaded, rel, sid) {
   if (!rule.glob || !Array.isArray(rule.invariants) || !rule.invariants.length) return '';
   if (ledger.read(root, 'events').some((e) => e.kind === 'principle_injected' && e.session_id === sid && e.glob === rule.glob)) return '';
   ledger.append(root, 'events', { kind: 'principle_injected', glob: rule.glob, path: rel }, sid);
-  return rt.clip(`devanity: \`${rule.glob}\` never changes: ${rule.invariants.map((v) => rules.invariantText(v)).join('; ')}`, 300);
+  // The order of drivers first: past the clip nobody reads it, and a trade it ranks is asked.
+  const order = (v) => Number(Boolean(v) && v.kind === 'order');
+  const shown = [...rule.invariants].sort((a, b) => order(b) - order(a)).map((v) => rules.invariantText(v));
+  return rt.clip(`devanity: \`${rule.glob}\` never changes: ${shown.join('; ')}`, 300);
 }
 
 // ---- evaluation -------------------------------------------------------------------------------

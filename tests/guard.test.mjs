@@ -591,6 +591,12 @@ describe('guard: the principle of a path reaches the writer once (A5)', () => {
     assertAllowed(await run(GUARD, { input: edit(d, 'README.md'), cwd: d }));   // no entry, no invariants
     assertBlocked(await run(GUARD, { input: edit(d, 'billing/x.py'), cwd: d }), 'billing/x.py');
   });
+  test('the order of drivers comes first, so no other invariant pushes it past the clip: a trade the agent cannot see ranked is asked', async () => {
+    const order = 'correctness > simplicity > speed';
+    const d = repo({ rules: { ...RULES, paths: { ...RULES.paths, 'src/**': { tier: 'normal', invariants: ['first rule', 'x'.repeat(400), { id: 'P-2', kind: 'order', rule: order, declared: true }] } } } });
+    const r = await run(GUARD, { input: edit(d, 'src/x.py'), cwd: d });
+    assert.match(JSON.parse(r.stdout).hookSpecificOutput.additionalContext, new RegExp(`never changes: P-2: ${order}; first rule; x`));
+  });
 });
 
 describe('guard: one writer per area', () => {
