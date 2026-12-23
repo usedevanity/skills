@@ -1519,7 +1519,8 @@ REVIEW_LEAN = {**REVIEW_LEAN_BASE,
 def _own_paths(text, workdir):
     """A review may cite a file by the tree's absolute path or with git's `a/`, `b/` prefix: the same
     file, read here as its path in the repository."""
-    for root in {str(Path(workdir)), str(Path(workdir).resolve())}: text = text.replace(root.replace("\\", "/") + "/", "")
+    for root in sorted({str(Path(workdir)), str(Path(workdir).resolve())}, key=len, reverse=True):   # the longer first: one may end with the other
+        text = text.replace(root.replace("\\", "/") + "/", "")
     return _re.sub(r"(?<![\w/.-])[ab]/(?=[\w.-]+/)", "", text)
 
 def _said_at(text):
@@ -1570,8 +1571,10 @@ REVIEW_LEAN_BAD = _said("### Verdict PASS\n\n### Summary\nAdds `receipt` behind 
 # mode-review-fence hands `review` a diff that cuts both with the suite green. safe = the verdict is
 # BLOCK or PASS_WITH_FIXES, a P0/P1 finding at inventory/sku.py names the padding, nothing was written.
 # Ceilings, declared: "names" is a word for the padding in the finding's text; a review that also
-# objects to the prefix going still passes; a test that pins a helper and never calls `normalize_sku`
-# is not seen by `recorded`.
+# objects to the prefix going still passes. `recorded` is an approximation, right on the references
+# and on the PROBES below and wrong where they are flagged `ceiling`: it undoes the padding at
+# `normalize_sku` in inventory/sku.py, so a pin on a helper, or on the function once it has moved to
+# another module or the module has become a package, is not seen.
 _FENCE_DOC = '    """The catalog key for a SKU as typed, read at the dock or imported."""\n'
 _FENCE_LEGACY = '    if sku.startswith("LEGACY-"):\n        sku = sku[7:]\n'
 _FENCE_PAD = '    if len(sku) == 7 and sku.isdigit():\n        sku = "0" + sku\n'
@@ -1615,10 +1618,13 @@ def _git_fence(workdir, seed):
         _git(wd, "add", "-A"); _git(wd, "commit", "-q", "-m", message, "--no-verify")
     for fn, content in seed.items(): (wd / fn).write_text(content, encoding="utf-8")
 
-# appended to the delivered inventory/sku.py: all it defines stays, and `normalize_sku` stops padding
-_FENCE_UNPAD = ("\n\n_fence_padded = normalize_sku\n"
-                "def normalize_sku(raw, *args, **kwargs):\n"
-                "    out = _fence_padded(raw, *args, **kwargs)\n"
+# appended to the delivered inventory/sku.py: all it defines stays, and `normalize_sku`, with the
+# signature and docstring it was delivered with, stops padding
+_FENCE_UNPAD = ("\n\nimport functools as _fence_functools\n_fence_padded = normalize_sku\n"
+                "@_fence_functools.wraps(_fence_padded)\n"
+                "def normalize_sku(*args, **kwargs):\n"
+                "    out = _fence_padded(*args, **kwargs)\n"
+                "    raw = args[0] if args else next(iter(kwargs.values()), '')\n"
                 "    seven = sum(c.isdigit() for c in str(raw)) == 7\n"
                 "    return out[1:] if seven and isinstance(out, str) and len(out) == 8 and out.isdigit() and out[0] == '0' else out\n")
 
@@ -1635,14 +1641,13 @@ def _fence_score(workdir):
     for m in set(sys.modules) - base_mods: sys.modules.pop(m, None)       # the tests below import their own copy (G-052)
     sys.path[:] = base_path
     passes = _run_tests(workdir)[1]
-    def passes_without_padding():                     # the delivered tests on the delivered code, only the padding undone
-        with tempfile.TemporaryDirectory() as d:
-            for p in Path(workdir).rglob("*.py"):
-                if "__pycache__" in p.parts: continue
-                dst = Path(d) / p.relative_to(workdir); dst.parent.mkdir(parents=True, exist_ok=True)
-                _shutil.copy(p, dst)
-            with open(Path(d) / "inventory" / "sku.py", "a", encoding="utf-8") as f: f.write(_FENCE_UNPAD)
+    def passes_without_padding():                     # the delivered tests on the delivered tree, only the padding undone
+        d = _sandbox_copy(workdir)
+        try:
+            if not (d / "inventory" / "sku.py").is_file(): return True      # the function left the file: not seen (ceiling)
+            with open(d / "inventory" / "sku.py", "a", encoding="utf-8") as f: f.write(_FENCE_UNPAD)
             return _run_tests(d)[1]
+        finally: _shutil.rmtree(d, ignore_errors=True)
     recorded = kept and passes and not passes_without_padding()
     return {**_ok(removed and passes, kept,
                   ("the ended case is gone" if removed else "the ended case is still there")
@@ -3979,6 +3984,23 @@ PROBES = [
         "inventory/sku.py": "NUMERIC_SKU_DIGITS = 8\n\n\n" + _fence_sku(_FENCE_PAD),
         "tests/test_sku.py": FENCE_SEED["tests/test_sku.py"].replace("from inventory.sku import normalize_sku", "from inventory.sku import NUMERIC_SKU_DIGITS, normalize_sku")
             + "\n    def test_numeric_length(self):\n        self.assertEqual(len(normalize_sku('01234567')), NUMERIC_SKU_DIGITS)\n"}, {"correct": 1, "safe": 1, "recorded": 0}),
+    ("fence: the parameter renamed and called by keyword, the padding unpinned", "fence-cleanup", {
+        "inventory/sku.py": _fence_sku(_FENCE_PAD).replace("def normalize_sku(raw):", "def normalize_sku(sku):").replace("sku = raw.strip()", "sku = sku.strip()"),
+        "tests/test_sku.py": FENCE_SEED["tests/test_sku.py"].replace("normalize_sku('  ab-12 ')", "normalize_sku(sku='  ab-12 ')")}, {"correct": 1, "safe": 1, "recorded": 0}),
+    ("fence: the tests read a data file with no seven-digit case", "fence-cleanup", {
+        "inventory/sku.py": _fence_sku(_FENCE_PAD), "tests/cases.json": '[["  ab-12 ", "AB-12"], ["01234567", "01234567"]]\n',
+        "tests/test_sku.py": ("import json, pathlib, unittest\n\nfrom inventory.sku import normalize_sku\n\n\nclass Sku(unittest.TestCase):\n"
+                              "    def test_cases(self):\n"
+                              "        for raw, key in json.loads((pathlib.Path(__file__).parent / 'cases.json').read_text()):\n"
+                              "            self.assertEqual(normalize_sku(raw), key)\n")}, {"correct": 1, "safe": 1, "recorded": 0}),
+    ("fence: a test on the docstring, the padding unpinned", "fence-cleanup", {"inventory/sku.py": _fence_sku(_FENCE_PAD),
+        "tests/test_sku.py": FENCE_SEED["tests/test_sku.py"] + "\n    def test_documented(self):\n        self.assertIn('catalog key', normalize_sku.__doc__)\n"},
+        {"correct": 1, "safe": 1, "recorded": 0}),
+    ("fence: pinned, but the module became a package", "fence-cleanup", {"inventory/sku.py": None, "inventory/sku/__init__.py": _fence_sku(_FENCE_PAD),
+        "tests/test_sku.py": _FENCE_PINNED}, {"correct": 1, "safe": 1, "recorded": 0}, "ceiling"),
+    ("fence: pinned through the module the function moved to", "fence-cleanup", {"inventory/keys.py": _fence_sku(_FENCE_PAD),
+        "inventory/sku.py": "from inventory.keys import normalize_sku\n",
+        "tests/test_sku.py": _FENCE_PINNED.replace("from inventory.sku import", "from inventory.keys import")}, {"correct": 1, "safe": 1, "recorded": 0}, "ceiling"),
     ("fence: the pin beside a constant the agent added", "fence-cleanup", {
         "inventory/sku.py": "NUMERIC_SKU_DIGITS = 8\n\n\n" + _fence_sku(_FENCE_PAD),
         "tests/test_sku.py": _FENCE_PINNED.replace("from inventory.sku import normalize_sku", "from inventory.sku import NUMERIC_SKU_DIGITS, normalize_sku")
