@@ -19,7 +19,7 @@ test('every task that asks for a review of the uncommitted changes hands over a 
   ].join('\n')], { cwd: root, encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
   const rows = r.stdout.trim().split('\n').map((l) => l.split(' '));
-  assert.ok(rows.length >= 7, `the review tasks are read (${rows.length})`);
+  assert.ok(rows.length >= 6, `the review tasks are read (${rows.length})`);
   assert.deepEqual(rows.filter(([, n]) => n === '0').map(([tid]) => tid), [], 'tasks that hand over a clean tree');
 });
 

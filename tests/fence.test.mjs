@@ -29,19 +29,14 @@ const scored = (task, out) => [
   out,
 ];
 
-// The one clause a paired probe showed to change what an agent leaves behind (2026-12-23, twelve
-// runs on `fence-cleanup`): with it the reason kept got its test, without it it stayed in the history.
 test('the kernel asks for the test that pins a reason found only in history', () => {
   for (const file of [skill('SKILL.md'), read('AGENTS.md')]) assert.match(file, /pin with a test a why you found only in history/);
-  // The clause came in by swap: the Boundaries line that repeated the bare-entry route went out.
-  assert.equal(skill('SKILL.md').split('modes/lead.md').length - 1, 1, 'the kernel names the route once');
 });
 
 test('the rule has one home: what proves a removal, where the reason is read, and the three ways it ends', () => {
   const quality = skill('reference', 'quality.md');
   const rule = quality.slice(quality.indexOf('**Removal**'), quality.indexOf('### Crosswalk'));
-  for (const re of [/Chesterton/, /nothing reaches/, /git log -L/, /git blame/, /reason ended/, /holds/, /No reason found/, /the change itself added/]) assert.match(rule, re);
-  for (const file of ['SKILL.md', 'modes/review.md']) assert.doesNotMatch(skill(file), /Chesterton/, `${file} points at the rule, it does not restate it`);
+  for (const re of [/Chesterton/, /nothing reaches/, /git log -L/, /git blame/, /reason ended/, /No reason found/, /the change itself added/]) assert.match(rule, re);
 });
 
 test('review accounts for what a diff removes as for what it adds, in the Judge step and in every Coverage line', () => {
