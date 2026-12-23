@@ -33,6 +33,8 @@ const scored = (task, out) => [
 // runs on `fence-cleanup`): with it the reason kept got its test, without it it stayed in the history.
 test('the kernel asks for the test that pins a reason found only in history', () => {
   for (const file of [skill('SKILL.md'), read('AGENTS.md')]) assert.match(file, /pin with a test a why you found only in history/);
+  // The clause came in by swap: the Boundaries line that repeated the bare-entry route went out.
+  assert.equal(skill('SKILL.md').split('modes/lead.md').length - 1, 1, 'the kernel names the route once');
 });
 
 test('the rule has one home: what proves a removal, where the reason is read, and the three ways it ends', () => {

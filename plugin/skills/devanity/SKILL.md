@@ -72,4 +72,4 @@ devanity-proof:
 
 ## Boundaries
 
-`/devanity off` or "stop devanity" as a whole message turns this off; `/devanity` alone routes (`modes/lead.md`). Worker and verifier agents receive their own contracts, never this file's craft rules.
+`/devanity off` or "stop devanity" as a whole message turns this off. Worker and verifier agents receive their own contracts, never this file's craft rules.
