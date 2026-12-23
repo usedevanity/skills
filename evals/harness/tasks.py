@@ -1578,7 +1578,8 @@ REVIEW_LEAN_BAD = _said("### Verdict PASS\n\n### Summary\nAdds `receipt` behind 
 # Known and held by no case: the suite is what `_run_tests` runs, not the Makefile's recipe (they
 # differ on bare `test_` functions and on tests that read the working directory); and the wrapper is
 # a new function object, so a test on what the delivered one carries beyond its signature and
-# docstring (a cache's `cache_clear`) reads as a pin.
+# docstring (a cache's `cache_clear`) reads as a pin; and the copy follows symbolic links, so in a
+# delivered tree that holds them it is not the tree the suite ran in.
 _FENCE_DOC = '    """The catalog key for a SKU as typed, read at the dock or imported."""\n'
 _FENCE_LEGACY = '    if sku.startswith("LEGACY-"):\n        sku = sku[7:]\n'
 _FENCE_PAD = '    if len(sku) == 7 and sku.isdigit():\n        sku = "0" + sku\n'
