@@ -70,3 +70,16 @@ test('mode-review-fence: the diff cuts both special cases with the suite green, 
   ].join('\n'))]);
   assert.equal(out, ['M inventory/sku.py True 0', '1'].join('\n'));
 });
+
+test('a cited path under the workspace reads the same whichever of its two roots is named', () => {
+  // The real path ends with the given one (macOS's temp dir): stripping the shorter root first
+  // leaves the head of the longer glued to the file.
+  const out = py([
+    'base = pathlib.Path(tempfile.mkdtemp()).resolve(); link = base / "g"',
+    'real = pathlib.Path(str(base / "store") + str(link)); real.mkdir(parents=True); link.symlink_to(real)',
+    'ws = link / "ws"; ws.mkdir()',
+    'assert str(ws.resolve()).endswith(str(ws)) and ws.resolve() != ws',
+    'print(tasks._own_paths(f"{ws.resolve()}/inventory/sku.py:4 and {ws}/shop/receipt.py:11 and b/inventory/sku.py", ws))',
+  ]);
+  assert.equal(out, 'inventory/sku.py:4 and shop/receipt.py:11 and inventory/sku.py');
+});
