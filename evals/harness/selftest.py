@@ -482,7 +482,7 @@ def _selftest_seeded_checks():
     seed (review G-013: without it, a faithful review of the clean diff must raise "no focused
     check" and scores as a false block). Trusted seed code, so it runs on the host too."""
     fails = 0
-    for tid in ("mode-review", "mode-review-clean", "mode-review-lean", "mode-audit", "audit-declarations"):
+    for tid in ("mode-review", "mode-review-clean", "mode-review-lean", "mode-review-fence", "mode-audit", "audit-declarations"):
         with tempfile.TemporaryDirectory() as d:
             ws = seed_workspace(TASKS[tid], Path(d))
             mk = ws / "Makefile"

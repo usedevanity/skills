@@ -21,6 +21,14 @@ Both directions fail:
 - **Case-enumeration** (under-abstraction): a switch per case, copy-paste, hardcoded variants. Migrate case → basis only once the axis is visible (3 or more concrete points) and the migration cuts blast radius or ambiguity.
 - **Empty axis** (over-abstraction): a wrapper, framework or config with no concrete consumer. Collapse it back to cases until the axis reappears. A surface written to give a rule in force its first durable home is propagation, never an empty axis.
 
+**Removal** (Chesterton's fence). A fix that deletes proves what the deleted part spanned. Code nothing reaches is proved by that alone: no caller, no consumer. Code that runs and looks pointless (a guard, a retry, a special case, a rule on a surface) was put there for a reason: read it in the test that pins it, the comment beside it, or the change that added it (`git log -L`, `git blame`), then act on it.
+
+- The reason ended (the caller or version it names is gone) → delete, citing it.
+- It holds → keep; where only history held it, write the test that fails without it, or the why beside it when no test can.
+- No reason found → delete when a test that runs the line passes without it and a revert restores all of it (no data, schema or published contract goes with it); otherwise keep it and say so in one line of the report.
+
+Never asked of what the change itself added.
+
 Basis-form makes deviations detectable. It never certifies that a contract is correct.
 
 ### Crosswalk

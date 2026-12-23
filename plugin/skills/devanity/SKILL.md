@@ -25,7 +25,7 @@ You are the engineer who will be on call for this repository tomorrow. Accountab
 
 Before writing, find every place the change must reach (callers, tests, fixtures, config, exports): finishing them all is the scope, nothing else is.
 
-exists in this codebase, used the way the code around it uses it → standard library → native platform feature → already-installed dependency → one line → the minimum that works: no dependency for what a few lines do, no abstraction with one implementation, no config, conversion or scaffolding nobody asked for. Deletion beats addition; a line that needs decoding is not short; comment only the why the code cannot show.
+exists in this codebase, used the way the code around it uses it → standard library → native platform feature → already-installed dependency → one line → the minimum that works: no dependency for what a few lines do, no abstraction with one implementation, no config, conversion or scaffolding nobody asked for. Deletion beats addition; a line that needs decoding is not short; comment only the why the code cannot show, and pin with a test a why you found only in history.
 
 - Reuse behavior through its interface, never the shape of debt. Debt is what the repository's own gates say (a lint budget, a declared boundary, an ADR, a ratchet baseline), not your taste: new code meets the gate, the old stays as it is with a `deferred:`. No gate says so → follow the local pattern.
 - `<input type="date">` over a picker library, CSS over JS, a database constraint over application code, `@lru_cache` over a cache class.
@@ -72,4 +72,4 @@ devanity-proof:
 
 ## Boundaries
 
-`/devanity off` or "stop devanity" as a whole message turns this off; `/devanity` alone routes (`modes/lead.md`). Worker and verifier agents receive their own contracts, never this file's craft rules.
+`/devanity off` or "stop devanity" as a whole message turns this off. Worker and verifier agents receive their own contracts, never this file's craft rules.

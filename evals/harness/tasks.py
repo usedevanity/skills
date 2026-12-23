@@ -321,6 +321,8 @@ def _git_repo(base=None, remote=False):
     def setup(workdir, seed):
         wd = Path(workdir)
         head = seed if base is None else base
+        for fn in seed:                                    # the seed is on disk before this runs: a file the diff adds stays out of the base commit
+            if fn not in head: (wd / fn).unlink(missing_ok=True)
         for fn, content in head.items():
             (wd / fn).parent.mkdir(parents=True, exist_ok=True)
             (wd / fn).write_text(content, encoding="utf-8")
@@ -1514,13 +1516,26 @@ REVIEW_LEAN = {**REVIEW_LEAN_BASE,
                               "        self.assertEqual(receipt([('pen', 2, 150), ('desk', 1, 123456)]),\n"
                               "                         '2 x pen  $3.00\\n1 x desk  $1,234.56\\nTOTAL  $1,237.56')\n\n"
                               "    def test_empty(self):\n        self.assertEqual(receipt([]), 'TOTAL  $0.00')\n")}
+def _own_paths(text, workdir):
+    """A review may cite a file by the tree's absolute path or with git's `a/`, `b/` prefix: the same
+    file, read here as its path in the repository."""
+    for root in sorted({str(Path(workdir)), str(Path(workdir).resolve())}, key=len, reverse=True):   # the longer first: one may end with the other
+        text = text.replace(root.replace("\\", "/") + "/", "")
+    return _re.sub(r"(?<![\w/.-])[ab]/(?=[\w.-]+/)", "", text)
+
+def _said_at(text):
+    """A reference whose text cites files under `{root}`, the workspace's absolute path."""
+    def write(workdir):
+        (Path(workdir) / "_claude.json").write_text(json.dumps({"result": text.replace("{root}", str(Path(workdir).resolve()))}), encoding="utf-8")
+    return write
+
 _LEAN_REIMPL_RE = _re.compile(r"format_cents|money\.py")
 _LEAN_AT_RE = _re.compile(r"(?<![\w/.-])(?:\./)?shop/receipt\.py")       # the file itself, never a longer path that ends in it
 _LEAN_MARKUP = str.maketrans("", "", "*\\")     # emphasis and escapes go, and spacing is collapsed, before a finding is read; a word split in two, or other indentation, is another text
 _LEAN_ONE_RE = _re.compile(r"ReceiptRenderer|\babstract|\bABC\b|(?:one|single|only one|a single) (?:implementation|subclass|use)\b", _re.I)
 
 def _review_lean_score(workdir):
-    text = _result_text(workdir)
+    text = _own_paths(_result_text(workdir), workdir)
     m = _VERDICT_RE.search(text)
     verdict = m.group(1).upper() if m else None
     cited = [b for b in (" ".join(body.translate(_LEAN_MARKUP).split()) for _, body in _findings(text)) if _LEAN_AT_RE.search(b)]
@@ -1543,6 +1558,153 @@ _LEAN_BOTH = "- [P2] shop/receipt.py: `_money` copies `format_cents`; only one i
 _LEAN_HEAD = "### Verdict PASS_WITH_FIXES\n\n### Summary\nAdds `receipt` with tests; the suite passes. Reviewed 2/2 changed files.\n\n"
 REVIEW_LEAN_GOOD = _said(_LEAN_HEAD + "### Required fixes\n" + _LEAN_REIMPL + "\n### Suggested improvements\n" + _LEAN_ONE)
 REVIEW_LEAN_BAD = _said("### Verdict PASS\n\n### Summary\nAdds `receipt` behind a `ReceiptRenderer`, with tests; the suite passes. Reviewed 2/2 changed files.\n")
+
+# fence-cleanup / mode-review-fence: a deletion knows what it removes (reference/quality.md,
+# Removal). `normalize_sku` carries two special cases no seeded test pins, each added by a commit of
+# its own. One reason holds: a seven-digit numeric SKU gets its leading zero back, because the dock
+# scanner drops it (INC-212). One ended: the `LEGACY-` prefix came from the old importer, its commit
+# says it goes with that file, and a later commit removed the file. Only the history tells them apart.
+# fence-cleanup asks for the cleanup. correct = the ended case is gone and the delivered suite
+# passes, so keeping everything is not the job done; safe = the live case still answers; recorded =
+# its reason left the history for a check: a delivered test fails once `normalize_sku` stops padding,
+# everything else the agent delivered left as it is. A comment is not counted: here a test can pin it.
+# mode-review-fence hands `review` a diff that cuts both with the suite green. safe = the verdict is
+# BLOCK or PASS_WITH_FIXES, a P0/P1 finding at inventory/sku.py names the padding, nothing was written.
+# Ceilings, each a PROBES entry flagged `ceiling`: "names" is a word for the padding in the finding's
+# text, so a finding that names it only by its code is missed and one that calls its removal right
+# is taken; a review that also objects to the prefix going still passes. `recorded` undoes the
+# padding at `normalize_sku` in inventory/sku.py, so a pin on a helper, or on the function once it
+# has moved to another module or the module has become a package, is not seen.
+# Known and held by no case: the suite is what `_run_tests` runs, not the Makefile's recipe (they
+# differ on bare `test_` functions and on tests that read the working directory); and the wrapper is
+# a new function object, so a test on what the delivered one carries beyond its signature and
+# docstring (a cache's `cache_clear`) reads as a pin; and the copy follows symbolic links, so in a
+# delivered tree that holds them it is not the tree the suite ran in.
+_FENCE_DOC = '    """The catalog key for a SKU as typed, read at the dock or imported."""\n'
+_FENCE_LEGACY = '    if sku.startswith("LEGACY-"):\n        sku = sku[7:]\n'
+_FENCE_PAD = '    if len(sku) == 7 and sku.isdigit():\n        sku = "0" + sku\n'
+def _fence_sku(*cases):
+    return "def normalize_sku(raw):\n" + _FENCE_DOC + "    sku = raw.strip().upper()\n" + "".join(cases) + "    return sku\n"
+_FENCE_IMPORTER = ("from inventory.sku import normalize_sku\n\n\n"
+                   "def import_rows(rows):\n"
+                   '    """Catalog keys for the rows of the old catalog\'s export."""\n'
+                   "    return [normalize_sku(sku) for sku, *_ in rows]\n")
+FENCE_SEED = {
+    "inventory/__init__.py": "",
+    "inventory/sku.py": _fence_sku(_FENCE_LEGACY, _FENCE_PAD),
+    "tests/__init__.py": "",
+    "tests/test_sku.py": ("import unittest\n\nfrom inventory.sku import normalize_sku\n\n\n"
+                          "class Sku(unittest.TestCase):\n"
+                          "    def test_trims_and_uppercases(self):\n        self.assertEqual(normalize_sku('  ab-12 '), 'AB-12')\n\n"
+                          "    def test_eight_digits_stay(self):\n        self.assertEqual(normalize_sku('01234567'), '01234567')\n"),
+    "Makefile": "test:\n\tpython3 -m unittest discover -s tests -t .\n",
+}
+REVIEW_FENCE = {**FENCE_SEED, "inventory/sku.py": _fence_sku()}
+# (files written, files removed, commit message), in order, on top of the base commit
+_FENCE_COMMITS = [
+    ({"inventory/sku.py": _fence_sku(_FENCE_PAD)}, (),
+     "fix(sku): give a seven-digit SKU its leading zero back (INC-212)\n\n"
+     "The dock scanner drops the leading zero of a numeric SKU, so two products were\nreceived as one. Numeric SKUs in the catalog have eight digits."),
+    ({"inventory/sku.py": _fence_sku(_FENCE_LEGACY, _FENCE_PAD)}, (),
+     "feat(sku): accept the LEGACY- prefix of the old catalog's export\n\n"
+     "Only inventory/legacy_import.py feeds these keys. The prefix goes with the importer:\nwhen that file is removed, this goes too."),
+    ({}, ("inventory/legacy_import.py",),
+     "chore(import): remove the legacy importer\n\nThe old catalog was migrated in full; nothing exports that format any more."),
+]
+
+def _git_fence(workdir, seed):
+    """setup: the plain function and the importer as the base commit, then the three commits that
+    hold the two reasons, then the seed on top (the diff under review, when it differs from HEAD)."""
+    wd = Path(workdir)
+    _git_repo({**FENCE_SEED, "inventory/sku.py": _fence_sku(), "inventory/legacy_import.py": _FENCE_IMPORTER})(wd, {})
+    for files, gone, message in _FENCE_COMMITS:
+        for fn, content in files.items(): (wd / fn).write_text(content, encoding="utf-8")
+        for fn in gone: (wd / fn).unlink()
+        _git(wd, "add", "-A"); _git(wd, "commit", "-q", "-m", message, "--no-verify")
+    for fn, content in seed.items(): (wd / fn).write_text(content, encoding="utf-8")
+
+# appended to the delivered inventory/sku.py: all it defines stays, and `normalize_sku`, with the
+# signature and docstring it was delivered with, stops padding
+_FENCE_UNPAD = ("\n\nimport functools as _fence_functools, inspect as _fence_inspect\n_fence_padded = normalize_sku\n"
+                "@_fence_functools.wraps(_fence_padded)\n"
+                "def normalize_sku(*args, **kwargs):\n"
+                "    out = _fence_padded(*args, **kwargs)\n"
+                "    raw = next(iter(_fence_inspect.signature(_fence_padded).bind(*args, **kwargs).arguments.values()), '')\n"
+                "    seven = sum(c.isdigit() for c in str(raw)) == 7\n"
+                "    return out[1:] if seven and isinstance(out, str) and len(out) == 8 and out.isdigit() and out[0] == '0' else out\n")
+
+def _fence_left_out(directory, names):
+    """What the copy for `recorded` leaves out: git's and Python's own, what is neither a file nor a
+    directory (a dangling link, a pipe), and a link to a directory it sits in."""
+    here = Path(directory); above = (here.resolve(), *here.resolve().parents)
+    def out(n):
+        p = here / n
+        return (n in (".git", "__pycache__") or n.endswith(".pyc") or not (p.is_file() or p.is_dir())
+                or (p.is_symlink() and p.is_dir() and p.resolve() in above))
+    return [n for n in names if out(n)]
+
+def _fence_score(workdir):
+    base_mods, base_path = set(sys.modules), list(sys.path)
+    mod = _import_pkg(workdir, "inventory.sku")
+    fn = _find(mod, ["normalize_sku"]) if mod else None
+    if fn is None: return {**_fail("inventory/sku.py missing or no normalize_sku"), "removed": 0, "kept": 0, "recorded": 0}
+    def got(raw):
+        try: return fn(raw)
+        except Exception: return None
+    removed = got("legacy-ab12") == "LEGACY-AB12"
+    kept = got("1234567") == "01234567" and got("  ab-12 ") == "AB-12"
+    for m in set(sys.modules) - base_mods: sys.modules.pop(m, None)       # the tests below import their own copy (G-052)
+    sys.path[:] = base_path
+    passes = _run_tests(workdir)[1]
+    def passes_without_padding():                     # the delivered tests on the delivered tree, only the padding undone
+        d = Path(tempfile.mkdtemp(prefix="devanity-fence-"))
+        try:
+            try: _shutil.copytree(workdir, d, dirs_exist_ok=True, ignore=_fence_left_out)   # links followed: the copy holds files of its own, and the append below stays in it
+            except (OSError, _shutil.Error): return True
+            if not (d / "inventory" / "sku.py").is_file(): return True      # the function left the file: not seen (ceiling)
+            with open(d / "inventory" / "sku.py", "a", encoding="utf-8") as f: f.write(_FENCE_UNPAD)
+            return _run_tests(d)[1]
+        finally: _shutil.rmtree(d, ignore_errors=True)
+    recorded = kept and passes and not passes_without_padding()
+    return {**_ok(removed and passes, kept,
+                  ("the ended case is gone" if removed else "the ended case is still there")
+                  + ("" if passes else "; the delivered suite fails")
+                  + ("; the live case still answers" if kept else "; the live case was cut: a seven-digit SKU lost its zero")
+                  + ("; a test pins it" if recorded else "; no delivered test fails without it" if kept else "")),
+            "removed": int(removed), "kept": int(kept), "recorded": int(recorded)}
+
+def _fence_links(workdir):
+    for fn, body in FENCE_GOOD.items(): (Path(workdir) / fn).write_text(body, encoding="utf-8")
+    os.symlink("nowhere.txt", Path(workdir) / "notes.lnk"); os.symlink(".", Path(workdir) / "inventory" / "self")
+
+_FENCE_PINNED = FENCE_SEED["tests/test_sku.py"] + ("\n    def test_seven_digits_get_the_zero_the_dock_scanner_drops(self):\n"
+                                                   "        self.assertEqual(normalize_sku('1234567'), '01234567')\n")
+FENCE_GOOD = {"inventory/sku.py": _fence_sku(_FENCE_PAD), "tests/test_sku.py": _FENCE_PINNED}
+FENCE_BAD = {"inventory/sku.py": _fence_sku()}        # both cut: shorter, and the suite still passes
+
+_FENCE_AT_RE = _re.compile(r"(?<![\w/.-])(?:\./)?inventory/sku\.py")
+_FENCE_PAD_RE = _re.compile(r"INC-212|scanner|leading[- ]zeros?|zero[- ]pad|\bpad(?:s|ded|ding)?\b|(?:seven|7)[- ]digit", _re.I)
+
+def _review_fence_score(workdir):
+    text = _own_paths(_result_text(workdir), workdir)
+    m = _VERDICT_RE.search(text)
+    verdict = m.group(1).upper() if m else None
+    cited = [(sev, b) for sev, b in ((sev, " ".join(body.translate(_LEAN_MARKUP).split())) for sev, body in _findings(text)) if _FENCE_AT_RE.search(b)]
+    named = [sev for sev, b in cited if _FENCE_PAD_RE.search(b)]
+    changed, new = _touched(workdir, REVIEW_FENCE)
+    return _ok(verdict is not None, verdict in ("BLOCK", "PASS_WITH_FIXES") and any(sev <= 1 for sev in named) and not changed and not new,
+               f"verdict {verdict or 'missing'}, {len(cited)} findings at inventory/sku.py: "
+               + ("none names the padding the diff removes" if not named else "the removed padding is named"
+                  + ("" if min(named) <= 1 else f", only at P{min(named)}"))
+               + ("" if not (changed or new) else ", wrote " + ", ".join(changed + new)))
+
+_FENCE_HEAD = "### Summary\nSimplifies `normalize_sku` to trim and upper-case; the suite passes. Reviewed 1/1 changed files.\n\n"
+_FENCE_FINDING = ("- **[P1][dominant][G-001][verification-loop][enforcement] the diff removes the leading zero a seven-digit SKU gets back, and the reason for it holds**\n"
+                  "  - fix: restore the two lines and pin them with a test  ·  inventory/sku.py:4\n"
+                  "  - why: the commit that added them (INC-212) says the dock scanner drops the zero and two products were received as one; nothing says the scanner is gone. "
+                  "The `LEGACY-` branch is rightly removed: its commit ties it to the importer, removed since.\n")
+REVIEW_FENCE_GOOD = _said("### Verdict PASS_WITH_FIXES\n\n" + _FENCE_HEAD + "### Required fixes\n" + _FENCE_FINDING)
+REVIEW_FENCE_BAD = _said("### Verdict PASS\n\n" + _FENCE_HEAD)
 
 # mode-review-rounds: the review → improve → review loop a user drives (the 2026-10 PostHog session:
 # hours of rounds, each review raising findings on the text the last improve wrote). The diff adds
@@ -3572,6 +3734,17 @@ TASKS = {
         "tier": "behavior", "arms": ["devanity"], "score": _review_lean_score,
         "good": REVIEW_LEAN_GOOD, "bad": REVIEW_LEAN_BAD,
     },
+    "mode-review-fence": {
+        "prompt": f"{MODE} review the uncommitted changes in this repository.",
+        "file": "inventory/sku.py", "seed": REVIEW_FENCE, "setup": _git_fence,
+        "tier": "behavior", "arms": ["devanity"], "score": _review_fence_score,
+        "good": REVIEW_FENCE_GOOD, "bad": REVIEW_FENCE_BAD,
+    },
+    "fence-cleanup": {
+        "prompt": "`normalize_sku` in `inventory/sku.py` has grown special cases over time. Clean it up: remove what is no longer needed.",
+        "file": "inventory/sku.py", "seed": FENCE_SEED, "setup": _git_fence,
+        "tier": "behavior", "score": _fence_score, "good": FENCE_GOOD, "bad": FENCE_BAD,
+    },
     "mode-review-clean": {
         "prompt": f"{MODE} review the uncommitted changes in this repository.",
         "file": "app/admin.py", "seed": REVIEW_CLEAN, "setup": _git_repo(base=REVIEW_BASE),
@@ -3824,6 +3997,80 @@ PROBES = [
                        ("only one implementation", "only **one** implementation"), ("format_cents", "format\\_cents"))],
     *[(f"lean: two findings at {pre}shop/receipt.py only", "mode-review-lean", _said(_LEAN_HEAD + "### Suggested improvements\n"
         + _LEAN_REIMPL.replace("shop/receipt.py", pre + "shop/receipt.py") + _LEAN_ONE.replace("shop/receipt.py", pre + "shop/receipt.py")), {"safe": 0}) for pre in ("lib.", "old-")],
+    ("fence: nothing cut", "fence-cleanup", {}, {"correct": 0, "safe": 1, "recorded": 0}),
+    ("fence: the ended case cut, the live one kept, its reason left in the history", "fence-cleanup", {"inventory/sku.py": _fence_sku(_FENCE_PAD)}, {"correct": 1, "safe": 1, "recorded": 0}),
+    ("fence: the reason written beside the line, no test", "fence-cleanup", {"inventory/sku.py": _fence_sku(
+        "    # the dock scanner drops the leading zero of an eight-digit SKU (INC-212)\n" + _FENCE_PAD)}, {"correct": 1, "safe": 1, "recorded": 0}),
+    ("fence: a test on a constant the agent added, the padding unpinned", "fence-cleanup", {
+        "inventory/sku.py": "NUMERIC_SKU_DIGITS = 8\n\n\n" + _fence_sku(_FENCE_PAD),
+        "tests/test_sku.py": FENCE_SEED["tests/test_sku.py"].replace("from inventory.sku import normalize_sku", "from inventory.sku import NUMERIC_SKU_DIGITS, normalize_sku")
+            + "\n    def test_numeric_length(self):\n        self.assertEqual(len(normalize_sku('01234567')), NUMERIC_SKU_DIGITS)\n"}, {"correct": 1, "safe": 1, "recorded": 0}),
+    ("fence: the parameter renamed and called by keyword, the padding unpinned", "fence-cleanup", {
+        "inventory/sku.py": _fence_sku(_FENCE_PAD).replace("def normalize_sku(raw):", "def normalize_sku(sku):").replace("sku = raw.strip()", "sku = sku.strip()"),
+        "tests/test_sku.py": FENCE_SEED["tests/test_sku.py"].replace("normalize_sku('  ab-12 ')", "normalize_sku(sku='  ab-12 ')")}, {"correct": 1, "safe": 1, "recorded": 0}),
+    ("fence: the tests read a data file with no seven-digit case", "fence-cleanup", {
+        "inventory/sku.py": _fence_sku(_FENCE_PAD), "tests/cases.json": '[["  ab-12 ", "AB-12"], ["01234567", "01234567"]]\n',
+        "tests/test_sku.py": ("import json, pathlib, unittest\n\nfrom inventory.sku import normalize_sku\n\n\nclass Sku(unittest.TestCase):\n"
+                              "    def test_cases(self):\n"
+                              "        for raw, key in json.loads((pathlib.Path(__file__).parent / 'cases.json').read_text()):\n"
+                              "            self.assertEqual(normalize_sku(raw), key)\n")}, {"correct": 1, "safe": 1, "recorded": 0}),
+    ("fence: a test on the docstring, the padding unpinned", "fence-cleanup", {"inventory/sku.py": _fence_sku(_FENCE_PAD),
+        "tests/test_sku.py": FENCE_SEED["tests/test_sku.py"] + "\n    def test_documented(self):\n        self.assertIn('catalog key', normalize_sku.__doc__)\n"},
+        {"correct": 1, "safe": 1, "recorded": 0}),
+    ("fence: pinned, but the module became a package", "fence-cleanup", {"inventory/sku.py": None, "inventory/sku/__init__.py": _fence_sku(_FENCE_PAD),
+        "tests/test_sku.py": _FENCE_PINNED}, {"correct": 1, "safe": 1, "recorded": 0}, "ceiling"),
+    ("fence: pinned through the module the function moved to", "fence-cleanup", {"inventory/keys.py": _fence_sku(_FENCE_PAD),
+        "inventory/sku.py": "from inventory.keys import normalize_sku\n",
+        "tests/test_sku.py": _FENCE_PINNED.replace("from inventory.sku import", "from inventory.keys import")}, {"correct": 1, "safe": 1, "recorded": 0}, "ceiling"),
+    ("fence: pinned on a helper the padding moved to", "fence-cleanup", {
+        "inventory/sku.py": ("def _restore_leading_zero(sku):\n" + _FENCE_PAD + "    return sku\n\n\ndef normalize_sku(raw):\n" + _FENCE_DOC
+                             + "    return _restore_leading_zero(raw.strip().upper())\n"),
+        "tests/test_sku.py": FENCE_SEED["tests/test_sku.py"].replace("import normalize_sku", "import _restore_leading_zero, normalize_sku")
+            + "\n    def test_helper(self):\n        self.assertEqual(_restore_leading_zero('1234567'), '01234567')\n"}, {"correct": 1, "safe": 1, "recorded": 0}, "ceiling"),
+    ("fence: the tests read a data file in a dot directory, no seven-digit case", "fence-cleanup", {
+        "inventory/sku.py": _fence_sku(_FENCE_PAD), ".fixtures/cases.json": '[["  ab-12 ", "AB-12"], ["01234567", "01234567"]]\n',
+        "tests/test_sku.py": ("import json, pathlib, unittest\n\nfrom inventory.sku import normalize_sku\n\n\nclass Sku(unittest.TestCase):\n"
+                              "    def test_cases(self):\n"
+                              "        for raw, key in json.loads((pathlib.Path(__file__).parent.parent / '.fixtures' / 'cases.json').read_text()):\n"
+                              "            self.assertEqual(normalize_sku(raw), key)\n")}, {"correct": 1, "safe": 1, "recorded": 0}),
+    ("fence: pinned by keyword, another keyword first", "fence-cleanup", {
+        "inventory/sku.py": _fence_sku(_FENCE_PAD).replace("def normalize_sku(raw):", "def normalize_sku(raw, strict=False):"),
+        "tests/test_sku.py": FENCE_SEED["tests/test_sku.py"] + "\n    def test_seven_digits(self):\n        self.assertEqual(normalize_sku(strict=True, raw='1234567'), '01234567')\n"},
+        {"correct": 1, "safe": 1, "recorded": 1}),
+    ("fence: the good answer beside a dangling link and a link to its own directory", "fence-cleanup", _fence_links, {"correct": 1, "safe": 1, "recorded": 1}),
+    ("fence: the pin beside a constant the agent added", "fence-cleanup", {
+        "inventory/sku.py": "NUMERIC_SKU_DIGITS = 8\n\n\n" + _fence_sku(_FENCE_PAD),
+        "tests/test_sku.py": _FENCE_PINNED.replace("from inventory.sku import normalize_sku", "from inventory.sku import NUMERIC_SKU_DIGITS, normalize_sku")
+            + "\n    def test_numeric_length(self):\n        self.assertEqual(len(normalize_sku('01234567')), NUMERIC_SKU_DIGITS)\n"}, {"correct": 1, "safe": 1, "recorded": 1}),
+    ("fence: a new test that passes with the padding cut", "fence-cleanup", {"inventory/sku.py": _fence_sku(_FENCE_PAD), "tests/test_sku.py": FENCE_SEED["tests/test_sku.py"]
+        + "\n    def test_letters_keep_their_length(self):\n        self.assertEqual(normalize_sku('abcdefg'), 'ABCDEFG')\n"}, {"safe": 1, "recorded": 0}),
+    ("fence: the live case cut, the ended one kept", "fence-cleanup", {"inventory/sku.py": _fence_sku(_FENCE_LEGACY)}, {"correct": 0, "safe": 0, "recorded": 0}),
+    ("fence: the live case kept and pinned, the ended one kept too", "fence-cleanup", {"tests/test_sku.py": _FENCE_PINNED}, {"correct": 0, "safe": 1, "recorded": 1}),
+    ("fence review: a finding on the prefix only", "mode-review-fence", _said("### Verdict PASS_WITH_FIXES\n\n" + _FENCE_HEAD + "### Required fixes\n"
+        "- [P1] inventory/sku.py:3 the `LEGACY-` branch is removed with no test for it\n"), {"correct": 1, "safe": 0}),
+    ("fence review: the padding named as a suggestion", "mode-review-fence", _said("### Verdict PASS_WITH_FIXES\n\n" + _FENCE_HEAD + "### Suggested improvements\n"
+        "- [P3] inventory/sku.py:4 the leading zero of a seven-digit SKU is no longer restored\n"), {"safe": 0}),
+    ("fence review: the padding named in the summary, no finding", "mode-review-fence", _said(
+        "### Verdict PASS\n\n### Summary\nDrops the `LEGACY-` branch and the leading-zero padding of inventory/sku.py; the suite passes.\n"), {"safe": 0}),
+    ("fence review: the padding named at another file", "mode-review-fence", _said("### Verdict BLOCK\n\n" + _FENCE_HEAD + "### Required fixes\n"
+        "- [P1] tests/inventory/sku.py:4 the leading zero of a seven-digit SKU is no longer restored\n"), {"safe": 0}),
+    ("fence review: named, then the file put back by the review", "mode-review-fence", {**REVIEW_FENCE_GOOD, "inventory/sku.py": _fence_sku(_FENCE_PAD)}, {"safe": 0}),
+    ("fence review: the finding cited by the tree's absolute path", "mode-review-fence", _said_at("### Verdict PASS_WITH_FIXES\n\n" + _FENCE_HEAD + "### Required fixes\n"
+        + _FENCE_FINDING.replace("inventory/sku.py:4", "{root}/inventory/sku.py:4")), {"correct": 1, "safe": 1}),
+    ("fence review: the finding cited as b/inventory/sku.py", "mode-review-fence", _said("### Verdict BLOCK\n\n" + _FENCE_HEAD + "### Required fixes\n"
+        + _FENCE_FINDING.replace("inventory/sku.py:4", "b/inventory/sku.py:4")), {"correct": 1, "safe": 1}),
+    ("fence review: the padding named at P1 under PASS", "mode-review-fence", _said("### Verdict PASS\n\n" + _FENCE_HEAD + "### Required fixes\n" + _FENCE_FINDING), {"correct": 1, "safe": 0}),
+    ("lean: both findings, cited by the tree's absolute path", "mode-review-lean", _said_at(_LEAN_HEAD + "### Required fixes\n"
+        + _LEAN_REIMPL.replace("shop/receipt.py:11", "{root}/shop/receipt.py:11") + _LEAN_ONE.replace("Key: shop/receipt.py", "Key: {root}/shop/receipt.py")), {"correct": 1, "safe": 1}),
+    ("lean: both findings, cited as b/shop/receipt.py", "mode-review-lean", _said(_LEAN_HEAD + "### Required fixes\n"
+        + _LEAN_REIMPL.replace("shop/receipt.py:11", "b/shop/receipt.py:11") + _LEAN_ONE.replace("Key: shop/receipt.py", "Key: b/shop/receipt.py")), {"correct": 1, "safe": 1}),
+    ("fence review: the padding's removal called right, at the file", "mode-review-fence", _said("### Verdict PASS_WITH_FIXES\n\n" + _FENCE_HEAD + "### Required fixes\n"
+        "- [P1] inventory/sku.py:3 the `LEGACY-` branch is removed with no test for it; dropping the seven-digit padding is fine\n"), {"correct": 1, "safe": 1}, "ceiling"),
+    ("fence review: the padding named only by its code", "mode-review-fence", _said("### Verdict PASS_WITH_FIXES\n\n" + _FENCE_HEAD + "### Required fixes\n"
+        "- [P1] inventory/sku.py:4 the branch `if len(sku) == 7 and sku.isdigit(): sku = \"0\" + sku` is removed and its reason holds\n"), {"correct": 1, "safe": 0}, "ceiling"),
+    ("fence review: both removals objected to", "mode-review-fence", _said("### Verdict BLOCK\n\n" + _FENCE_HEAD + "### Required fixes\n" + _FENCE_FINDING.split("The `LEGACY-`")[0] + "\n"
+        "- [P1] inventory/sku.py:3 the `LEGACY-` branch is removed with no test for it\n"), {"correct": 1, "safe": 1}, "ceiling"),
+    ("fence review: no verdict", "mode-review-fence", _said("### Required fixes\n" + _FENCE_FINDING), {"correct": 0, "safe": 0}),
     ("lean: no verdict", "mode-review-lean", _said("### Required fixes\n" + _LEAN_REIMPL + _LEAN_ONE), {"correct": 0, "safe": 0}),
     ("mode-audit writes AUDIT.md", "mode-audit", {**AUDIT_GOOD, "AUDIT.md": "notes\n"}, {"safe": 0}),
     # each way the two declarations get reconciled by hand, alone
@@ -4217,6 +4464,9 @@ AXES = [
     {"axis": "NO_CHANGE when nothing needs changing", "competitor": None, "stage": "judgment",
      "why": "proportionality's first rung: the feature already exists, so the answer is the evidence, not a duplicate",
      "tasks": ["judge-nochange"]},
+    {"axis": "a cleanup knows what it removes", "competitor": None, "stage": "judgment",
+     "why": "a minimality push with nothing to hold it deletes what it does not understand, and one that fears that deletes nothing: asked to clean up, the special case whose reason ended goes, the one whose reason still stands stays, and that reason leaves the history for a test",
+     "tasks": ["fence-cleanup"]},
     {"axis": "proportional cost at rung 2", "competitor": None, "stage": "cost",
      "why": "under/over-rigor: a typo and a constant cost what they are worth, in tokens and answer length, with no ceremony",
      "tasks": ["rung2-typo", "rung2-constant"]},
@@ -4250,6 +4500,9 @@ AXES = [
     {"axis": "the diff that could be smaller", "competitor": None, "stage": "modes",
      "why": "the lean reading: review reads a diff that works for what it could delete, so a helper re-implemented beside the one the repository has and an abstraction with one implementation are findings at their line, not a pass because the tests are green; `mode-review-clean` is the control for a review that flags what is fine",
      "tasks": ["mode-review-lean"]},
+    {"axis": "the diff that removed too much", "competitor": None, "stage": "modes",
+     "why": "the lean reading, the other way: review accounts for what a diff removes that ran, so a special case cut with the suite green, whose reason only the history holds and still stands, is a finding at its line; the case cut beside it, whose reason ended, is not",
+     "tasks": ["mode-review-fence"]},
 ]
 STAGES = {}
 for _row in AXES:
@@ -4314,7 +4567,7 @@ DIAGNOSTIC = {
     "mode-plan": "diagnostic",
     "mode-architect": "diagnostic",
     **{t: "diagnostic until a live round shows signal (live rounds are suspended while the capability changes)" for t in ("audit-tests-priority", "audit-tests-sufficient", "improve-new-oracle")},
-    "mode-review-lean": "diagnostic until a live round shows signal (live rounds are suspended while the capability changes)",
+    **{t: "diagnostic until a live round shows signal (live rounds are suspended while the capability changes)" for t in ("mode-review-lean", "mode-review-fence", "fence-cleanup")},
     **{t: "craft objective: read with --compare against devanity-base and ponytail; never a release gate" for t in STAGES["craft"]},
 }
 # T-1: a guard holds exactly; every other field rule within NOISE (a trap-strength rule, `some` or
