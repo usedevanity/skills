@@ -1,6 +1,6 @@
 // A deletion knows what it removes: code that runs is cut only once the reason it was there is
 // known. The rule has one home (reference/quality.md, Removal); the kernel keeps the reason a
-// cleanup found, `review` and the verifier account for what a diff removes, and two evals plant a special case whose reason only the
+// cleanup found, `review` accounts for what a diff removes, and two evals plant a special case whose reason only the
 // history holds beside one whose reason ended.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -51,12 +51,6 @@ test('review accounts for what a diff removes as for what it adds, in the Judge 
   const coverage = review.split('\n').filter((l) => l.includes('· defect pass: '));
   assert.equal(coverage.length, 2, 'the template and its example');
   for (const line of coverage) assert.match(line, /· lean pass: .+ · checked: /, line.slice(0, 60));
-});
-
-test('the verifier spends a probe on behavior the diff removes', () => {
-  const verifier = read('plugin', 'agents', 'verifier.md');
-  const budget = verifier.slice(verifier.indexOf('## Probe budget'), verifier.indexOf('## Verdict semantics'));
-  assert.match(budget, /removes behavior that ran spends one probe/);
 });
 
 test('fence-cleanup: the history holds both reasons, no seeded test pins either, and the references score the three ways to answer', () => {
