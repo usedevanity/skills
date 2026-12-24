@@ -770,23 +770,23 @@ function makeBaseline(root, head, rules, paths, deadline) {
 // Measures one claim. Returns {failed_before, passed_after, status, reason, head, tail}.
 // Several checks are several runs: a `cd`, `||` or `;` in one never reaches another. The change
 // failed before when any of them fails in the baseline, and passes now only when every one does.
-function measure({ root, head, cwd, rules, checks, paths, timeoutMs }) {
+// Both runs start at the root of their tree, where the map that declares the check sits and where the
+// CI job runs it: the host's `cwd` follows every `cd` of the session's shell, and never reads the check.
+function measure({ root, head, rules, checks, paths, timeoutMs }) {
   const deadline = Date.now() + timeoutMs;
   const base = makeBaseline(root, head, rules, paths, deadline);
   if (base.error) return { failed_before: null, passed_after: null, status: `NOT_VERIFIED: ${base.error}`, reason: base.error, head };
   const timedOut = (failed_before) => ({ failed_before, passed_after: null, status: `NOT_VERIFIED: ${REASONS.timeout}`, reason: REASONS.timeout, head });
   try {
-    const sub = path.relative(root, cwd);
-    const baseCwd = sub && !sub.startsWith('..') ? path.join(base.dir, sub) : base.dir;
     let failed_before = false;
     for (const c of checks) {
-      const before = runCheck(c, baseCwd, deadline);
+      const before = runCheck(c, base.dir, deadline);
       if (before.timedOut) return timedOut(null);
       if (before.code !== 0) { failed_before = true; break; }
     }
     let failing = null;
     for (const c of checks) {
-      const after = runCheck(c, cwd, deadline);
+      const after = runCheck(c, root, deadline);
       if (after.timedOut) return timedOut(failed_before);
       if (after.code !== 0) { failing = after; break; }
     }
@@ -1178,7 +1178,7 @@ function judge(payload, env, out) {
   }
 
   const timeoutMs = Math.max(1000, parseInt(env.DEVANITY_ORACLE_TIMEOUT_MS, 10) || DEFAULT_TIMEOUT_MS);
-  const m = measure({ root, head: from, cwd, rules: loaded.rules, checks, paths, timeoutMs });
+  const m = measure({ root, head: from, rules: loaded.rules, checks, paths, timeoutMs });
   // Who certifies: the check measured the change, but on a high-risk path the author's
   // `VERIFIED` also needs a probe somebody ran. The measurement of the check stays as it is.
   const noProbes = m.status === 'VERIFIED' && claimed && !rulesMod.probesRun(agent.probes);
