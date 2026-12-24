@@ -58,6 +58,7 @@ const REASONS = {
   noCheck: 'no check',
   noDeclaredCheck: 'no declared check (devanity.rules.json at HEAD names none for the changed paths)',
   timeout: 'timeout',
+  sharedTree: 'the tree is the session\'s to measure',
   oldTestChanged: 'old test changed',
   noProbe: 'no probe on a high-risk change',
   noSurfaceProbe: 'no probe on a new surface',
@@ -398,6 +399,13 @@ function nodeCwd(payload, agentId) {
   try { if (wt && fs.statSync(wt).isDirectory()) return wt; } catch (e) { /* no worktree: the node wrote in place */ }
   return cwd;
 }
+// A node outside the plan's own roles, in a tree that is not its own worktree. N of them in one tree
+// would each run every check twice over the same diff, at once, on work that may be none of theirs.
+// The session's Stop measures that tree; the plan's nodes are few and end on their proof.
+function sharesTree(payload, agentId, cwd) {
+  if (!agentId || ['implementer', 'oracle-author'].includes(rt.agentRole(payload.agent_type))) return false;
+  return path.basename(rt.gitToplevel(cwd) || '') !== `agent-${agentId}`;
+}
 
 // The declared scope over the real diff: how many changed paths the change's `scope`
 // covers and how many fall outside. The scope is the block's in this message, else the ledger's
@@ -719,19 +727,27 @@ function testDiff(root, rel, base = 'HEAD') {
 // the debt was last called (`proof_owed`), so a turn is stopped for it once. A write is owed by who
 // made it: a node's stop answers for the node's writes and is called by its own `proof_owed` only;
 // the session's answers for every write, a node's unpaid one too, and no node's call spends its own.
+// Payment is the same: the session's proof pays for every write, a node's for its own alone (it may
+// have been measured in another tree), and neither for a write that landed while its check ran.
 function owedWrites(cwd, sid, agentId = null) {
-  let since = '';
-  const later = (r) => { if (r && r.session_id === sid && typeof r.ts === 'string' && r.ts > since) since = r.ts; };
-  for (const p of ledger.read(cwd, 'proofs')) if (p.measured === true) later(p);
+  // A record speaks for what stood when its stop began: the time it was written is later.
+  const at = (r) => (r && r.session_id === sid ? [r.began, r.ts].find((t) => t && typeof t === 'string') || '' : '');
+  const lastBy = (rows) => rows.reduce((m, r) => (at(r) > (m.get(r.node || null) || '') ? m.set(r.node || null, at(r)) : m), new Map());
+  const paidBy = lastBy(ledger.read(cwd, 'proofs').filter((p) => p.measured === true));
   const events = ledger.read(cwd, 'events');
-  for (const e of events) if (e.kind === 'proof_owed' && (e.node || null) === agentId) later(e);
+  const called = lastBy(events.filter((e) => e.kind === 'proof_owed')).get(agentId) || '';
+  const paid = paidBy.get(null) || '';
   const owed = new Map();
-  for (const e of events) if (e.kind === 'oracle_write' && e.session_id === sid && (!agentId || e.node === agentId) && typeof e.path === 'string' && typeof e.ts === 'string' && e.ts > since) owed.set(e.path, e);
+  for (const e of events) {
+    if (e.kind !== 'oracle_write' || e.session_id !== sid || (agentId && e.node !== agentId)) continue;
+    if (typeof e.path !== 'string' || typeof e.ts !== 'string' || e.ts <= called || e.ts <= paid) continue;
+    if (!e.node || e.ts > (paidBy.get(e.node) || '')) owed.set(e.path, e);
+  }
   return [...owed.values()];
 }
-function owe(cwd, owed, sid, agentId = null) {
+function owe(cwd, owed, sid, agentId, began) {
   const paths = owed.map((e) => e.path);
-  ledger.append(cwd, 'events', { kind: 'proof_owed', paths: paths.slice(0, 20), ...(agentId ? { node: agentId } : {}) }, sid);
+  ledger.append(cwd, 'events', { kind: 'proof_owed', began, paths: paths.slice(0, 20), ...(agentId ? { node: agentId } : {}) }, sid);
   return { action: 'owe', paths, checks: [...new Set(owed.map((e) => e.check).filter((c) => typeof c === 'string' && c))] };
 }
 
@@ -1074,14 +1090,17 @@ function judge(payload, env, out) {
   const meant = [...new Set(dropped)].filter((id) => !formed.has(id));
   out.form = meant;
   const sid = payload.session_id || null;
-  // A write the guard let through on an oracle owes a measured proof in the same turn.
-  const owed = owedWrites(cwd, sid, agentId);
+  const began = new Date().toISOString();   // what is written from here on, no proof of this stop has seen
+  // A write the guard let through on an oracle owes a measured proof in the same turn. A node whose
+  // proof would not be measured is not asked for one: the debt stays the session's.
+  const shared = sharesTree(payload, agentId, cwd);
+  const owed = shared ? [] : owedWrites(cwd, sid, agentId);
   // Recorded before anything is judged: a review and the proof it closes may end the same turn.
   const review = agentId ? null : findReview(message);
   const standing = !agentId && (review || found) ? standingChange(cwd, sid) : null;
   if (review) recordReview(standing, sid, review);
   if (!found && !contract && !decides.length && !unparsed) {
-    return owed.length && payload.stop_hook_active !== true ? owe(cwd, owed, sid, agentId) : { action: 'exit' };
+    return owed.length && payload.stop_hook_active !== true ? owe(cwd, owed, sid, agentId, began) : { action: 'exit' };
   }
   const info = repoInfo(cwd);
   const root = info ? info.root : cwd;
@@ -1098,7 +1117,7 @@ function judge(payload, env, out) {
   // The lifecycle block is persisted first and independently of the proof: a message that only
   // declares a phase records it and lets the turn end.
   if (contract) persistContract(root, contract.fields, sid, agentId);
-  if (!found) return owed.length && payload.stop_hook_active !== true ? owe(root, owed, sid, agentId) : { action: 'exit' };
+  if (!found) return owed.length && payload.stop_hook_active !== true ? owe(root, owed, sid, agentId, began) : { action: 'exit' };
   const agent = found.fields;
   const agentStatus = String(agent.status || '').trim();
   // The whole judgment (enforcing or not, the test overlay, the check) comes from the rules a human
@@ -1123,7 +1142,7 @@ function judge(payload, env, out) {
   const paths = info ? changedPaths(root, from).filter((rel) => !state.isOwn(root, rel, stateEvents)) : [];
   // The block's scope, else the ledger's: an empty `scope:` line records nothing, so it decides nothing either.
   const scope = (contract && contract.fields.scope) || (ledger.contracts(root).find((c) => c.id === contractId) || {}).scope;
-  const base = { kind: 'proof', contract: contractId, check: null, agent_check: agent.check || null, head: info ? info.head : null, agent_status: agentStatus, probes: agent.probes || null, pending, enforce, ...(agentId ? { node: agentId } : {}), ...(info ? { ...changeCost(root, from, loaded.rules, paths), ...scopeCoverage(scope, paths) } : {}) };
+  const base = { kind: 'proof', began, contract: contractId, check: null, agent_check: agent.check || null, head: info ? info.head : null, agent_status: agentStatus, probes: agent.probes || null, pending, enforce, ...(agentId ? { node: agentId } : {}), ...(info ? { ...changeCost(root, from, loaded.rules, paths), ...scopeCoverage(scope, paths) } : {}) };
 
   // An honest NOT_VERIFIED, or a status that claims nothing, needs no re-run. One of them asks:
   // `NOT_VERIFIED: impossible: <conflict>` says the obligation and the declared check contradict
@@ -1141,7 +1160,7 @@ function judge(payload, env, out) {
     }
   }
 
-  // A node's `VERIFIED` in a tree it shares with the session is measured over the whole of that tree,
+  // A gated node's `VERIFIED` in a tree it shares with the session is measured over the whole of that tree,
   // the session's diff included: nothing read here tells what the node wrote from what it found (an
   // ignored file, an index flag, a mode, a start record anyone can append), so no claim is waved through
   // as "not the node's". deferred: a node pays for the session's diff, until the host attributes writes.
@@ -1184,6 +1203,13 @@ function judge(payload, env, out) {
     ledger.append(root, 'proofs', { ...base, check, failed_before: null, passed_after: null, status: agentStatus, measured: null, reason }, sid);
     if (enforce && info && !check) ledger.append(root, 'events', { kind: 'unmeasured', agent_check: base.agent_check, paths: paths.slice(0, 20) }, sid);
     return { action: 'exit' };
+  }
+
+  // Never waved through and never refuted: the claim is lowered at once, and nothing runs.
+  if (shared) {
+    const status = `NOT_VERIFIED: ${REASONS.sharedTree}`;
+    ledger.append(root, 'proofs', { ...base, check, failed_before: null, passed_after: null, status, measured: null, reason: REASONS.sharedTree }, sid);
+    return { action: 'correct', unmeasured: true, block: renderProofBlock({ ...agent, status, pending }) };
   }
 
   const baseline = from ? `${from === info.head ? 'HEAD' : 'session start'}@${from.slice(0, 12)} + tests overlay` : 'empty tree + tests overlay';
@@ -1332,7 +1358,15 @@ function main() {
       if (form.length) block(form.slice(1).join('\n')); else rt.exitSoon(0);
       return;
     }
-    const lines = [
+    const lines = d.unmeasured ? [
+      'devanity oracle: nothing was measured, so nothing was found wrong. You share the session\'s tree,',
+      'and `VERIFIED` there is the session\'s to earn when it stops. Your block, with the status it can have:',
+      '',
+      d.block,
+      '',
+      'Give your report again, whole, with this block in place of yours. What you ran and what it returned',
+      'belongs in the report as you measured it. There is nothing to fix or run again for this.',
+    ] : [
       'devanity oracle: the proof block you wrote does not match what was measured. Corrected block:',
       '',
       d.block,
