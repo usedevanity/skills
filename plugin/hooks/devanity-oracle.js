@@ -732,17 +732,16 @@ function testDiff(root, rel, base = 'HEAD') {
 function owedWrites(cwd, sid, agentId = null) {
   // A record speaks for what stood when its stop began: the time it was written is later.
   const at = (r) => (r && r.session_id === sid ? [r.began, r.ts].find((t) => t && typeof t === 'string') || '' : '');
-  const last = (rows) => rows.reduce((t, r) => (at(r) > t ? at(r) : t), '');
-  const by = (rows, node) => rows.filter((r) => (r.node || null) === node);
-  const proofs = ledger.read(cwd, 'proofs').filter((p) => p.measured === true);
+  const lastBy = (rows) => rows.reduce((m, r) => (at(r) > (m.get(r.node || null) || '') ? m.set(r.node || null, at(r)) : m), new Map());
+  const paidBy = lastBy(ledger.read(cwd, 'proofs').filter((p) => p.measured === true));
   const events = ledger.read(cwd, 'events');
-  const called = last(by(events.filter((e) => e.kind === 'proof_owed'), agentId));
-  const paid = last(by(proofs, null));
+  const called = lastBy(events.filter((e) => e.kind === 'proof_owed')).get(agentId) || '';
+  const paid = paidBy.get(null) || '';
   const owed = new Map();
   for (const e of events) {
     if (e.kind !== 'oracle_write' || e.session_id !== sid || (agentId && e.node !== agentId)) continue;
     if (typeof e.path !== 'string' || typeof e.ts !== 'string' || e.ts <= called || e.ts <= paid) continue;
-    if (!e.node || e.ts > last(by(proofs, e.node))) owed.set(e.path, e);
+    if (!e.node || e.ts > (paidBy.get(e.node) || '')) owed.set(e.path, e);
   }
   return [...owed.values()];
 }
