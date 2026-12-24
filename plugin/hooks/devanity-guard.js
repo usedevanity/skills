@@ -926,7 +926,10 @@ function evaluate(payload, env, opts = {}) {
     let owes = '';
     if (enforce && granted.length) {
       owes = oracleContext(root, granted, sid);
-      for (const g of granted) ledger.append(root, 'events', { kind: 'oracle_write', tool, path: g.path, glob: g.glob, check: g.check, base: g.base }, sid);
+      const node = payload.agent_id ? { node: String(payload.agent_id) } : {};   // who owes the proof: the node that wrote, else the session
+      for (const g of granted) {
+        ledger.append(root, 'events', { kind: 'oracle_write', tool, path: g.path, glob: g.glob, check: g.check, base: g.base, ...node }, sid);
+      }
     }
     return { allow: true, context: [owes, fileRel ? principleContext(root, loaded, fileRel, sid) : '', ...away.contexts].filter(Boolean).join('\n') };
   }

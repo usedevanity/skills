@@ -69,7 +69,7 @@
           {
             "type": "command",
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/devanity-oracle.js\"",
-            "timeout": 150,
+            "timeout": 900,
             "statusMessage": "devanity: measuring the proof block..."
           }
         ]
@@ -81,7 +81,7 @@
           {
             "type": "command",
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/devanity-oracle.js\"",
-            "timeout": 150,
+            "timeout": 900,
             "statusMessage": "devanity: measuring the node's proof block..."
           }
         ]

@@ -205,6 +205,15 @@ function main() {
         }
       } catch (e) { try { ledger.append(payload.cwd || process.cwd(), 'events', { kind: 'session_start_error', step: 'anchor', ...rt.errorTrace(e) }, String(payload.session_id)); } catch (_) { /* the trace is best effort */ } }
     }
+    // What the tree holds as a node begins: its stop is measured over the tree only if this moved.
+    if (event === 'SubagentStart' && payload.session_id && rt.readState() !== 'off' && !['verifier', 'worker'].includes(rt.agentRole(payload.agent_type))) {
+      const cwd = payload.cwd || process.cwd();
+      try { require('./devanity-oracle').recordNodeStart(cwd, String(payload.session_id), payload.agent_id); }
+      catch (e) {
+        try { ledger.append(cwd, 'events', { kind: 'node_start_error', ...rt.errorTrace(e) }, String(payload.session_id)); }
+        catch (_) { /* the trace is best effort */ }
+      }
+    }
     let context = '';
     try { context = contextFor(payload); } catch (e) { context = rt.FALLBACK_KERNEL; }
     rt.emit(event, context);
