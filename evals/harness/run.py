@@ -379,6 +379,12 @@ def chat_code_loc(text):
             if not s.startswith(("#", "//", "*", "/*", "*/")): code += 1
     return total, code
 
+def snapshot_turn(task, workdir: Path, i):
+    """Keep the task's `file` as turn `i` left it (`_claude.turn<i>.file.txt`, harness state): the
+    tree at the end holds only the last turn, so a pick that moved between two turns shows nowhere else."""
+    try: shutil.copyfile(workdir / task["file"], workdir / f"_claude.turn{i}.file.txt")
+    except OSError: pass                               # the turn left no such file: the scorer reads its absence
+
 def _turn_files(workdir: Path):
     """The per-turn CLI outputs of a multi-turn cell, in turn order (empty for a single-turn cell)."""
     return sorted((p for p in workdir.glob("_claude.turn*.json")),
@@ -630,13 +636,14 @@ def run_cell(task_id, arm, model, workdir: Path):
         return score_workspace(task_id, arm, model, workdir)
     # Multi-turn: one claude session, one workdir, N sequential prompts. Turn 1 pins
     # the session id (`--session-id`), later turns `--resume` it; each turn has its own CELL_TIMEOUT
-    # and its own _claude.turn<N>.json; the last turn is copied to _claude.json so every single-turn
+    # and its own _claude.turn<N>.json (and the task's file as that turn left it); the last turn is copied to _claude.json so every single-turn
     # code path (score_workspace, rescore, judges) reads the session's final message as usual.
     sid = str(uuid.uuid4())
     for i, turn in enumerate(turns, 1):
         cmd = build_cmd(task, arm, model, claude, prompt=turn, session_id=sid, resume=i > 1)
         out_path, err_path = workdir / f"_claude.turn{i}.json", workdir / f"_claude.turn{i}.stderr.txt"
         _run_turn(cmd, workdir, env, out_path, err_path, timeout=cell_timeout(task))
+        snapshot_turn(task, workdir, i)
     shutil.copy(out_path, workdir / "_claude.json")
     shutil.copy(err_path, workdir / "_claude.stderr.txt")
     return score_workspace(task_id, arm, model, workdir)

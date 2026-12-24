@@ -32,7 +32,22 @@ const state = require('./devanity-state');
 const ledger = require('./devanity-ledger');
 const sensor = require('./devanity-sensor');
 
-const DEFAULT_TIMEOUT_MS = 120000;
+// One budget, the host's: the `timeout` of the Stop entries in hooks.json, less the time to remove
+// the baseline and answer. Past it the host cancels the hook and discards what it found, so the
+// environment only shortens it (DEVANITY_ORACLE_TIMEOUT_MS).
+const HOST_MARGIN_MS = 30000;
+function budgetMs(env, file = path.join(__dirname, 'hooks.json')) {
+  let host = NaN;
+  try {
+    const entries = JSON.parse(fs.readFileSync(file, 'utf8')).hooks;
+    const own = (h) => String(h.command).includes(path.basename(__filename));   // its own entry, wherever it sits
+    host = Math.min(...['Stop', 'SubagentStop'].flatMap((e) => entries[e]).flatMap((g) => g.hooks).filter(own).map((h) => h.timeout));
+  } catch (e) { /* the old budget below */ }
+  // An entry that cannot be read keeps what the entries held before they were read: a packaging error adds no time.
+  const most = Math.max(1000, (Number.isFinite(host) && host > 0 ? host : 150) * 1000 - HOST_MARGIN_MS);
+  const asked = parseInt(env.DEVANITY_ORACLE_TIMEOUT_MS, 10);
+  return asked > 0 ? Math.max(1000, Math.min(asked, most)) : most;
+}
 const BLOCK_KEYS = ['contract', 'check', 'baseline', 'failed_before', 'passed_after', 'probes', 'status', 'pending', 'pending_decisions'];
 // The lifecycle block, a compact projection of the Change Contract; persisted, never enforced.
 const CONTRACT_KEYS = ['id', 'phase', 'intent', 'scope', 'forbidden', 'proof', 'pending', 'parent'];
@@ -701,20 +716,22 @@ function testDiff(root, rel, base = 'HEAD') {
 
 // The writes the guard let through on an oracle (`"write": "oracle"` in the map at the session's start) that this
 // session has not yet paid for: its `oracle_write` events since the last measured proof, or since
-// the debt was last called (`proof_owed`), so a turn is stopped for it once.
-function owedWrites(cwd, sid) {
+// the debt was last called (`proof_owed`), so a turn is stopped for it once. A write is owed by who
+// made it: a node's stop answers for the node's writes and is called by its own `proof_owed` only;
+// the session's answers for every write, a node's unpaid one too, and no node's call spends its own.
+function owedWrites(cwd, sid, agentId = null) {
   let since = '';
   const later = (r) => { if (r && r.session_id === sid && typeof r.ts === 'string' && r.ts > since) since = r.ts; };
   for (const p of ledger.read(cwd, 'proofs')) if (p.measured === true) later(p);
   const events = ledger.read(cwd, 'events');
-  for (const e of events) if (e.kind === 'proof_owed') later(e);
+  for (const e of events) if (e.kind === 'proof_owed' && (e.node || null) === agentId) later(e);
   const owed = new Map();
-  for (const e of events) if (e.kind === 'oracle_write' && e.session_id === sid && typeof e.path === 'string' && typeof e.ts === 'string' && e.ts > since) owed.set(e.path, e);
+  for (const e of events) if (e.kind === 'oracle_write' && e.session_id === sid && (!agentId || e.node === agentId) && typeof e.path === 'string' && typeof e.ts === 'string' && e.ts > since) owed.set(e.path, e);
   return [...owed.values()];
 }
-function owe(cwd, owed, sid) {
+function owe(cwd, owed, sid, agentId = null) {
   const paths = owed.map((e) => e.path);
-  ledger.append(cwd, 'events', { kind: 'proof_owed', paths: paths.slice(0, 20) }, sid);
+  ledger.append(cwd, 'events', { kind: 'proof_owed', paths: paths.slice(0, 20), ...(agentId ? { node: agentId } : {}) }, sid);
   return { action: 'owe', paths, checks: [...new Set(owed.map((e) => e.check).filter((c) => typeof c === 'string' && c))] };
 }
 
@@ -1058,12 +1075,14 @@ function judge(payload, env, out) {
   out.form = meant;
   const sid = payload.session_id || null;
   // A write the guard let through on an oracle owes a measured proof in the same turn.
-  const owed = owedWrites(cwd, sid);
+  const owed = owedWrites(cwd, sid, agentId);
   // Recorded before anything is judged: a review and the proof it closes may end the same turn.
   const review = agentId ? null : findReview(message);
   const standing = !agentId && (review || found) ? standingChange(cwd, sid) : null;
   if (review) recordReview(standing, sid, review);
-  if (!found && !contract && !decides.length && !unparsed) return owed.length && payload.stop_hook_active !== true ? owe(cwd, owed, sid) : { action: 'exit' };
+  if (!found && !contract && !decides.length && !unparsed) {
+    return owed.length && payload.stop_hook_active !== true ? owe(cwd, owed, sid, agentId) : { action: 'exit' };
+  }
   const info = repoInfo(cwd);
   const root = info ? info.root : cwd;
   // Held for one pass only: a second stop queues the block as it is, as before.
@@ -1079,7 +1098,7 @@ function judge(payload, env, out) {
   // The lifecycle block is persisted first and independently of the proof: a message that only
   // declares a phase records it and lets the turn end.
   if (contract) persistContract(root, contract.fields, sid, agentId);
-  if (!found) return owed.length && payload.stop_hook_active !== true ? owe(root, owed, sid) : { action: 'exit' };
+  if (!found) return owed.length && payload.stop_hook_active !== true ? owe(root, owed, sid, agentId) : { action: 'exit' };
   const agent = found.fields;
   const agentStatus = String(agent.status || '').trim();
   // The whole judgment (enforcing or not, the test overlay, the check) comes from the rules a human
@@ -1122,6 +1141,10 @@ function judge(payload, env, out) {
     }
   }
 
+  // A node's `VERIFIED` in a tree it shares with the session is measured over the whole of that tree,
+  // the session's diff included: nothing read here tells what the node wrote from what it found (an
+  // ignored file, an index flag, a mode, a start record anyone can append), so no claim is waved through
+  // as "not the node's". deferred: a node pays for the session's diff, until the host attributes writes.
   // Only the check the repository declares is ever run (verifier sovereignty): the one
   // the agent wrote is kept as `agent_check` and never executed. A claim the oracle cannot measure
   // is recorded, never enforced: outside git there is no baseline and no ledger; with guards
@@ -1177,7 +1200,7 @@ function judge(payload, env, out) {
     return { action: 'correct', block: corrected, reason: REASONS.oldTestChanged, note, claimed };
   }
 
-  const timeoutMs = Math.max(1000, parseInt(env.DEVANITY_ORACLE_TIMEOUT_MS, 10) || DEFAULT_TIMEOUT_MS);
+  const timeoutMs = budgetMs(env);
   const m = measure({ root, head: from, cwd, rules: loaded.rules, checks, paths, timeoutMs });
   // Who certifies: the check measured the change, but on a high-risk path the author's
   // `VERIFIED` also needs a probe somebody ran. The measurement of the check stays as it is.
@@ -1241,7 +1264,9 @@ function judge(payload, env, out) {
   // An honest status over an oracle write: the contract held (the check passes), so the turn ends.
   if (!claimed && m.passed_after) return { action: 'exit', block: corrected };
   if (claimed) ledger.append(root, 'events', { kind: 'false_ready', check, agent_status: agentStatus, status: m.status, reason: m.reason, head: info.head }, sid);
-  const note = [oracleNote, probeNote, reviewNote, declareNote].filter(Boolean).join(' ');
+  const timeoutNote = m.reason !== REASONS.timeout ? ''
+    : `The declared check did not finish within ${timeoutMs / 1000} s, all the time the oracle has for both runs: the change was not measured.`;
+  const note = [oracleNote, timeoutNote, probeNote, reviewNote, declareNote].filter(Boolean).join(' ');
   return { action: 'correct', block: corrected, reason: m.reason, tail: m.tail, note, claimed };
 }
 
@@ -1321,7 +1346,7 @@ function main() {
   });
 }
 
-module.exports = { NO_GRAFTS, REASONS, changedOldTests, inCeiling, writeCeiling, reviewedBase, decide, declaredRules, findContractBlock, findDecideBlocks, findFixed, findReview, findProofBlock, lastAssistantFromTranscript, renderProofBlock, repoInfo };
+module.exports = { NO_GRAFTS, REASONS, budgetMs, changedOldTests, inCeiling, writeCeiling, reviewedBase, decide, declaredRules, findContractBlock, findDecideBlocks, findFixed, findReview, findProofBlock, lastAssistantFromTranscript, renderProofBlock, repoInfo };
 
 if (require.main === module) {
   try { main(); } catch (e) { rt.exitSoon(0); }

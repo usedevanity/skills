@@ -1,0 +1,9 @@
+{
+  "axis": "`evals/harness/**` × rodada-antes-do-kernel",
+  "rule": "texto de kernel só muda depois de uma rodada ao vivo mostrar a falha no eixo que ele promete mover",
+  "chosen": "estreita",
+  "status": "decided",
+  "decided": "2026-12-24T11:28:18.340Z",
+  "id": "G-001",
+  "question": "Rodar uma rodada ao vivo estreita antes de trocar a frase do kernel?"
+}

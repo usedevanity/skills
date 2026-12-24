@@ -187,6 +187,14 @@
           "from": [
             "G-001"
           ]
+        },
+        {
+          "id": "P-012",
+          "rule": "texto de kernel só muda depois de uma rodada ao vivo mostrar a falha no eixo que ele promete mover",
+          "kind": "trade",
+          "from": [
+            "G-001"
+          ]
         }
       ]
     },
