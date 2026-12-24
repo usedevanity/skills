@@ -1025,13 +1025,13 @@ const NODE_DIFF_MOST = { files: 2000, bytes: 64 * 1024 * 1024 };
 function recordNodeStart(cwd, sid, agentId) {
   if (!sid || !AGENT_ID.test(String(agentId || ''))) return;
   const s = standingChange(cwd, sid, NODE_DIFF_MOST);
-  if (s && s.diff) ledger.append(s.root, 'events', { kind: 'node_start', node: String(agentId), diff: s.diff }, sid);
+  if (s && s.diff) ledger.append(s.root, 'events', { kind: 'node_start', node: String(agentId), root: s.root, diff: s.diff }, sid);
 }
 function unmovedSinceNodeStart(cwd, sid, agentId) {
   const s = standingChange(cwd, sid, NODE_DIFF_MOST);
   if (!s || !s.diff) return false;
   const began = ledger.read(s.root, 'events').filter((e) => e.kind === 'node_start' && e.node === agentId && e.session_id === sid).pop();
-  return !!began && began.diff === s.diff;
+  return !!began && began.root === s.root && began.diff === s.diff;   // the same tree: another one holding the same bytes is not it
 }
 // The last review of this very change passed.
 function reviewPassed(root, diff) {
@@ -1157,8 +1157,9 @@ function judge(payload, env, out) {
 
   // A node that left the shared tree as it found it holds nothing of its own there: its claim is of
   // work elsewhere (another repository, a report), and the tree's diff is the session's, which the
-  // session's own Stop answers for. Recorded, never corrected with the session's check. A node in its
-  // own worktree, one that wrote on an oracle, or one whose start left no fingerprint is measured.
+  // session's own Stop answers for. Recorded, never corrected with the session's check. A node that
+  // wrote on an oracle, one whose start left no fingerprint of this very tree, or one in a worktree
+  // the oracle resolved for it is measured.
   if (agentId && !owed.length && cwd === nodeCwd(payload, null) && unmovedSinceNodeStart(cwd, sid, agentId)) {
     const said = { failed_before: agent.failed_before || null, passed_after: agent.passed_after || null, status: agentStatus || null };
     ledger.append(root, 'proofs', { ...base, ...said, measured: null, reason: REASONS.nodeElsewhere }, sid);

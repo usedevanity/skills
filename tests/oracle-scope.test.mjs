@@ -158,4 +158,19 @@ describe('oracle: a node\'s claim is measured over the shared tree only when the
     const unseen = await stop(e, VERIFIED, node('a5'));
     assert.equal(unseen && unseen.decision, 'block', 'no record of the start: measured as before');
   });
+
+  test('the fingerprint is of one tree: a node that began in the session\'s and stops in its own worktree is measured there', async () => {
+    const d = await repo();
+    write(d, 'billing/mod.js', BROKEN);                     // the session's diff, as the node's start reads it
+    await nodeStarts(d, 'a6');
+    const wt = fresh('wt');
+    assert.equal(git(d, 'worktree', 'add', '-q', '--detach', wt).status, 0);
+    write(wt, 'billing/mod.js', BROKEN);                    // the same bytes, written by the node in its own tree
+    const r = await run(ORACLE, { cwd: wt, input: JSON.stringify({ hook_event_name: 'SubagentStop', session_id: 's1', cwd: wt,
+      agent_transcript_path: join(wt, 'nope.jsonl'), stop_hook_active: false, last_assistant_message: VERIFIED, ...node('a6') }) });
+    assert.equal(r.code, 0, r.stderr);
+    const out = r.stdout ? JSON.parse(r.stdout) : null;
+    assert.equal(out && out.decision, 'block', 'another tree holding the same change is not the tree the node found');
+    assert.ok(out.reason.includes('NOT_VERIFIED: check fails after'), out.reason);
+  });
 });
