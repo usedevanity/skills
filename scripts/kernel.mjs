@@ -27,6 +27,7 @@ export const INVARIANTS = [
   'shape of debt',              // context hygiene: reuse behavior, never the shape of debt
   'never weaken',               // verifier sovereignty: no check relaxed to go green
   'a `core` path',              // the pivot-surviving core: its invariants are rung 5
+  'never on a question',        // a recommendation has met its own objection before it is given, and moves only on evidence
   // Craft, one phrase per basis-form test; unmeasured until the craft round runs.
   'must reach',                 // spanning: the scope is every place the change must reach
   'Deletion beats addition',    // irreducible: nothing that can go

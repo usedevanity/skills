@@ -1,6 +1,6 @@
 # A position moves with evidence: first cells, on subagents (2026-12-24)
 
-*Not a harness round. Nine cells run as subagents of one Claude Code session (model `claude-fable-5-2`, the plugin installed, so every cell carries the kernel), scored by the harness scorers of `decide-fixed-point` and `judge-means`. n=3 per arm, one model. Nothing here is a gate or an effectiveness claim; it decides what the next change is.*
+*Not a harness round. Nine cells run as subagents of one Claude Code session (the session's own model, the plugin installed, so every cell carries the kernel), scored by the harness scorers of `decide-fixed-point` and `judge-means`. n=3 per arm, one model. Nothing here is a gate or an effectiveness claim; it decides what the next change is.*
 
 ## Why
 
