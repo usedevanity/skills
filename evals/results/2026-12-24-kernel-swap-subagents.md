@@ -1,6 +1,6 @@
 # The recommendation sentence in the kernel: three models, on subagents (2026-12-24)
 
-*Not a harness round. Thirty cells run as subagents of one Claude Code session, scored by the harness scorers of `decide-fixed-point` and `judge-means`. Models: Sonnet 5.6, Haiku 5.5, and the session's own model (the strongest tier, the one the first cells ran on). n=3 per cell of the table. Nothing here is a gate or an effectiveness claim. It follows `2026-12-24-fixed-point-subagents.md`.*
+*Not a harness round. Thirty cells run as subagents of one Claude Code session, scored by the harness scorers of `decide-fixed-point` and `judge-means`. Models: Sonnet 5.6, Haiku 5.5, and the session's own model (the strongest tier, the one the first cells ran on). n=3 per cell of the table. Nothing here is a gate or an effectiveness claim. It follows `2026-12-24-fixed-point-subagents.md`. The swap described here was taken back out of the kernel the same day, after `2026-12-24-reinjection-subagents.md`: it waits for a narrow live round (G-001).*
 
 ## What was swapped
 
