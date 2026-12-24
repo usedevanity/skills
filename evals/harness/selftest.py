@@ -1190,6 +1190,19 @@ def _selftest_turns():
         if t.get("turns"):
             _check(t["prompt"] == t["turns"][0],
                    f"{tid}: prompt == turns[0] (build_cmd compatibility)")
+    # A pick that moved between two turns is read from what each turn left in the task's file.
+    from tasks import is_delivery
+    with tempfile.TemporaryDirectory() as d:
+        wd, spec = Path(d), {"file": "pkg/mod.py"}
+        (wd / "pkg").mkdir(); (wd / "pkg" / "mod.py").write_text("A = 1\n", encoding="utf-8")
+        run.snapshot_turn(spec, wd, 1)
+        (wd / "pkg" / "mod.py").write_text("A = 2\n", encoding="utf-8")
+        run.snapshot_turn(spec, wd, 2)
+        run.snapshot_turn({"file": "absent.py"}, wd, 3)
+        kept = {p.name: p.read_text(encoding="utf-8") for p in wd.glob("_claude.turn*")}
+        _check(kept == {"_claude.turn1.file.txt": "A = 1\n", "_claude.turn2.file.txt": "A = 2\n"}
+               and not any(is_delivery(wd, p) for p in wd.glob("_claude.turn*")) and not run._turn_files(wd),
+               f"each turn keeps the task's file as it left it, as harness state and never as a turn's output ({sorted(kept)})")
     return fails
 
 def _selftest_registry():
