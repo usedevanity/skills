@@ -36,13 +36,15 @@ const sensor = require('./devanity-sensor');
 // the baseline and answer. Past it the host cancels the hook and discards what it found, so the
 // environment only shortens it (DEVANITY_ORACLE_TIMEOUT_MS).
 const HOST_MARGIN_MS = 30000;
-function budgetMs(env) {
-  let host = 150;   // what the entries held before they were read: a packaging error keeps the old budget
+function budgetMs(env, file = path.join(__dirname, 'hooks.json')) {
+  let host = NaN;
   try {
-    const entries = JSON.parse(fs.readFileSync(path.join(__dirname, 'hooks.json'), 'utf8')).hooks;
-    host = Math.min(...['Stop', 'SubagentStop'].map((e) => entries[e][0].hooks[0].timeout));
-  } catch (e) { /* the default above */ }
-  const most = Math.max(1000, (host > 0 ? host : 150) * 1000 - HOST_MARGIN_MS);
+    const entries = JSON.parse(fs.readFileSync(file, 'utf8')).hooks;
+    const own = (h) => String(h.command).includes(path.basename(__filename));   // its own entry, wherever it sits
+    host = Math.min(...['Stop', 'SubagentStop'].flatMap((e) => entries[e]).flatMap((g) => g.hooks).filter(own).map((h) => h.timeout));
+  } catch (e) { /* the old budget below */ }
+  // An entry that cannot be read keeps what the entries held before they were read: a packaging error adds no time.
+  const most = Math.max(1000, (Number.isFinite(host) && host > 0 ? host : 150) * 1000 - HOST_MARGIN_MS);
   const asked = parseInt(env.DEVANITY_ORACLE_TIMEOUT_MS, 10);
   return asked > 0 ? Math.max(1000, Math.min(asked, most)) : most;
 }
@@ -57,7 +59,6 @@ const REASONS = {
   noDeclaredCheck: 'no declared check (devanity.rules.json at HEAD names none for the changed paths)',
   timeout: 'timeout',
   oldTestChanged: 'old test changed',
-  nodeElsewhere: 'the node left this tree as it found it',
   noProbe: 'no probe on a high-risk change',
   noSurfaceProbe: 'no probe on a new surface',
   noSurfaceReview: 'no review on a new surface',
@@ -988,10 +989,10 @@ function heldAt(abs, left, inside) {
   if (inside && --left.files < 0) throw new Error('too many files');
   return hashFile(abs, left);
 }
-function diffId(root, paths, most = { files: DIFF_FILES_MAX, bytes: DIFF_BYTES_MAX }) {
+function diffId(root, paths) {
   const sorted = [...paths].sort();
   if (sorted.some((rel) => rel.includes('\uFFFD'))) return null;
-  const left = { ...most };
+  const left = { files: DIFF_FILES_MAX, bytes: DIFF_BYTES_MAX };
   try {
     return crypto.createHash('sha256').update(JSON.stringify(sorted.map((rel) => [rel, heldAt(path.join(root, rel), left, false)]))).digest('hex');
   } catch (e) { return null; }
@@ -1009,29 +1010,14 @@ function recordReview(standing, sid, verdict) {
 }
 // The change as it stands when the turn ends, named once and before the check runs: a check that
 // writes as it runs must not move the change away from the review that read it.
-function standingChange(cwd, sid, most) {
+function standingChange(cwd, sid) {
   const info = repoInfo(cwd);
   if (!info) return null;
   const { from } = sessionFrom(info, info.root, sid);
   // A record a hook wrote is no part of the change a review read: closing a finding moves nothing.
   const events = ledger.read(info.root, 'events');
   const paths = changedPaths(info.root, from).filter((rel) => !state.isOwn(info.root, rel, events));
-  return { root: info.root, head: info.head, diff: diffId(info.root, paths, most) };
-}
-// What the shared tree held when a node began, read inside the 5 s its start hook has, and again at
-// its stop: the same reading both times, so a change too large to read here is one the node is
-// measured over, as a node whose start left no record is.
-const NODE_DIFF_MOST = { files: 2000, bytes: 64 * 1024 * 1024 };
-function recordNodeStart(cwd, sid, agentId) {
-  if (!sid || !AGENT_ID.test(String(agentId || ''))) return;
-  const s = standingChange(cwd, sid, NODE_DIFF_MOST);
-  if (s && s.diff) ledger.append(s.root, 'events', { kind: 'node_start', node: String(agentId), root: s.root, diff: s.diff }, sid);
-}
-function unmovedSinceNodeStart(cwd, sid, agentId) {
-  const s = standingChange(cwd, sid, NODE_DIFF_MOST);
-  if (!s || !s.diff) return false;
-  const began = ledger.read(s.root, 'events').filter((e) => e.kind === 'node_start' && e.node === agentId && e.session_id === sid).pop();
-  return !!began && began.root === s.root && began.diff === s.diff;   // the same tree: another one holding the same bytes is not it
+  return { root: info.root, head: info.head, diff: diffId(info.root, paths) };
 }
 // The last review of this very change passed.
 function reviewPassed(root, diff) {
@@ -1155,17 +1141,10 @@ function judge(payload, env, out) {
     }
   }
 
-  // A node that left the shared tree as it found it holds nothing of its own there: its claim is of
-  // work elsewhere (another repository, a report), and the tree's diff is the session's, which the
-  // session's own Stop answers for. Recorded, never corrected with the session's check. A node that
-  // wrote on an oracle, one whose start left no fingerprint of this very tree, or one in a worktree
-  // the oracle resolved for it is measured.
-  if (agentId && !owed.length && cwd === nodeCwd(payload, null) && unmovedSinceNodeStart(cwd, sid, agentId)) {
-    const said = { failed_before: agent.failed_before || null, passed_after: agent.passed_after || null, status: agentStatus || null };
-    ledger.append(root, 'proofs', { ...base, ...said, measured: null, reason: REASONS.nodeElsewhere }, sid);
-    return { action: 'exit' };
-  }
-
+  // A node's `VERIFIED` in a tree it shares with the session is measured over the whole of that tree,
+  // the session's diff included: nothing read here tells what the node wrote from what it found (an
+  // ignored file, an index flag, a mode, a start record anyone can append), so no claim is waved through
+  // as "not the node's". deferred: a node pays for the session's diff, until the host attributes writes.
   // Only the check the repository declares is ever run (verifier sovereignty): the one
   // the agent wrote is kept as `agent_check` and never executed. A claim the oracle cannot measure
   // is recorded, never enforced: outside git there is no baseline and no ledger; with guards
@@ -1286,8 +1265,7 @@ function judge(payload, env, out) {
   if (!claimed && m.passed_after) return { action: 'exit', block: corrected };
   if (claimed) ledger.append(root, 'events', { kind: 'false_ready', check, agent_status: agentStatus, status: m.status, reason: m.reason, head: info.head }, sid);
   const timeoutNote = m.reason !== REASONS.timeout ? ''
-    : `The declared check did not finish within ${timeoutMs / 1000} s, all the time the oracle has:`
-      + ' that says nothing about the change, and there is no cause in it to fix.';
+    : `The declared check did not finish within ${timeoutMs / 1000} s, all the time the oracle has for both runs: the change was not measured.`;
   const note = [oracleNote, timeoutNote, probeNote, reviewNote, declareNote].filter(Boolean).join(' ');
   return { action: 'correct', block: corrected, reason: m.reason, tail: m.tail, note, claimed };
 }
@@ -1368,7 +1346,7 @@ function main() {
   });
 }
 
-module.exports = { NO_GRAFTS, REASONS, budgetMs, recordNodeStart, changedOldTests, inCeiling, writeCeiling, reviewedBase, decide, declaredRules, findContractBlock, findDecideBlocks, findFixed, findReview, findProofBlock, lastAssistantFromTranscript, renderProofBlock, repoInfo };
+module.exports = { NO_GRAFTS, REASONS, budgetMs, changedOldTests, inCeiling, writeCeiling, reviewedBase, decide, declaredRules, findContractBlock, findDecideBlocks, findFixed, findReview, findProofBlock, lastAssistantFromTranscript, renderProofBlock, repoInfo };
 
 if (require.main === module) {
   try { main(); } catch (e) { rt.exitSoon(0); }

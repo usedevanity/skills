@@ -94,6 +94,16 @@ describe('oracle: the budget has one owner, the timeout the host is given', () =
     assert.equal(oracle.budgetMs({ DEVANITY_ORACLE_TIMEOUT_MS: 'soon' }), oracle.budgetMs({}));
   });
 
+  test('the timeout read is the oracle\'s own entry, wherever it sits, and an entry that cannot be read adds no time', () => {
+    const at = (hooks) => { const f = join(fresh('cfg'), 'hooks.json'); writeFileSync(f, JSON.stringify({ hooks })); return f; };
+    const other = { hooks: [{ type: 'command', command: 'node other.js', timeout: 900 }] };
+    const mine = (timeout) => ({ hooks: [{ type: 'command', command: 'node "${CLAUDE_PLUGIN_ROOT}/hooks/devanity-oracle.js"', timeout }] });
+    assert.equal(oracle.budgetMs({}, at({ Stop: [other, mine(60)], SubagentStop: [mine(60)] })), 30000);
+    assert.equal(oracle.budgetMs({}, at({ Stop: [other], SubagentStop: [other] })), 120000, 'no entry of its own: the budget the oracle had before');
+    assert.equal(oracle.budgetMs({}, join(temp, 'absent.json')), 120000);
+    assert.equal(oracle.budgetMs({}, at({ Stop: [mine('soon')], SubagentStop: [mine(900)] })), 120000);
+  });
+
   test('a check that outlives the budget is told as that: the time it had, and that the change was not measured', async () => {
     const d = fresh();
     git(d, 'init', '-q');
@@ -104,7 +114,7 @@ describe('oracle: the budget has one owner, the timeout the host is given', () =
     const out = await stop(d, VERIFIED, null, baseEnv({ DEVANITY_ORACLE_TIMEOUT_MS: '1500' }));
     assert.equal(out.decision, 'block');
     assert.ok(out.reason.includes('NOT_VERIFIED: timeout'), out.reason);
-    assert.ok(/did not finish within 1\.5 s/.test(out.reason) && out.reason.includes('says nothing about the change'), out.reason);
+    assert.ok(/did not finish within 1\.5 s/.test(out.reason) && out.reason.includes('the change was not measured'), out.reason);
   });
 });
 
@@ -133,44 +143,35 @@ describe('oracle: a write on an oracle is owed by who made it', () => {
   });
 });
 
-describe('oracle: a node\'s claim is measured over the shared tree only when the tree moved while it lived', () => {
-  test('a tree left as the node found it holds nothing of the node\'s: the claim is recorded, never corrected with the session\'s check', async () => {
+describe('oracle: a node\'s claim in a tree it shares with the session is measured over all of it', () => {
+  // Pinned from a design that was tried and refuted: a fingerprint of the change taken at the node's
+  // start, and a claim recorded unmeasured when the stop found it unchanged. An ignored file, an index
+  // flag, a file mode and a start record appended from a shell all moved the tree without moving it.
+  test('a node that found the session\'s change failing and touched nothing is corrected with the tree\'s check', async () => {
     const d = await repo();
-    await edit(d, 'billing/mod.js'); write(d, 'billing/mod.js', BROKEN);   // the session's own unfinished work
+    await edit(d, 'billing/mod.js'); write(d, 'billing/mod.js', BROKEN);
     await nodeStarts(d, 'a3');
-    assert.equal(await stop(d, VERIFIED, node('a3')), null, 'the node worked elsewhere');
-    const p = ledger.read(d, 'proofs').at(-1);
-    assert.equal(p.node, 'a3'); assert.equal(p.measured, null); assert.equal(p.reason, oracle.REASONS.nodeElsewhere);
-    assert.equal(events(d, 'false_ready').length, 0);
-    assert.equal((await stop(d, 'Still working.')).decision, 'block', 'the node\'s stop paid nothing of the session\'s');
-  });
-
-  test('a tree that moved while the node lived is measured, and so is a node whose start left no record', async () => {
-    const d = await repo();
-    await nodeStarts(d, 'a4');
-    await edit(d, 'billing/mod.js', node('a4')); write(d, 'billing/mod.js', BROKEN);
-    const out = await stop(d, VERIFIED, node('a4'));
+    const out = await stop(d, VERIFIED, node('a3'));
     assert.equal(out && out.decision, 'block');
     assert.ok(out.reason.includes('NOT_VERIFIED: check fails after'), out.reason);
-
-    const e = await repo();
-    await edit(e, 'billing/mod.js'); write(e, 'billing/mod.js', BROKEN);
-    const unseen = await stop(e, VERIFIED, node('a5'));
-    assert.equal(unseen && unseen.decision, 'block', 'no record of the start: measured as before');
+    assert.equal(ledger.read(d, 'proofs').at(-1).measured, true);
   });
 
-  test('the fingerprint is of one tree: a node that began in the session\'s and stops in its own worktree is measured there', async () => {
-    const d = await repo();
-    write(d, 'billing/mod.js', BROKEN);                     // the session's diff, as the node's start reads it
-    await nodeStarts(d, 'a6');
-    const wt = fresh('wt');
-    assert.equal(git(d, 'worktree', 'add', '-q', '--detach', wt).status, 0);
-    write(wt, 'billing/mod.js', BROKEN);                    // the same bytes, written by the node in its own tree
-    const r = await run(ORACLE, { cwd: wt, input: JSON.stringify({ hook_event_name: 'SubagentStop', session_id: 's1', cwd: wt,
-      agent_transcript_path: join(wt, 'nope.jsonl'), stop_hook_active: false, last_assistant_message: VERIFIED, ...node('a6') }) });
-    assert.equal(r.code, 0, r.stderr);
-    const out = r.stdout ? JSON.parse(r.stdout) : null;
-    assert.equal(out && out.decision, 'block', 'another tree holding the same change is not the tree the node found');
+  test('what git does not list still counts: a file the repository ignores, written by the node, fails its claim', async () => {
+    const d = fresh();
+    git(d, 'init', '-q');
+    writeFileSync(join(d, 'devanity.rules.json'), JSON.stringify({ version: 1, paths: { 'src/**': { tier: 'normal', check: 'node --test src/a.test.js' } } }));
+    writeFileSync(join(d, '.gitignore'), 'dist/\n');
+    mkdirSync(join(d, 'src'));
+    write(d, 'src/a.js', "let f = () => 3; try { f = require('../dist/a.js'); } catch (e) { /* not built */ }\nmodule.exports = f;\n");
+    write(d, 'src/a.test.js', "const t=require('node:test');const a=require('node:assert');t('three',()=>a.equal(require('./a.js')(),3));\n");
+    git(d, 'add', '-A'); git(d, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-qm', 'c');
+    await run(INJECT, { args: ['SessionStart'], input: JSON.stringify({ hook_event_name: 'SessionStart', session_id: 's1', cwd: d, source: 'startup' }), cwd: d });
+    write(d, 'src/b.js', 'module.exports = 1;\n');           // the session's own change, so there is a diff to measure
+    await nodeStarts(d, 'a4');
+    mkdirSync(join(d, 'dist')); write(d, 'dist/a.js', 'module.exports = () => 4;\n');
+    const out = await stop(d, VERIFIED, node('a4'), baseEnv({ DEVANITY_GUARDS: 'on' }));
+    assert.equal(out && out.decision, 'block');
     assert.ok(out.reason.includes('NOT_VERIFIED: check fails after'), out.reason);
   });
 });
