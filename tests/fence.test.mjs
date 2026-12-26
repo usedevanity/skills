@@ -33,6 +33,10 @@ test('the kernel asks for the test that pins a reason found only in history', ()
   for (const file of [skill('SKILL.md'), read('AGENTS.md')]) assert.match(file, /pin with a test a why you found only in history/);
 });
 
+test('the kernel puts the fence before the cut, and bounds the cut to the change', () => {
+  for (const text of [skill('SKILL.md'), read('AGENTS.md')]) assert.match(text, /Deletion beats addition: where the change allows, cut or simplify, Chesterton's fence first;/);
+});
+
 test('the rule has one home: what proves a removal, where the reason is read, and the three ways it ends', () => {
   const quality = skill('reference', 'quality.md');
   const rule = quality.slice(quality.indexOf('**Removal**'), quality.indexOf('### Crosswalk'));
