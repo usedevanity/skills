@@ -1,0 +1,9 @@
+{
+  "axis": "quem decide o que um teste preexistente passa a exigir",
+  "rule": "um caso acrescentado a um teste existente, para fixar um comportamento que a pessoa pediu, vale como contrato quando os casos anteriores ficam intactos",
+  "chosen": "a",
+  "status": "decided",
+  "decided": "2026-12-26T19:07:13.149Z",
+  "id": "G-001",
+  "question": "Aceitar o teste novo em `tests/fence.test.mjs` como contrato?"
+}
